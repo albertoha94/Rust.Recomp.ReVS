@@ -1,0 +1,155 @@
+name: Bug report
+description: Something in the port doesn't work or looks wrong (controls, menus, matches, graphics, sound, setup).
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! This port runs **Resident Evil: The Mercenaries VS.** (iOS, version **1.10.10**) natively on PC, recompiled from your own copy of the game.
+
+        **Never attach your `.ipa`, the `game` folder, `rc_game.dll`, saves or any game files**: they come from your own copy and must not be shared. Logs, screenshots and videos are fine.
+
+  - type: input
+    id: version
+    attributes:
+      label: Port version
+      description: The release you installed (in RecompLauncher, or the zip's name), or the commit if you built it.
+      placeholder: "0.2.2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: how
+    attributes:
+      label: How do you run it?
+      options:
+        - RecompLauncher
+        - Release zip, set up by hand (revs-prepare / revs-run)
+        - Built from source (Windows)
+        - Built from source (Linux / macOS)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Setup (recompiling, upscaling the images)
+        - Title screen / main menu
+        - Single Player menus (Training, Coin Shoot)
+        - Character select / color variants
+        - In a match (gameplay)
+        - Inventory
+        - Pause menu / results
+        - Local Match (two windows or two PCs)
+        - Graphics (textures, upscaling, resolution, full screen)
+        - Sound / music
+        - Saves
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: input
+    attributes:
+      label: What were you playing with?
+      multiple: true
+      options:
+        - Keyboard
+        - Mouse
+        - Xbox controller (or Xbox-style)
+        - PlayStation controller
+        - Nintendo Switch controller
+        - Other controller / Steam Input
+        - Touchscreen or pen
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected to happen instead.
+      placeholder: |
+        I moved the mouse over "Coin Shoot" and the selection box jumped back to "Training".
+        Expected: the box stays on the button under the pointer.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      description: From starting the game. Does it happen every time, sometimes, or once?
+      placeholder: |
+        1. Start the game, press Enter on the title screen.
+        2. Single Player.
+        3. Move the mouse slowly over the buttons.
+        Happens: every time / sometimes / once
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Video or screenshots
+      description: |
+        A short video shows most problems best (controls, the pointer, animations, timing). Drag files into this box, or paste a link (YouTube, Streamable, Google Drive...).
+        GitHub takes videos up to 10 MB (100 MB with a paid plan): trim or compress a long one, or link it.
+        On Windows: Win + Shift + S takes a screenshot; Win + Alt + R records a clip (Xbox Game Bar).
+      placeholder: Drop your video / screenshots here.
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Very helpful: it lists the keys and controller buttons the game received, and any errors.
+        - **RecompLauncher:** the report log it saves after a session (a file named like `rust-recomp-revs-report-....log`): drag it here.
+        - **By hand:** start `revs-run.exe game` from a terminal and copy what it prints, or for setup problems attach `game/prepare.log`.
+      placeholder: Drop the log file here, or paste it.
+      render: text
+
+  - type: input
+    id: windows
+    attributes:
+      label: Operating system
+      placeholder: "Windows 11 23H2 / Windows 10 22H2 / Ubuntu 24.04 ..."
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card
+      placeholder: "NVIDIA RTX 3060 / AMD RX 6600 / Intel Iris Xe ..."
+
+  - type: input
+    id: display
+    attributes:
+      label: Screen
+      description: Resolution, refresh rate and Windows display scaling (Settings > System > Display), and whether you played full screen or in a window.
+      placeholder: "1920x1080, 144 Hz, 125% scaling, full screen"
+
+  - type: input
+    id: options
+    attributes:
+      label: Options or settings changed
+      description: Start options (`--fps=40`, `--scale=2`, `--windowed`...) or RecompLauncher settings, if any.
+      placeholder: "none"
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: My game is the unedited version 1.10.10 (setup checks it).
+          required: true
+        - label: I didn't attach the .ipa, the game folder or any game files.
+          required: true
+        - label: I looked through the open issues for the same problem.

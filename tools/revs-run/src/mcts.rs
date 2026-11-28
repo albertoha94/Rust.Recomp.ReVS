@@ -17,6 +17,12 @@
 //! to it cleanly): w*h/2 or w*h/4 bytes = PVRTC 4 or 2 bits per pixel; w*h
 //! plus 512, 768 or 1024 = an 8-bit palette (RGB565, RGB8, RGBA8) before the
 //! indices. Checked against the hashes of a played match.
+//!
+//! The 2D images (menus, HUD, fonts, icons) are `MCT_` files of their own in
+//! `Acv_Tex.bin`, laid out the same but with the data running to the end,
+//! and some are plain RGBA8 or RGB8 (4 or 3 bytes a pixel, uploaded with
+//! glTexImage2D). A few 2D images are made at run time (two text sheets):
+//! those are only seen when the game uploads them (esrgan.rs).
 
 use crate::fs::Fs;
 use std::path::Path;
@@ -28,6 +34,8 @@ const PVRTC_2: u32 = 0x8c03;
 const PAL8_RGB8: u32 = 0x8b95;
 const PAL8_RGBA8: u32 = 0x8b96;
 const PAL8_565: u32 = 0x8b97;
+const RGBA: u32 = 0x1908;
+const RGB: u32 = 0x1907;
 
 /// `Acv_*.bin`: u32 count, names offset, data offset, then count x (name
 /// start, length) and count x (data start, size).
@@ -52,20 +60,23 @@ fn mcts_entries(b: &[u8]) -> Vec<&[u8]> {
 
 /// One texture as the game uploads it: (GL format, w, h, data), or None for
 /// an empty slot or a layout not seen before.
-fn mct(e: &[u8]) -> Option<(u32, u32, u32, &[u8])> {
+/// `flat`: a 2D image of `Acv_Tex.bin` (no 2-byte end, plain RGB(A) too).
+fn mct(e: &[u8], flat: bool) -> Option<(u32, u32, u32, &[u8])> {
     if e.len() < 44 || &e[..4] != b"MCT_" {
         return None;
     }
     let w = u16::from_le_bytes([e[0x22], e[0x23]]) as u32;
     let h = u16::from_le_bytes([e[0x24], e[0x25]]) as u32;
-    let data = &e[42..e.len() - 2];
+    let data = if flat { &e[42..] } else { &e[42..e.len() - 2] };
     let px = (w * h) as usize;
     let fmt = match data.len() {
-        n if n == px / 2 => PVRTC_4,
-        n if n == px / 4 => PVRTC_2,
+        n if !flat && n == px / 2 => PVRTC_4,
+        n if !flat && n == px / 4 => PVRTC_2,
         n if n == 512 + px => PAL8_565,
         n if n == 768 + px => PAL8_RGB8,
         n if n == 1024 + px => PAL8_RGBA8,
+        n if flat && n == 4 * px => RGBA,
+        n if flat && n == 3 * px => RGB,
         _ => return None,
     };
     Some((fmt, w, h, data))
@@ -76,6 +87,12 @@ fn decode(fmt: u32, w: u32, h: u32, data: &[u8]) -> Vec<u8> {
     if fmt == PVRTC_4 || fmt == PVRTC_2 {
         let px = crate::gles::decode_pvrtc(data, fmt == PVRTC_2, w, h);
         return px.iter().flat_map(|p| p.to_le_bytes()).collect();
+    }
+    if fmt == RGBA {
+        return data.to_vec();
+    }
+    if fmt == RGB {
+        return data.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
     }
     let pe = match fmt {
         PAL8_565 => 2,
@@ -100,12 +117,25 @@ fn decode(fmt: u32, w: u32, h: u32, data: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Saves them all; writes `index.txt` (hash, size, archive file, slot) next to
+/// Saves them all (3D, then 2D); writes `index.txt` (hash, size, archive file, slot) next to
 /// them so the images can be told apart. Returns how many were saved.
 pub fn extract(fs: &mut Fs, out: &Path) -> usize {
     let _ = std::fs::create_dir_all(out);
     let mut index = String::from("# hash            size       file               slot  format\n");
     let mut seen = std::collections::HashSet::new();
+    let mut save = |name: &str, slot: usize, fmt: u32, w: u32, h: u32, data: &[u8]| {
+        let key = crate::textures::hash(fmt, w, h, data);
+        let pvrtc = fmt == PVRTC_4 || fmt == PVRTC_2;
+        index += &format!("{key:016x}  {:<9}  {name:<18} {slot:>4}  {fmt:#x}
+", format!("{w}x{h}"));
+        if !seen.insert(key) {
+            return;
+        }
+        let mut px = decode(fmt, w, h, data);
+        crate::textures::bleed(w as usize, h as usize, &mut px);
+        let tag = if pvrtc { "_pvrtc" } else { "" };
+        let _ = std::fs::write(out.join(format!("{key:016x}_{w}x{h}{tag}.png")), crate::textures::png_write(w, h, &px));
+    };
     for arc in ARCHIVES {
         let Some(d) = fs.bundle_file(arc) else {
             println!("textures: {arc} not in the .ipa");
@@ -116,24 +146,25 @@ pub fn extract(fs: &mut Fs, out: &Path) -> usize {
                 continue;
             }
             for (slot, e) in mcts_entries(file).into_iter().enumerate() {
-                let Some((fmt, w, h, data)) = mct(e) else {
+                let Some((fmt, w, h, data)) = mct(e, false) else {
                     if e.len() >= 44 {
                         println!("textures: {name} #{slot}: unknown layout (format byte {})", e[11]);
                     }
                     continue;
                 };
-                let key = crate::textures::hash(fmt, w, h, data);
-                let pvrtc = fmt == PVRTC_4 || fmt == PVRTC_2;
-                index += &format!("{key:016x}  {:<9}  {name:<18} {slot:>4}  {fmt:#x}\n", format!("{w}x{h}"));
-                if !seen.insert(key) {
-                    continue;
-                }
-                let mut px = decode(fmt, w, h, data);
-                crate::textures::bleed(w as usize, h as usize, &mut px);
-                let tag = if pvrtc { "_pvrtc" } else { "" };
-                let _ = std::fs::write(out.join(format!("{key:016x}_{w}x{h}{tag}.png")), crate::textures::png_write(w, h, &px));
+                save(&name, slot, fmt, w, h, data);
             }
         }
+    }
+    match fs.bundle_file("Acv_Tex.bin") {
+        Some(d) => {
+            for (name, e) in acv_entries(&d) {
+                if let Some((fmt, w, h, data)) = mct(e, true) {
+                    save(&name, 0, fmt, w, h, data);
+                }
+            }
+        }
+        None => println!("textures: Acv_Tex.bin not in the .ipa"),
     }
     let _ = std::fs::write(out.join("index.txt"), index);
     seen.len()

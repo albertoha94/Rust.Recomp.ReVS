@@ -16,7 +16,10 @@
 //! inside that data. The port notes each data address with its player and
 //! looks the upload's pixel address up. (Uploads don't come in creation
 //! order: in a network match a player's texture may be shared with another
-//! player of the same character, or uploaded later.)
+//! player of the same character, or uploaded later.) From the second match
+//! on, the game uploads from a copy elsewhere, not from that data: then the
+//! n-th outfit upload of the match is taken as the n-th character created
+//! (the order seen in single player matches).
 
 use crate::Host;
 use serde_json::Value;
@@ -496,9 +499,11 @@ struct Created {
     current: Option<u32>,
     /// Each character's texture data address and its player.
     data: Vec<(u32, Option<u32>)>,
+    /// Outfit uploads seen since the match started.
+    uploads: usize,
 }
 
-static CREATED: Mutex<Created> = Mutex::new(Created { current: None, data: Vec::new() });
+static CREATED: Mutex<Created> = Mutex::new(Created { current: None, data: Vec::new(), uploads: 0 });
 
 /// At the entry of a HOOKS function.
 pub fn on_enter(h: &Host, addr: u32, r0: u32, r1: u32, lr: u32) {
@@ -511,6 +516,7 @@ pub fn on_enter(h: &Host, addr: u32, r0: u32, r1: u32, lr: u32) {
             // A new match: anything left from the last one is stale.
             c.data.clear();
             c.current = None;
+            c.uploads = 0;
         }
         GET_RPC_PLAYER_NO if lr == FROM_CREATE_CH_RPC => {
             let local = h.rd32(r0 + LOCAL_NO);
@@ -539,7 +545,17 @@ pub fn take(key: u64) -> Option<Variant> {
     let r = recipes();
     let ch = r.chars.iter().position(|c| c.hash == key)?;
     let src = UPLOAD_SRC.load(std::sync::atomic::Ordering::Relaxed);
-    let player = CREATED.lock().unwrap().data.iter().find(|&&(d, _)| src.wrapping_sub(d) < ERP_SPAN).map(|&(_, p)| p)?;
+    if std::env::var_os("REVS_COLORLOG").is_some() {
+        let c = CREATED.lock().unwrap();
+        println!("colors: upload of {} from {src:#x}; character data {:x?}", r.chars[ch].name, c.data);
+    }
+    let player = {
+        let mut c = CREATED.lock().unwrap();
+        let n = c.uploads;
+        c.uploads += 1;
+        let by_address = c.data.iter().find(|&&(d, _)| src.wrapping_sub(d) < ERP_SPAN);
+        by_address.or_else(|| c.data.get(n)).map(|&(_, p)| p)?
+    };
     let player = player.unwrap_or(local_player() as u32);
     let look = colour_of(player as usize, ch);
     if matches!(r.chars[ch].looks.get(look), None | Some(Look::Original)) {

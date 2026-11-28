@@ -11,6 +11,10 @@
 //!   game.ipa                 a copy of the player's .ipa (the game reads its files at run time)
 //!   dylibs/, lib/, recomp/   the libraries, function maps and images.json (paths relative to --out)
 //!   rc_game.dll              the recompiled game (librc_game.so on Linux), loaded by revs-run
+//!   rc_game.version          which revs-prepare built it (a rerun of the same release keeps it)
+//!   textures/load/           the game's images upscaled with Real-ESRGAN (realesrgan/ next to
+//!                            this exe), by `revs-run --prepare-textures`
+//!   textures/upscaled.txt    written last: setup is finished when it exists
 //! The generated C and object files are deleted at the end. Without --ipa, the
 //! copy kept in --out is used (a new release can rebuild without the .ipa).
 //!
@@ -79,14 +83,45 @@ fn run() -> Result<(), String> {
     *LOG.lock().unwrap() = std::fs::File::create(out.join("prepare.log")).ok();
     log(&format!("revs-prepare {} {}", env!("CARGO_PKG_VERSION"), args.join(" ")));
 
-    // The setup is finished only when the library exists: take the old one away first.
+    // The setup is finished only when the library and the upscaled images
+    // exist: take the old markers away first. A library this same release
+    // built from the same .ipa is kept (only the images are left to do).
     let dll = out.join(DLL);
-    let _ = std::fs::remove_file(&dll);
+    let marker = out.join("textures").join("upscaled.txt");
+    let _ = std::fs::remove_file(&marker);
+    let stamp = out.join("rc_game.version");
+    let built = format!("revs-prepare {}", env!("CARGO_PKG_VERSION"));
+    let keep = arg(&args, "ipa").filter(|s| !s.is_empty()).is_none_or(|ipa| same_file(Path::new(&ipa), &out.join("game.ipa")))
+        && dll.is_file()
+        && std::fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == built);
+    if keep {
+        say(&format!("{} was built by this release: keeping it", dll.display()));
+    } else {
+        let _ = std::fs::remove_file(&stamp);
+        let _ = std::fs::remove_file(&dll);
+        build(&args, &exe_dir, &out, &dll)?;
+        std::fs::write(&stamp, &built).map_err(|e| e.to_string())?;
+    }
 
+    // 7. The game's images, upscaled (revs-run from the same release).
+    let run = exe_dir.join(if cfg!(windows) { "revs-run.exe" } else { "revs-run" });
+    progress(0.82, "Upscaling the game's images");
+    textures(&run, &out)?;
+    if !marker.is_file() {
+        return Err(format!("{} wasn't written", marker.display()));
+    }
+    progress(1.0, "Done");
+    say(&format!("set up: {}", dll.display()));
+    Ok(())
+}
+
+/// Steps 1-6: the player's copy, the libraries, mapping, recompiling,
+/// compiling and linking `dll`.
+fn build(args: &[String], exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), String> {
     // 1. The player's copy.
     progress(0.0, "Checking your copy of the game");
     let kept = out.join("game.ipa");
-    match arg(&args, "ipa").filter(|s| !s.is_empty()) {
+    match arg(args, "ipa").filter(|s| !s.is_empty()) {
         Some(ipa) => {
             let ipa = PathBuf::from(ipa);
             if !ipa.is_file() {
@@ -113,20 +148,20 @@ fn run() -> Result<(), String> {
     // 3. Map and recompile (revs-analyze, from the same release).
     let analyze = exe_dir.join(if cfg!(windows) { "revs-analyze.exe" } else { "revs-analyze" });
     progress(0.02, "Mapping the game's code");
-    tool(&analyze, &["functions".into(), "game.ipa".into(), ".".into()], &out)?;
+    tool(&analyze, &["functions".into(), "game.ipa".into(), ".".into()], out)?;
     for (k, (file, dir, base)) in LIBS.iter().enumerate() {
         progress(0.06 + 0.02 * k as f64, &format!("Mapping {file}"));
         let mut a = vec!["functions".into(), format!("dylibs/{file}"), format!("lib/{dir}")];
         if let Some(b) = base {
             a.push(format!("--base={b}"));
         }
-        tool(&analyze, &a, &out)?;
+        tool(&analyze, &a, out)?;
     }
     progress(0.12, "Recompiling the game to C");
     let mut a: Vec<String> = vec!["recompile".into(), "game.ipa".into(), ".".into(), "all".into()];
     a.extend(LIBS.iter().map(|(_, dir, _)| format!("--lib=lib/{dir}")));
-    tool(&analyze, &a, &out)?;
-    relative_images(&out)?;
+    tool(&analyze, &a, out)?;
+    relative_images(out)?;
 
     // 4. Compile the C into the game library.
     let recomp = out.join("recomp");
@@ -139,11 +174,11 @@ fn run() -> Result<(), String> {
     files.sort();
     let runtime = exe_dir.join("runtime");
     files.push(runtime.join("rc_runtime.c"));
-    let cc = compiler(&args, &exe_dir)?;
+    let cc = compiler(args, exe_dir)?;
     let obj = out.join("obj");
     let _ = std::fs::remove_dir_all(&obj);
     std::fs::create_dir_all(&obj).map_err(|e| e.to_string())?;
-    let jobs: usize = arg(&args, "jobs")
+    let jobs: usize = arg(args, "jobs")
         .and_then(|j| j.parse().ok())
         .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8))
         .max(1);
@@ -151,7 +186,7 @@ fn run() -> Result<(), String> {
     let next = AtomicUsize::new(0);
     let finished = AtomicUsize::new(0);
     let failed: Mutex<Option<String>> = Mutex::new(None);
-    progress(0.30, "Compiling the game (this takes a few minutes)");
+    progress(0.25, "Compiling the game (this takes a few minutes)");
     std::thread::scope(|s| {
         for _ in 0..jobs {
             s.spawn(|| loop {
@@ -163,12 +198,12 @@ fn run() -> Result<(), String> {
                 let o = obj.join(format!("{i:03}.o"));
                 let mut cmd = Command::new(&cc);
                 cmd.args(cflags()).arg("-I").arg(&runtime).arg("-c").arg(src).arg("-o").arg(&o);
-                if let Err(e) = run_cmd(cmd, &out) {
+                if let Err(e) = run_cmd(cmd, out) {
                     *failed.lock().unwrap() = Some(format!("{}: {e}", src.display()));
                     break;
                 }
                 let n = finished.fetch_add(1, Ordering::SeqCst) + 1;
-                progress(0.30 + 0.65 * n as f64 / files.len() as f64, &format!("Compiling the game ({n} of {})", files.len()));
+                progress(0.25 + 0.55 * n as f64 / files.len() as f64, &format!("Compiling the game ({n} of {})", files.len()));
             });
         }
     });
@@ -177,23 +212,60 @@ fn run() -> Result<(), String> {
     }
 
     // 5. Link.
-    progress(0.96, "Linking");
+    progress(0.81, "Linking");
     let tmp = out.join(format!("{DLL}.tmp"));
     let mut cmd = Command::new(&cc);
     cmd.args(ldflags()).arg("-o").arg(&tmp);
     for i in 0..files.len() {
         cmd.arg(obj.join(format!("{i:03}.o")));
     }
-    run_cmd(cmd, &out)?;
-    std::fs::rename(&tmp, &dll).map_err(|e| e.to_string())?;
+    run_cmd(cmd, out)?;
+    std::fs::rename(&tmp, dll).map_err(|e| e.to_string())?;
 
     // 6. The generated C and objects aren't needed to play.
     for f in files.iter().filter(|f| f.starts_with(&recomp)) {
         let _ = std::fs::remove_file(f);
     }
     let _ = std::fs::remove_dir_all(&obj);
-    progress(1.0, "Done");
-    say(&format!("set up: {}", dll.display()));
+    Ok(())
+}
+
+/// The same file (by size and contents), e.g. the launcher passing the copy kept in --out.
+fn same_file(a: &Path, b: &Path) -> bool {
+    if std::fs::canonicalize(a).ok().is_some_and(|x| std::fs::canonicalize(b).ok() == Some(x)) {
+        return true;
+    }
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
+    ma.len() == mb.len() && std::fs::read(a).ok().is_some_and(|x| std::fs::read(b).ok() == Some(x))
+}
+
+/// `revs-run <out> --prepare-textures`, its progress (0..1) passed on as 0.82..1.
+fn textures(run: &Path, out: &Path) -> Result<(), String> {
+    use std::io::BufRead;
+    let mut cmd = Command::new(run);
+    cmd.arg(out).arg("--prepare-textures").current_dir(out);
+    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    log(&format!("> {} {} --prepare-textures", run.display(), out.display()));
+    let mut child = cmd.spawn().map_err(|e| format!("{}: {e} (is the release complete?)", run.display()))?;
+    let err = child.stderr.take().unwrap();
+    let err = std::thread::spawn(move || std::io::read_to_string(err).unwrap_or_default());
+    for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+        match line.strip_prefix("progress ").and_then(|r| r.split_once(' ')) {
+            Some((f, text)) => progress(0.82 + 0.18 * f.parse::<f64>().unwrap_or(0.0), text),
+            None => log(&line),
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let err = err.join().unwrap_or_default();
+    log(&err);
+    if !status.success() {
+        return Err(format!("upscaling the images: {}", err.lines().last().unwrap_or("failed")));
+    }
     Ok(())
 }
 

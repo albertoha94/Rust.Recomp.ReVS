@@ -24,6 +24,7 @@
 mod audio;
 mod colorui;
 mod controls;
+mod esrgan;
 mod font;
 mod fs;
 mod game;
@@ -444,6 +445,13 @@ fn main() {
     // folder, named the same way, then quit (mcts.rs). No playing needed.
     let extract_textures = args.iter().any(|a| a == "--extract-textures");
     args.retain(|a| a != "--extract-textures");
+    // --prepare-textures [--realesrgan=<folder>]: setup's step (esrgan.rs):
+    // save the images, upscale the listed ones with Real-ESRGAN into
+    // textures/load, write textures/upscaled.txt, then quit.
+    let prepare_textures = args.iter().any(|a| a == "--prepare-textures");
+    args.retain(|a| a != "--prepare-textures");
+    let realesrgan = args.iter().find_map(|a| a.strip_prefix("--realesrgan=")).map(str::to_string);
+    args.retain(|a| !a.starts_with("--realesrgan="));
     // --upscale=off: no built-in enlargement of the 2D images (files in
     // textures/load are still used).
     let upscale = !args.iter().any(|a| a == "--upscale=off");
@@ -467,6 +475,7 @@ fn main() {
         build
     };
     textures::init(&build, dump_textures, upscale);
+    esrgan::init(&build);
     if let Err(e) = game::load(&build) {
         eprintln!("{e}");
         std::process::exit(1);
@@ -543,7 +552,14 @@ fn main() {
     if extract_textures {
         let out = build.join("textures").join("dump");
         let n = mcts::extract(&mut h.fs, &out);
-        println!("textures: saved {n} 3D textures to {} (list: index.txt)", out.display());
+        println!("textures: saved {n} textures to {} (list: index.txt)", out.display());
+        return;
+    }
+    if prepare_textures {
+        if let Err(e) = esrgan::prepare(&mut h.fs, &build, realesrgan.as_deref()) {
+            eprintln!("textures: {e}");
+            std::process::exit(1);
+        }
         return;
     }
 
@@ -781,6 +797,7 @@ fn main() {
     for l in &h.touch.log {
         println!("  {l}");
     }
+    input::report();
     for l in &h.audio.log {
         println!("  {l}");
     }
@@ -934,7 +951,8 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     }
     if player::is_hook(addr) {
         let frame = host().gfx.as_ref().map_or(0, |g| g.frames);
-        player::on_enter(host(), frame, addr, [(*c).r[0], (*c).r[1], (*c).r[2], (*c).r[3]]);
+        let r = [(*c).r[0], (*c).r[1], (*c).r[2], (*c).r[3]];
+        player::on_enter(host(), &mut *c, frame, addr, r);
     }
     if addr == RENDER {
         tweaks::each_frame(host());

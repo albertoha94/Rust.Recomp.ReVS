@@ -369,6 +369,12 @@ struct Lists {
     /// portrait, dimmed). Not for the focus.
     current_hidden: Vec<Btn>,
     last_hidden: Vec<Btn>,
+    /// Layouts walked this frame: one is drawn once per game step, so up to
+    /// 3 times a presented frame at 60 fps and a varying number of times
+    /// when frames take longer. Walked once, the lists hold each button once
+    /// whatever the timing (a changing list sent the selection box back to
+    /// the top button: input.rs `signature`).
+    current_walked: Vec<u32>,
     /// Class of each vtable seen (None: not a button).
     kinds: HashMap<u32, Option<Kind>>,
 }
@@ -506,6 +512,7 @@ pub fn on_draw(h: &Host, this: u32) {
         l.last_roots = std::mem::take(&mut l.current_roots);
         l.last_imgs = std::mem::take(&mut l.current_imgs);
         l.last_hidden = std::mem::take(&mut l.current_hidden);
+        l.current_walked.clear();
         l.frame = frame;
         // REVS_LYT=1: print the buttons on screen every 30 frames.
         if frame % 30 == 0 && std::env::var_os("REVS_LYT").is_some() {
@@ -523,6 +530,10 @@ pub fn on_draw(h: &Host, this: u32) {
             dump(h, this, 0);
         }
     }
+    if l.current_walked.contains(&this) {
+        return;
+    }
+    l.current_walked.push(this);
     if h.rd8(this + 0x51) != 0 {
         l.current_roots.push(root.clone());
     }

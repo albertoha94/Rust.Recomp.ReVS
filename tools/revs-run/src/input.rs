@@ -3,21 +3,22 @@
 //! setup. Points are landscape game points (480 x 320, as the player sees it).
 //!
 //! Three layouts, picked from the game's own state:
-//! - gameplay (`in_match`): the left stick / WASD drive the virtual stick;
-//!   the knife, inventory and pause buttons (or keys) hold fingers on the
-//!   HUD; aim, fire, interact, reload and the D-pad / Shift+WASD gestures
-//!   (turn, dodge, dash) are the game's own input bits (`gameplay_actions`,
-//!   player.rs), and the left mouse button fires; F1 / View show the
-//!   controls picture (controls.rs).
+//! - gameplay (`in_match`): the left stick / WASD drive the virtual stick
+//!   (`stick_shape`: an analog stick reaches the game's "full tilt" like a
+//!   key does); the knife, inventory and pause buttons (or keys) hold fingers
+//!   on the HUD; aim, fire, interact, reload and the D-pad / Shift+WASD
+//!   gestures (turn, dodge, dash) are the game's own input bits
+//!   (`gameplay_actions`, player.rs), and the left mouse button fires; Q / X
+//!   quick-heal; F1 / View show the controls picture (controls.rs).
 //! - inventory (in a match, the inventory layout `Sub_lytAC` on screen):
-//!   D-pad / arrows move a focus rectangle over its buttons, A / Enter press
-//!   the focused one, Y / RB / X / LB (1-4) press Equip / Give / Combine /
-//!   Discard, B / Esc / Backspace close it.
+//!   D-pad / arrows / W A S D move a focus rectangle over its buttons, A /
+//!   Enter / Space press the focused one, Y / RB / X / LB (1-4) press Equip /
+//!   Give / Combine / Discard, B / Esc / Backspace close it.
 //! - menus (everything else, the pause dialog included): the selection box
 //!   is always on one of the game's own buttons on screen (lyt.rs), the top
-//!   one when a screen opens; D-pad / arrows move it. The pointer is always
+//!   one when a screen opens; D-pad / arrows / W A S D move it. The pointer is always
 //!   shown: the mouse or either stick moves it, and over a button it takes
-//!   the selection box there. A / Enter press the selected button (on a
+//!   the selection box there. A / Enter / Space press the selected button (on a
 //!   slide-to-confirm bar A slides it); B / Esc / Backspace press the back
 //!   button (or the dialog's Cancel); on the main menu they close the game;
 //!   Select (View) / F1 press the help button ("?"); other buttons touch
@@ -76,7 +77,7 @@ const fn b(pad: &'static [Button], keys: &'static [K], x: f32, y: f32) -> Bind {
 /// own input bits instead (player.rs, `gameplay_actions`).
 const GAMEPLAY: &[Bind] = &[
     b(&[Button::RightStick], &[K::F], 405.0, 280.0), // knife
-    b(&[Button::X], &[K::Tab], 371.0, 138.0),        // inventory (attache case)
+    b(&[Button::Y], &[K::Tab], 371.0, 138.0),        // inventory (attache case); B is quick heal
     b(&[Button::Start], &[K::Escape], 156.0, 18.0),  // pause
 ];
 
@@ -94,13 +95,14 @@ const MENU: &[Bind] = &[
 /// Menu swipe on X (touchHLE `--menu-button-to-swipe=X,147,228,353,228`).
 const SWIPE: ((f32, f32), (f32, f32)) = ((147.0, 228.0), (353.0, 228.0));
 
-/// Inventory buttons: pad, key, the game's button, badge label (their
-/// actions bar entries: `inventory_acts`).
-const INVENTORY: [(Button, K, &str, &str); 4] = [
-    (Button::Y, K::Num1, "BtnSel1", "Y"),              // Equip
-    (Button::RightShoulder, K::Num2, "BtnSel2", "RB"), // Give
-    (Button::X, K::Num3, "BtnSel3", "X"),              // Combine
-    (Button::LeftShoulder, K::Num4, "BtnSel4", "LB"),  // Discard
+/// Inventory buttons: pad button (None: RT), key, the game's button, badge
+/// label (their actions bar entries: `inventory_acts`). Y closes the
+/// inventory (the button that opened it), so Equip is on RT.
+const INVENTORY: [(Option<Button>, K, &str, &str); 4] = [
+    (None, K::Num1, "BtnSel1", "RT"),                        // Equip / Use
+    (Some(Button::RightShoulder), K::Num2, "BtnSel2", "RB"), // Give
+    (Some(Button::X), K::Num3, "BtnSel3", "X"),              // Combine
+    (Some(Button::LeftShoulder), K::Num4, "BtnSel4", "LB"),  // Discard
 ];
 /// The inventory's root layout (the attache case).
 const INVENTORY_ROOT: &str = "Sub_lytAC";
@@ -143,6 +145,13 @@ struct State {
     inv_item: Option<(f32, f32)>,
     /// LB / RB down last pass (weapon swap).
     swap_held: [bool; 2],
+    /// Q / X down last pass (quick heal).
+    heal_held: bool,
+    /// Keys and buttons already down when the layout changed: they press
+    /// nothing until released (Esc or B that closed the inventory must not
+    /// also pause or reopen it).
+    stale_keys: HashSet<K>,
+    stale_pad: HashSet<Button>,
     /// Wheel notches since the last pass (positive: away from the user).
     wheel: i32,
     /// The layout in use.
@@ -180,6 +189,36 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
+/// Input seen, for the end-of-run report: key and controller button presses
+/// (counts, and the first ones with the frame and layout), keyboard focus.
+#[derive(Default)]
+struct InputLog {
+    keys: u64,
+    buttons: u64,
+    lines: Vec<String>,
+}
+
+static INPUT_LOG: Mutex<InputLog> = Mutex::new(InputLog { keys: 0, buttons: 0, lines: Vec::new() });
+/// Lines kept in the report.
+const INPUT_LOG_LINES: usize = 60;
+
+fn log_input(line: impl FnOnce() -> String) {
+    let mut l = INPUT_LOG.lock().unwrap();
+    if l.lines.len() < INPUT_LOG_LINES {
+        let line = line();
+        l.lines.push(line);
+    }
+}
+
+/// The input part of the end-of-run report.
+pub fn report() {
+    let l = INPUT_LOG.lock().unwrap();
+    println!("input: {} key presses, {} controller button presses", l.keys, l.buttons);
+    for line in &l.lines {
+        println!("  {line}");
+    }
+}
+
 /// A scripted key or mouse button.
 #[derive(Clone, Copy)]
 enum Scripted {
@@ -188,6 +227,10 @@ enum Scripted {
     MouseRight,
     /// One wheel notch (+1 up, away from the user; -1 down).
     Wheel(i32),
+    /// A controller button.
+    Pad(Button),
+    /// A controller axis held at a value (-1..1; triggers 0..1), back to 0 at the end.
+    Axis(Axis, f32),
 }
 
 /// Scripted keys (`--key=F1-F2:NAME`): (frame, key, down), in frame order.
@@ -197,6 +240,8 @@ static KEY_SCRIPT: Mutex<Vec<(u64, Scripted, bool)>> = Mutex::new(Vec::new());
 /// Escape, Up, ...; or Mouse Left / Mouse Right): the key is held from
 /// presented frame F1 to F2. A scripted left button is the gameplay one only
 /// (it touches nothing). Wheel Up / Wheel Down turn the wheel one notch at F1.
+/// Controller (SDL names): `Pad:a`, `Pad:leftshoulder`, `Pad:dpup`, ...;
+/// `Axis:leftx=0.9`, `Axis:lefttrigger=1` (held at that value).
 pub fn parse_keys(args: &[String]) {
     let mut v = Vec::new();
     for a in args {
@@ -209,6 +254,10 @@ pub fn parse_keys(args: &[String]) {
             "Mouse Right" => Some(Scripted::MouseRight),
             "Wheel Up" => Some(Scripted::Wheel(1)),
             "Wheel Down" => Some(Scripted::Wheel(-1)),
+            _ if name.starts_with("Pad:") => Button::from_string(&name[4..].to_ascii_lowercase()).map(Scripted::Pad),
+            _ if name.starts_with("Axis:") => name[5..].split_once('=').and_then(|(a, v)| {
+                Some(Scripted::Axis(Axis::from_string(&a.to_ascii_lowercase())?, v.parse::<f32>().ok()?.clamp(-1.0, 1.0)))
+            }),
             _ => K::from_name(name).map(Scripted::Key),
         };
         match key {
@@ -224,9 +273,9 @@ pub fn parse_keys(args: &[String]) {
 }
 
 fn bind_down(s: &State, bd: &Bind) -> bool {
-    bd.pad.iter().any(|p| s.pad.contains(p))
+    bd.pad.iter().any(|p| s.pad.contains(p) && !s.stale_pad.contains(p))
         || bd.trigger.is_some_and(|t| if t == Axis::TriggerLeft { s.lt } else { s.rt } > 0.5)
-        || bd.keys.iter().any(|k| s.keys.contains(k))
+        || bd.keys.iter().any(|k| s.keys.contains(k) && !s.stale_keys.contains(k))
 }
 
 /// A press: down now, not on the last pass.
@@ -238,18 +287,29 @@ fn pressed(held: &mut bool, down: bool) -> bool {
 
 /// Gameplay actions taken as the game's own HUD input bits (player.rs), by
 /// the player's state:
-/// - right mouse: aim on / off (the gun button, or "Post" that lowers it);
-///   LT: aim while held;
+/// - right mouse / LT: aim on / off (the gun button, or "Post" that lowers
+///   it); with nothing in hand (the last grenade thrown) the game's error
+///   sound instead;
 /// - left mouse / RT: fire, only while aiming (held: kept down, for
 ///   automatic weapons);
-/// - E / A: interact; R / Y: reload (a tap on the move stick);
+/// - E / A: interact; R / X: reload (a tap on the move stick);
 /// - D-pad / Shift + W A S D: the move stick's double flicks: back turns
 ///   around, forward is Wesker's dash, left / right dodge while aiming;
-/// - LB / wheel up: previous main weapon; RB / wheel down: next.
-fn gameplay_actions(s: &mut State) {
+/// - LB / wheel up: previous main weapon; RB / wheel down: next;
+/// - Q / B: quick heal (player.rs `quick_heal`).
+fn gameplay_actions(h: &crate::Host, s: &mut State) {
     use crate::player;
-    let prev = pressed(&mut s.swap_held[0], s.pad.contains(&Button::LeftShoulder));
-    let next = pressed(&mut s.swap_held[1], s.pad.contains(&Button::RightShoulder));
+    // Held since the screen changed (B or Esc that closed the inventory): not
+    // pressed until released.
+    let key = |s: &State, k: K| s.keys.contains(&k) && !s.stale_keys.contains(&k);
+    let pad = |s: &State, b: Button| s.pad.contains(&b) && !s.stale_pad.contains(&b);
+    let heal = key(s, K::Q) || pad(s, Button::B);
+    if pressed(&mut s.heal_held, heal) {
+        player::quick_heal();
+    }
+    let (lb, rb) = (pad(s, Button::LeftShoulder), pad(s, Button::RightShoulder));
+    let prev = pressed(&mut s.swap_held[0], lb);
+    let next = pressed(&mut s.swap_held[1], rb);
     let wheel = std::mem::take(&mut s.wheel);
     if prev || wheel > 0 {
         player::swap(-1);
@@ -270,27 +330,28 @@ fn gameplay_actions(s: &mut State) {
             bits |= bit;
         }
     }
-    if pressed(&mut s.aim_held, s.right_mouse) {
-        bits |= if aiming { player::POST } else { player::GUN };
-    }
-    let lt = s.lt > 0.5;
-    if lt != s.lt_held {
-        if lt && !aiming {
-            bits |= player::GUN;
-        } else if !lt && aiming {
+    let aim_mouse = pressed(&mut s.aim_held, s.right_mouse);
+    let aim_lt = pressed(&mut s.lt_held, s.lt > 0.5);
+    if aim_mouse || aim_lt {
+        if aiming {
             bits |= player::POST;
+        } else if player::has_weapon(h) {
+            bits |= player::GUN;
+        } else {
+            player::caution();
         }
-        s.lt_held = lt;
     }
     let fire = s.left_mouse || s.rt > 0.5;
     if pressed(&mut s.fire_held, fire) && player::can_fire() {
         bits |= player::GUN;
     }
     player::hold(if fire && player::can_fire() { player::GUN } else { 0 });
-    if pressed(&mut s.event_held, s.keys.contains(&K::E) || s.pad.contains(&Button::A)) {
+    let event = key(s, K::E) || pad(s, Button::A);
+    if pressed(&mut s.event_held, event) {
         bits |= player::EVENT;
     }
-    if pressed(&mut s.reload_held, s.keys.contains(&K::R) || s.pad.contains(&Button::Y)) {
+    let reload = key(s, K::R) || pad(s, Button::X);
+    if pressed(&mut s.reload_held, reload) {
         bits |= player::RELOAD;
     }
     if bits != 0 {
@@ -320,8 +381,9 @@ fn shift(s: &State) -> bool {
 }
 
 /// The walking direction: the given keys (up, left, down, right; not with
-/// Shift), else the left stick. The D-pad doesn't walk (gestures).
-fn direction(s: &State, keys: [K; 4]) -> (f32, f32) {
+/// Shift), else the left stick (`stick_shape`). The D-pad doesn't walk
+/// (gestures).
+fn direction(s: &State, keys: [K; 4], aiming: bool) -> (f32, f32) {
     let on = |k: K| !shift(s) && s.keys.contains(&k);
     let x = on(keys[3]) as i32 - on(keys[1]) as i32;
     let y = on(keys[2]) as i32 - on(keys[0]) as i32;
@@ -329,13 +391,54 @@ fn direction(s: &State, keys: [K; 4]) -> (f32, f32) {
         let l = ((x * x + y * y) as f32).sqrt();
         return (x as f32 / l, y as f32 / l);
     }
-    stick(s)
+    stick_shape(s.stick, aiming)
 }
 
-/// The D-pad or arrow keys as a direction (-1, 0, 1 each).
-/// With `wasd` (the inventory) W A S D too.
-fn dpad(s: &State, wasd: bool) -> (i32, i32) {
-    let on = |b: Button, k: K, w: K| s.pad.contains(&b) || s.keys.contains(&k) || (wasd && s.keys.contains(&w));
+/// Stick tilt from which the virtual stick is at full tilt.
+const FULL_TILT: f32 = 0.75;
+/// While aiming, an axis under this much tilt counts as 0 (axial dead zone).
+const AXIAL_DEAD: f32 = 0.3;
+/// While aiming, the most a partly tilted axis gives: under the game's
+/// strong threshold (slow turn).
+const AIM_WEAK_MAX: f32 = 0.85;
+
+/// The left stick as a virtual stick position (-1..1 per axis; 1 = the
+/// stick's radius). The game's virtual pad (`LYT_Cmp_VirtualPad::
+/// _Set_InputPoint`) clamps the finger to 45 points from the centre and calls
+/// each axis "strong" (fast aim turn, run) only at 44 points or more on that
+/// axis. A key puts the finger right on an axis at full radius, but a real
+/// stick rarely gives 1.0 or stays within 12 degrees of an axis, so it aimed
+/// at the slow speed. So: moving, the tilt is scaled so FULL_TILT is the full
+/// radius; aiming, each axis on its own: under AXIAL_DEAD nothing, from
+/// FULL_TILT full (fast), in between a slow turn growing with the tilt.
+fn stick_shape(raw: (f32, f32), aiming: bool) -> (f32, f32) {
+    let (x, y) = dead_zone(raw);
+    if x == 0.0 && y == 0.0 {
+        return (0.0, 0.0);
+    }
+    if aiming {
+        let axis = |a: f32| {
+            let m = a.abs();
+            let v = if m < AXIAL_DEAD {
+                0.0
+            } else if m >= FULL_TILT {
+                1.0
+            } else {
+                AIM_WEAK_MAX * (m - AXIAL_DEAD) / (FULL_TILT - AXIAL_DEAD)
+            };
+            v.copysign(a)
+        };
+        return (axis(x), axis(y));
+    }
+    let m = (x * x + y * y).sqrt();
+    let k = ((m - DEAD_ZONE) / (FULL_TILT - DEAD_ZONE)).clamp(0.0, 1.0) / m;
+    (x * k, y * k)
+}
+
+/// The D-pad, arrow keys or W A S D as a direction (-1, 0, 1 each): menus
+/// and the inventory (in gameplay W A S D walk).
+fn dpad(s: &State) -> (i32, i32) {
+    let on = |b: Button, k: K, w: K| s.pad.contains(&b) || s.keys.contains(&k) || s.keys.contains(&w);
     (
         on(Button::DPadRight, K::Right, K::D) as i32 - on(Button::DPadLeft, K::Left, K::A) as i32,
         on(Button::DPadDown, K::Down, K::S) as i32 - on(Button::DPadUp, K::Up, K::W) as i32,
@@ -435,6 +538,7 @@ fn top<'a>(list: &[&'a Btn]) -> Option<&'a Btn> {
 fn signature(list: &[&Btn]) -> String {
     let mut names: Vec<&str> = list.iter().map(|b| b.name.as_str()).collect();
     names.sort_unstable();
+    names.dedup();
     names.join(",")
 }
 
@@ -530,7 +634,20 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let s = guard.get_or_insert_with(|| State { pointer: (240.0, 160.0), ..State::default() });
     let now = h.ui.now();
     s.pointer_moved = false;
+    let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
     for e in events {
+        match &e {
+            Input::Key(k, true, _) => {
+                INPUT_LOG.lock().unwrap().keys += 1;
+                log_input(|| format!("key {} down, frame {frame}, {:?}", k.name(), s.screen));
+            }
+            Input::Pad(b, true) => {
+                INPUT_LOG.lock().unwrap().buttons += 1;
+                log_input(|| format!("controller {b:?} down, frame {frame}, {:?}", s.screen));
+            }
+            Input::Focus(on) => log_input(|| format!("window {} the keyboard focus, frame {frame}", if *on { "got" } else { "lost" })),
+            _ => {}
+        }
         match &e {
             Input::Mouse(..) | Input::Hover(..) | Input::RightMouse(_) | Input::Wheel(_) | Input::Key(..) => {
                 notice::used(Scheme::Keyboard, now)
@@ -542,7 +659,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     notice::used(Scheme::Controller, now);
                 }
             }
-            Input::PadPlugged(_) => {}
+            Input::PadPlugged(_) | Input::Focus(_) => {}
         }
         match e {
             Input::Hover(x, y) => {
@@ -589,6 +706,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     s.mouse_blocked = false;
                 }
             }
+            Input::Focus(_) => {}
             Input::RightMouse(d) => s.right_mouse = d,
             Input::Wheel(n) => s.wheel += n,
             Input::Key(k, true, _) => {
@@ -631,7 +749,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 break;
             }
             ks.remove(0);
-            notice::used(Scheme::Keyboard, h.ui.now());
+            let pad = matches!(k, Scripted::Pad(_) | Scripted::Axis(..));
+            notice::used(if pad { Scheme::Controller } else { Scheme::Keyboard }, h.ui.now());
             match (k, down) {
                 (Scripted::Key(k), true) => {
                     s.keys.insert(k);
@@ -643,6 +762,23 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 (Scripted::MouseRight, d) => s.right_mouse = d,
                 (Scripted::Wheel(n), true) => s.wheel += n,
                 (Scripted::Wheel(_), false) => {}
+                (Scripted::Pad(b), true) => {
+                    s.pad.insert(b);
+                }
+                (Scripted::Pad(b), false) => {
+                    s.pad.remove(&b);
+                }
+                (Scripted::Axis(a, v), d) => {
+                    let v = if d { v } else { 0.0 };
+                    match a {
+                        Axis::LeftX => s.stick.0 = v,
+                        Axis::LeftY => s.stick.1 = v,
+                        Axis::RightX => s.rstick.0 = v,
+                        Axis::RightY => s.rstick.1 = v,
+                        Axis::TriggerLeft => s.lt = v,
+                        Axis::TriggerRight => s.rt = v,
+                    }
+                }
             }
         }
     }
@@ -661,10 +797,17 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let port_ui = colorui::frame(h, &btns, screen == Screen::Menu);
     btns.extend(colorui::buttons());
     let inventory_opened = screen == Screen::Inventory && s.screen != Some(Screen::Inventory);
+    {
+        let State { keys, pad, stale_keys, stale_pad, .. } = &mut *s;
+        stale_keys.retain(|k| keys.contains(k));
+        stale_pad.retain(|b| pad.contains(b));
+    }
     if s.screen != Some(screen) {
         if s.screen.is_some() {
             lift_all(h, c);
         }
+        s.stale_keys = s.keys.clone();
+        s.stale_pad = s.pad.clone();
         s.screen = Some(screen);
         s.a_at = None;
         s.b_at = None;
@@ -678,7 +821,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     // The actions bar (menus only).
     let mut acts = Vec::new();
     if screen == Screen::Gameplay {
-        let (dx, dy) = direction(s, [K::W, K::A, K::S, K::D]);
+        let (dx, dy) = direction(s, [K::W, K::A, K::S, K::D], crate::player::aiming());
         if dx == 0.0 && dy == 0.0 {
             hold(h, c, STICK, false, STICK_CENTRE);
         } else if !touch::is_down(h, STICK) {
@@ -695,7 +838,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         // No badges on the HUD's touch buttons: the controls picture (F1 /
         // View) and the prompts under the help and pause icons show the
         // buttons instead.
-        gameplay_actions(s);
+        gameplay_actions(h, s);
         // F1 / View: the controls picture on / off (controls.rs).
         if pressed(&mut s.controls_held, s.pad.contains(&Button::Back) || s.keys.contains(&K::F1)) {
             crate::controls::toggle();
@@ -730,7 +873,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 cur = Some(b);
             }
         }
-        let nav = dpad(s, screen == Screen::Inventory);
+        let nav = dpad(s);
         if nav != (0, 0) && (nav != s.nav || now >= s.nav_next) {
             s.nav_next = now + if nav != s.nav { NAV_DELAY } else { NAV_REPEAT };
             if cur.is_some_and(|b| b.name == colorui::BAR_NAME) && nav.0 != 0 && nav.1 == 0 {
@@ -764,8 +907,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         s.lb_held = lb;
         s.rb_held = rb;
 
-        // A / Enter: the focused button, else at the pointer.
-        let a = s.pad.contains(&Button::A) || s.keys.contains(&K::Return) || s.keys.contains(&K::KpEnter);
+        // A / Enter / Space: the focused button, else at the pointer.
+        let a = s.pad.contains(&Button::A) || [K::Return, K::KpEnter, K::Space].iter().any(|k| s.keys.contains(k));
         if a && !s.a_held {
             s.a_follow = false;
             s.a_at = None;
@@ -793,8 +936,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         s.a_held = a;
         hold(h, c, FIRST, s.a_at.is_some(), s.a_at.unwrap_or(s.pointer));
 
-        // B / Esc / Backspace: the back button, or a dialog's Cancel.
-        let bk = s.pad.contains(&Button::B) || s.keys.contains(&K::Escape) || s.keys.contains(&K::Backspace);
+        // B / Esc / Backspace: the back button, or a dialog's Cancel. In the
+        // inventory also Y / Tab, the buttons that opened it (not while still
+        // held from opening it).
+        let closes = screen == Screen::Inventory
+            && ((s.pad.contains(&Button::Y) && !s.stale_pad.contains(&Button::Y)) || (s.keys.contains(&K::Tab) && !s.stale_keys.contains(&K::Tab)));
+        let bk = s.pad.contains(&Button::B) || s.keys.contains(&K::Escape) || s.keys.contains(&K::Backspace) || closes;
         if bk && !s.b_held {
             s.b_at = b_target(&btns).map(|b| b.centre());
             if main_menu(&btns) {
@@ -846,7 +993,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             acts = inventory_acts(h, &btns);
             for (i, &(pad, key, name, label)) in INVENTORY.iter().enumerate() {
                 let target = btns.iter().find(|b| b.name == name && b.root == INVENTORY_ROOT);
-                let down = s.pad.contains(&pad) || s.keys.contains(&key);
+                let down = pad.map_or(s.rt > 0.5, |p| s.pad.contains(&p)) || s.keys.contains(&key);
                 let at = target.filter(|b| b.enabled).map(|b| b.centre());
                 hold(h, c, FIRST + 2 + i, down && at.is_some(), at.unwrap_or((0.0, 0.0)));
                 if let Some(b) = target {

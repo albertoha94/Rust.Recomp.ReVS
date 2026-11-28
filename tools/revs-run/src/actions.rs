@@ -52,7 +52,7 @@ impl Act {
             Act::Help => Pad::View,
             Act::Ok => Pad::Menu,
             Act::Colour => Pad::Bumpers,
-            Act::Equip | Act::Use => Pad::Face("Y"),
+            Act::Equip | Act::Use => Pad::Pill("RT"),
             Act::Give => Pad::Pill("RB"),
             Act::Combine => Pad::Face("X"),
             Act::Discard => Pad::Pill("LB"),

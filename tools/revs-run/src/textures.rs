@@ -184,6 +184,8 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
         let mut px = vec![0u8; (w * h * 4) as usize];
         gl21::PixelStorei(gl21::PACK_ALIGNMENT, 1);
         gl21::GetTexImage(gl21::TEXTURE_2D, 0, gl21::RGBA, gl21::UNSIGNED_BYTE, px.as_mut_ptr() as *mut _);
+        // Real-ESRGAN's version for the next start (made at run time, not in the .ipa).
+        crate::esrgan::later(key, kind, w, h, &px);
         let (w2, h2, big) = auto_upscale(kind, w, h, &px);
         upload_big(g, w2, h2, &big);
         st.replaced.insert(tex);

@@ -20,9 +20,17 @@ A release must never hold game code, so the runner is split in two:
   paths relative to `--out` (the runner resolves relative paths against the build folder), compiles the C with the
   bundled clang (`-O2 -ffp-contract=off -DRC_NATIVE -DRC_DLL`, 8 at a time) and links `rc_game.dll`. It prints
   `progress <0..1> <text>` lines for RecompLauncher and logs to `<out>/prepare.log`. Without `--ipa` it reuses the
-  kept `game.ipa`.
+  kept `game.ipa`. It writes `rc_game.version` next to the DLL; run again by the same release with the same `.ipa`,
+  it keeps the DLL and only does the images. Last, it runs `revs-run <out> --prepare-textures` (`src/esrgan.rs`):
+  every 2D and 3D image from the `.ipa` to `textures/dump` (`mcts.rs`), the ones in `tools/textures.txt` 4x with
+  the bundled Real-ESRGAN into `textures/load` (the models and names of `tools/upscale-textures.ps1`; small ones
+  first; no console window), `textures/upscaled.txt` written, `dump` deleted. The manifest's `prepare.done` lists
+  `upscaled.txt`, so RecompLauncher runs setup again until it exists. If Real-ESRGAN fails on the first image (no
+  Vulkan), the marker says `real-esrgan: off` and the built-in upscaler does the 2D images at run time.
 - `tools/release/trim-llvm-mingw.py` cuts llvm-mingw down to clang, lld and the 17 headers / 13 libraries a probe
-  build of the runtime uses (133 MB, 50 MB zipped). `tools/release/package.py` makes
+  build of the runtime uses (133 MB, 50 MB zipped). `tools/release/package.py --realesrgan=<folder>` copies
+  `realesrgan-ncnn-vulkan.exe`, `vcomp140.dll` and the two models setup uses (`x4plus`, `x4plus-anime`; checked by
+  SHA-256) into `realesrgan/` with their licences (`realesrgan/LICENSE.txt`). It makes
   `Rust.Recomp.ReVS-v<version>-windows-x64.zip` and refuses a developer `revs-run` or anything made from a game.
   `tools/release/recomplauncher.json` is the launcher manifest (`@VERSION@` filled in).
 - `.github/workflows/release.yml` does all of it on a `v*` tag and makes a GitHub pre-release.
@@ -441,11 +449,11 @@ forced by a temporary switch, removed); the mouse click on the icon is not scrip
 
 | Menus (pause dialog too) | Controller | Keyboard | Touch |
 |---|---|---|---|
-| selection box, jumps between the game's buttons | D-pad | arrows | - |
+| selection box, jumps between the game's buttons | D-pad | arrows, W A S D | - |
 | pointer (a triangle; over a button it takes the selection box there) | left or right stick | - (mouse) | - |
-| press the selected button (no button on screen: touch at the pointer) | A | Enter | its centre / pointer |
+| press the selected button (no button on screen: touch at the pointer) | A | Enter, Space | its centre / pointer |
 | help ("?", `BtnHelp`), while held | Select (View) | F1 | its centre |
-| slide-to-confirm bar (focused) | A | Enter | swipe across the bar |
+| slide-to-confirm bar (focused) | A | Enter, Space | swipe across the bar |
 | back (hidden back button, else a dialog's Cancel) | B | Esc, Backspace | BtnBack / BtnNo centre |
 | OK / Cancel (bottom centre) | Start | (Enter on it) | `BtnOK` centre, else 240,300 |
 | side buttons | Y / LB / LT / RB / RT | 1 / 2 / 3 / 4 / 5 | 39,141 / 39,211 / 441,141 / 441,211 / 441,281 |
@@ -454,9 +462,9 @@ forced by a temporary switch, removed); the mouse click on the icon is not scrip
 | Inventory | Controller | Keyboard | Touch |
 |---|---|---|---|
 | focus over the item grid and the four commands | D-pad | arrows, W A S D | - |
-| press the focused button | A | Enter | its centre |
-| Equip (Use) / Give / Combine / Discard | Y / RB / X / LB | 1 / 2 / 3 / 4 | BtnSel1-4 centre (when enabled) |
-| close | B | Esc, Backspace | BtnBack |
+| press the focused button | A | Enter, Space | its centre |
+| Equip (Use) / Give / Combine / Discard | RT / RB / X / LB | 1 / 2 / 3 / 4 | BtnSel1-4 centre (when enabled) |
+| close | B, Y | Esc, Backspace, Tab | BtnBack |
 
 Checked with scripted keys: walking and aiming at once (two fingers), firing, inventory, pause, pointer, Cancel.
 
@@ -748,3 +756,60 @@ character the outfit hash, the starting colour (shown as the original texture) a
   touchHLE ignores frame types it doesn't know, so mixed games still work (the touchHLE side just shows no colours).
   In that lobby only your own portrait is a live button (none once everyone is ready); the others' are hidden buttons (`lyt.rs` keeps them as
   `hidden_buttons`) whose pictures the game still draws, which is where their dots go.
+
+Version 0.2.2 fixes (2026-11-27):
+- Keyboard in menus: W A S D move the selection box like the arrows, Space presses like Enter (a player report said
+  the keyboard did nothing: most likely WASD / Space on the title and main menu). The report now has an `input:` part:
+  key and controller button presses counted, the first 60 with frame and layout, and the window gaining or losing the
+  keyboard focus. Keys and buttons already down when the layout changes press nothing until released (Esc closing
+  the inventory opened the pause dialog; B closing it would reopen it).
+- Scripted controller for test runs: `--key=F1-F2:Pad:a` (SDL button names: `a`, `b`, `x`, `y`, `back`, `start`,
+  `leftshoulder`, `dpup`, ...) and `--key=F1-F2:Axis:leftx=0.8` (`leftx`, `lefty`, `rightx`, `righty`,
+  `lefttrigger`, `righttrigger`; held at that value, back to 0 at F2).
+- Controller aim speed: `LYT_Cmp_VirtualPad::_Set_InputPoint` (0x45164) clamps the finger to +0xb8 = 45 game points
+  from the centre (+0xa8/+0xac; released past +0xc0 = 190) and, per axis, calls the input "strong" (2, fast aim turn)
+  only at +0xb4 - 1 = 44 points or more on that axis, else "weak" (1, slow). Keys put the finger right on an axis at
+  49 points: always fast. A stick at 0.8, or 15 degrees off an axis, gave 40-43: always slow. `input.rs`
+  `stick_shape`: moving, the tilt is scaled so 0.75 is the full radius; aiming, each axis on its own: under 0.3 nothing
+  (axial dead zone), from 0.75 full, in between up to 0.85 of the radius (a slow turn for fine aim). Seen with
+  REVS_PLAYERLOG (`pad point` lines): 0.8 with 0.25 vertical drift now gives (122, 247) = full, 0.5 gives 91.
+- LT aims on / off like the right mouse button (it was held).
+- Aiming with nothing in hand: after the last grenade is thrown the gun slot (`GM_CtrlParam` +0x1c4) is 0, and the
+  aim bit then sent the player into a broken aim. Aim now plays the game's error sound instead
+  (`Bio4_Sound::PlaySE(0x391d90, 6, 100)`, `SND_VS_SE_CAUTION`, as the inventory does for a refused command; the
+  sound names are printed by the game at start: `REVS_GAMEOUT_LINES=100000` shows all of the game's output).
+- Quick heal, Q / B (controller: X reloads, Y opens the inventory, B heals): at the player's step, standing or
+  aiming, `BioVS_GameAttacheCase::UseItem(case, GM_CtrlMain*, node, 0)` (0x111f84, what the inventory's Use button
+  calls) on the first of: First Aid Spray, G+R herb, G+G herb, green herb. Item params (`Bio4_ItemParam`, 0x14 bytes:
+  +0 index, +2 id, +0xc type, +0xd sub): healing items are type 2, ids 0x28-0x34; the ones the game uses are 0x28 green
+  (heals 600), 0x2a red (heals nothing alone), 0x2c G+R (full), 0x2f G+G (1300), 0x31 First Aid Spray (full), from
+  `Bio4_ItemInfo::GetHealing` (info at 0x390c88: +0x3c table of 4-byte entries by sub, +2 the amount, -1 full) and
+  the icons. Health (`GM_CtrlMain_Player::Heal`): character = player +0 -> +0x140, health u16 at +0x22c, most at
+  (+0x2dc -> +4) + (+0x24c) * 30 + 4 (2000 for Chris). At full health, or with no healing item: the error sound and
+  nothing used. Checked in Training: REVS_SETHP=1280:500, X: spray used, health 2000; X again: error sound.
+  Research switches (player.rs `research`): REVS_POKE, REVS_SETHP, REVS_CASELOG, REVS_DYING (sets only the dying flag).
+  Not while dying (down, waiting for a partner): quick heal used items there. Dying is
+  `GM_ObjP_ChState::Check_isDying` (0xfa2b8), a byte at +0x97 of the character's state block (character +0x22c,
+  which starts with health), i.e. character +0x2c3; quick heal then plays the error sound.
+- Colour variants after the first match: from the second match on the game uploads the outfits from another buffer
+  (0x45e3d3f0... while `Entry_ErpTex` got 0x44fb7ebc...), so no player was found and every outfit stayed stock. When
+  the address isn't found the n-th outfit upload of the match is now the n-th character created (the order seen).
+  Checked: Training, Quit, Training again with `--colors=P1:Red,P2:Teal,P3:Yellow`: all three kept. REVS_COLORLOG=1
+  prints each outfit upload's address and the characters' data.
+- The inventory closes with the button that opened it, Tab / Y, as with Esc / B (not while still held from opening
+  it). Equip / Use moved from Y to RT on the controller.
+- Menu selection box jumping to the top button (a player's video: the box went back to Training / Local Match while
+  the pointer rested on Coin Shoot / Single Player): the screen's button list is gathered from each layout draw since
+  the last presented frame. A layout is drawn once per game step, so a frame held each button 3 times at 60 fps, 2 at
+  40, 1 at 20, and a varying number when frames take longer. The list's signature (its names, sorted) then changed
+  from one pass to the next, which reads as "a new screen opened": the box went to the top button, and back under the
+  pointer only when it moved. Each layout is now walked once per presented frame (`lyt.rs` `current_walked`), and the
+  signature drops repeated names.
+- Upscaling in releases (RecompLauncher players saw the game's own small icons and 3D textures): the AI files were a
+  developer-only step (`tools/upscale-textures.ps1`). Setup now does it with a bundled Real-ESRGAN (see Releases
+  above). `--extract-textures` also reads the 2D images now: they are `MCT_` files of their own in `Acv_Tex.bin` (83),
+  laid out like the 3D ones but with the data running to the end, and also plain RGBA8 / RGB8 (4 or 3 bytes a pixel,
+  `glTexImage2D` format 0x1908 / 0x1907). 18 of the 20 listed 2D images are there; the menu font
+  (367663e40dd6ed64) and the P1-P4 labels (849d8dce29b58110) are made at run time: the first time one is uploaded
+  without a file, `esrgan::later` upscales it in a background thread (it loads from the next start; the built-in
+  upscaler draws it meanwhile).

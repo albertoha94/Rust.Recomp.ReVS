@@ -6,9 +6,9 @@
 //! the last state. REVS_PLAYERLOG=1 also prints the HUD's input handlers,
 //! reloads and equips as they run.
 
-use crate::Host;
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
-use std::sync::Mutex;
+use crate::{Cpu, Host};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 pub const CHANGE_STATE: u32 = 0x13b5c8;
 /// `GM_CtrlMain_Player::Main_Mission(this, GM_CtrlMain*)`: the player's step.
@@ -56,10 +56,13 @@ const AIM_CANCEL: u32 = 0x13b6f0;
 /// `GM_CtrlLyt_AC::SelectItem(this, n)`: the inventory selects grid item n
 /// (-1: none; the grid is the case's items without the knife, in order).
 const SELECT_ITEM: u32 = 0x953ac;
+/// Research only: `LYT_Cmp_VirtualPad::_Set_InputPoint(this, Point2i&)`.
+const PAD_POINT: u32 = 0x45164;
 pub fn hooks() -> Vec<u32> {
     let mut v = vec![CHANGE_STATE, MAIN_MISSION, SELECT_ITEM, SET_AC_RELOAD, EQUIP, SET_EQUIP_CTG, QUICK_EQP_MODE, SET_EVE_BTN, HDL_PAD, HDL_KNIF, HDL_GUN, HDL_EVE, HDL_POST, HDL_SCOPE, AIM_CANCEL];
     if log() {
         v.extend(STATE_FNS.iter().map(|e| e.0));
+        v.push(PAD_POINT);
     }
     v
 }
@@ -118,9 +121,74 @@ fn log() -> bool {
     std::env::var_os("REVS_PLAYERLOG").is_some()
 }
 
+/// Research switches, at each player step:
+/// - REVS_POKE=F:ADDR:VALUE[,...] (hex): a 32-bit write at presented frame F
+///   (the first player step from then);
+/// - REVS_SETHP=F:N: the player's health set to N at frame F (to test healing);
+/// - REVS_CASELOG=1: every 100 frames the gun slot and the case's items (item
+///   param address, count, its first 0x20 bytes).
+fn research(h: &Host, frame: u64, player: u32) {
+    static ENV: OnceLock<(Vec<(u64, u32, u32)>, Option<(u64, u16)>, bool, Option<u64>)> = OnceLock::new();
+    let (pokes, set_hp, case_log, set_dying) = ENV.get_or_init(|| {
+        let hex = |t: &str| u32::from_str_radix(t.trim_start_matches("0x"), 16).ok();
+        let pokes = std::env::var("REVS_POKE").unwrap_or_default().split(',').filter_map(|p| {
+            let mut it = p.split(':');
+            Some((it.next()?.parse().ok()?, hex(it.next()?)?, hex(it.next()?)?))
+        }).collect();
+        let set_hp = std::env::var("REVS_SETHP").ok().and_then(|v| {
+            let (f, n) = v.split_once(':')?;
+            Some((f.parse().ok()?, n.parse().ok()?))
+        });
+        // REVS_DYING=F: the dying flag set at frame F (only the flag: to test quick heal).
+        let dying = std::env::var("REVS_DYING").ok().and_then(|v| v.parse().ok());
+        (pokes, set_hp, std::env::var_os("REVS_CASELOG").is_some(), dying)
+    });
+    // Steps are 20 a second and frames up to 60: due since the last step.
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let last = LAST.swap(frame, Ordering::Relaxed);
+    let due = |f: u64| last < f && f <= frame;
+    for &(f, a, x) in pokes {
+        if due(f) {
+            h.wr32(a, x);
+        }
+    }
+    if let Some((f, n)) = *set_hp {
+        let ch = h.rd32(h.rd32(player) + 0x140);
+        if due(f) && ch != 0 {
+            h.wr32(ch + 0x22c, (h.rd32(ch + 0x22c) & 0xffff_0000) | n as u32);
+        }
+    }
+    if let Some(f) = *set_dying {
+        let ch = h.rd32(h.rd32(player) + 0x140);
+        if due(f) && ch != 0 {
+            h.wr8(ch + 0x22c + 0x97, 1);
+            println!("player f{frame}: dying flag set");
+        }
+    }
+    if *case_log && frame % 100 == 0 {
+        let n = h.rd32(EQP_GUN);
+        println!("case f{frame} gun slot {n:#x} item {:#x} state {:?}", if n != 0 { h.rd32(n + 8) } else { 0 }, state());
+        for i in 0..10u32 {
+            let node = SLOTS + i * SLOT_SIZE;
+            let item = h.rd32(node + 8);
+            if item != 0 {
+                let b: Vec<String> = (0..0x20).map(|k| format!("{:02x}", h.rd8(item + k))).collect();
+                println!("case f{frame} slot {i} item {item:#x} count {} [{}]", h.rd32(node + 12), b.join(" "));
+            }
+        }
+    }
+}
+
 /// At the entry of a HOOKS function.
-pub fn on_enter(h: &Host, frame: u64, addr: u32, r: [u32; 4]) {
+pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
     if addr == MAIN_MISSION {
+        if CAUTION.swap(false, Ordering::Relaxed) {
+            play_se(c, SE_CAUTION);
+        }
+        research(h, frame, r[0]);
+        if HEAL.swap(false, Ordering::Relaxed) {
+            use_heal(h, c, frame, r[0], r[1]);
+        }
         let held = HELD.load(Ordering::Relaxed);
         if held != 0 {
             h.wr32(INPUT_HELD, h.rd32(INPUT_HELD) | held);
@@ -161,6 +229,18 @@ pub fn on_enter(h: &Host, frame: u64, addr: u32, r: [u32; 4]) {
             println!("player f{frame}: runs {n}");
         }
         *l = addr;
+        return;
+    }
+    if addr == PAD_POINT {
+        let f = |o: u32| f32::from_bits(h.rd32(r[0] + o));
+        let (cx, cy) = (h.rd32(r[0] + 0xa8) as i32, h.rd32(r[0] + 0xac) as i32);
+        let (px, py) = (h.rd32(r[1]) as i32, h.rd32(r[1] + 4) as i32);
+        println!(
+            "player f{frame}: pad point ({px}, {py}) centre ({cx}, {cy}) b4 {} b8 {} bc {} c0 {} | last c4 {} c8 {} cc {} ce {} e8 {} ec {} f0 {} f4 {}",
+            f(0xb4), f(0xb8), f(0xbc), f(0xc0), f(0xc4), f(0xc8),
+            h.rd16(r[0] + 0xcc) as i16, h.rd16(r[0] + 0xce) as i16,
+            h.rd32(r[0] + 0xe8), h.rd32(r[0] + 0xec), h.rd32(r[0] + 0xf0), h.rd32(r[0] + 0xf4)
+        );
         return;
     }
     let name = match addr {
@@ -317,4 +397,107 @@ pub fn selected_is_usable(h: &Host) -> bool {
     let Some(&slot) = grid_slots(h).get(n) else { return false };
     let item = h.rd32(SLOTS + slot * SLOT_SIZE + 8);
     item != 0 && h.rd8(item + 0xc) != 0
+}
+
+/// `Bio4_Sound::PlaySE(this, id, volume)` and the game's one `Bio4_Sound`.
+const PLAY_SE: u32 = 0x256f4;
+const SOUND: u32 = 0x391d90;
+/// `SND_VS_SE_CAUTION`: the game's "can't do that" sound (the inventory plays
+/// it for a command that isn't allowed).
+const SE_CAUTION: u32 = 6;
+
+fn play_se(c: &mut Cpu, id: u32) {
+    crate::guest_call(c, PLAY_SE, &[SOUND, id, 100, u32::MAX]);
+}
+
+/// The error sound waiting for the player's next step.
+static CAUTION: AtomicBool = AtomicBool::new(false);
+
+/// Plays the game's error sound (at the player's next step).
+pub fn caution() {
+    CAUTION.store(true, Ordering::Relaxed);
+}
+
+/// Something is in hand to aim with: the gun slot holds an item. After the
+/// last grenade is thrown it holds none, and the game's aim then goes wrong.
+pub fn has_weapon(h: &Host) -> bool {
+    let node = h.rd32(EQP_GUN);
+    node != 0 && h.rd32(node + 8) != 0
+}
+
+/// A quick heal waiting for the player's next step.
+static HEAL: AtomicBool = AtomicBool::new(false);
+
+/// Uses the best healing item in the case (at the player's next step).
+pub fn quick_heal() {
+    HEAL.store(true, Ordering::Relaxed);
+}
+
+/// `BioVS_GameAttacheCase::UseItem(case, GM_CtrlMain*, Bio4_ItemNode*, 0)`,
+/// what the inventory's Use button calls (`_HdlPressUseEquipBtn`).
+const USE_ITEM: u32 = 0x111f84;
+/// Healing items by the item id (`Bio4_ItemParam` +2), best first: First Aid
+/// Spray and the G+R herb heal fully, G+G 1300, Green 600 (the game's
+/// healing table, `Bio4_ItemInfo::GetHealing`; the red herb alone heals
+/// nothing). Item type (+0xc) 2 is a healing item.
+const HEAL_ORDER: [(u16, &str); 4] = [(0x31, "First Aid Spray"), (0x2c, "G+R herb"), (0x2f, "G+G herb"), (0x28, "green herb")];
+
+/// The player's health and its most (`GM_CtrlMain_Player::Heal`): the
+/// character object (player +0 -> +0x140) keeps it at +0x22c; the most is in
+/// its parameter table (+0x2dc -> +4), entry (+0x24c) of 30 bytes, at +4.
+fn health(h: &Host, player: u32) -> Option<(u16, u16)> {
+    let ch = h.rd32(h.rd32(player) + 0x140);
+    let table = h.rd32(ch + 0x2dc);
+    if ch == 0 || table == 0 {
+        return None;
+    }
+    let max = h.rd16(h.rd32(table + 4) + h.rd8(ch + 0x24c) as u32 * 30 + 4);
+    Some((h.rd16(ch + 0x22c), max))
+}
+
+/// `GM_ObjP_ChState::Check_isDying` (0xfa2b8): a byte at +0x97 of the
+/// character's state block (+0x22c, where health is), set by `Set_DyingFlg`.
+fn dying(h: &Host, player: u32) -> bool {
+    let ch = h.rd32(h.rd32(player) + 0x140);
+    ch != 0 && h.rd8(ch + 0x22c + 0x97) != 0
+}
+
+/// Uses the first healing item of HEAL_ORDER in the case, standing or aiming;
+/// with none, or at full health (nothing to heal: the item is kept), the
+/// error sound.
+fn use_heal(h: &Host, c: &mut Cpu, frame: u64, player: u32, ctrl: u32) {
+    if !matches!(state(), Some(MOVE | AIM)) {
+        return;
+    }
+    // Dying (down, waiting for a partner's help): no healing items, as in the game.
+    if dying(h, player) {
+        if log() {
+            println!("player f{frame}: quick heal: dying, nothing used");
+        }
+        play_se(c, SE_CAUTION);
+        return;
+    }
+    let hp = health(h, player);
+    if log() {
+        println!("player f{frame}: quick heal, health {hp:?}");
+    }
+    if hp.is_some_and(|(now, max)| now >= max) {
+        play_se(c, SE_CAUTION);
+        return;
+    }
+    let slot = HEAL_ORDER.iter().find_map(|&(id, name)| {
+        (0..10).map(|i| SLOTS + i * SLOT_SIZE).find(|&node| {
+            let item = h.rd32(node + 8);
+            item != 0 && h.rd8(item + 0xc) == 2 && h.rd16(item + 2) == id && h.rd32(node + 12) > 0
+        }).map(|node| (node, name))
+    });
+    match slot {
+        Some((node, name)) => {
+            let r = crate::guest_call(c, USE_ITEM, &[CASE, ctrl, node, 0]);
+            if log() {
+                println!("player f{frame}: quick heal: {name} (slot {:#x}) -> {r}", node);
+            }
+        }
+        None => play_se(c, SE_CAUTION),
+    }
 }

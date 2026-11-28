@@ -14,8 +14,8 @@
   "prepare": {
     "program": ["revs-prepare.exe"],
     "args": ["--ipa={input:ipa}", "--out={install}/game"],
-    "label": "Recompiling the game from your copy (a few minutes)",
-    "done": ["{install}/game/rc_game.dll", "{install}/game/game.ipa"],
+    "label": "Recompiling the game from your copy and upscaling its images (a few minutes)",
+    "done": ["{install}/game/rc_game.dll", "{install}/game/game.ipa", "{install}/game/textures/upscaled.txt"],
     "keeps_copy": true
   },
   "start": {

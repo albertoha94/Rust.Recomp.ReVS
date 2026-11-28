@@ -16,6 +16,7 @@ env:
   LLVM_MINGW: llvm-mingw-20261104-ucrt-x86_64
   LLVM_MINGW_SHA256: 552191b5754c49a5a20723276a6fc56541ea1922c4c50b7b669022333fc1b40f
   TOUCHHLE_COMMIT: e7790a835399a4de7335b61b2cb85ad129527637
+  REALESRGAN_URL: https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip
 
 jobs:
   windows:
@@ -52,9 +53,17 @@ jobs:
           }
           # package.py checks their SHA-256.
 
+      - name: Real-ESRGAN (setup upscales the game's images with it)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\realesrgan.zip"
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip $env:REALESRGAN_URL
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\realesrgan"
+          # package.py checks the SHA-256 of each file it takes.
+
       - name: Package
         shell: pwsh
-        run: python tools/release/package.py --version=$env:GITHUB_REF_NAME --clang="$env:RUNNER_TEMP\clang" --dylibs="$env:RUNNER_TEMP\dylibs" --out=dist
+        run: python tools/release/package.py --version=$env:GITHUB_REF_NAME --clang="$env:RUNNER_TEMP\clang" --dylibs="$env:RUNNER_TEMP\dylibs" --realesrgan="$env:RUNNER_TEMP\realesrgan" --out=dist
 
       - name: Pre-release
         shell: pwsh
@@ -62,9 +71,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $zip = Get-ChildItem dist -Filter *.zip | Select-Object -First 1
-          $notes = @"
-          Windows build for RecompLauncher, or to set up by hand. **No game files are included:** the setup step recompiles the game on your PC from your own ``Resident_Evil_Mercenaries_VS._1.10.10_ios_4.2.ipa`` (about a minute).
-
-          By hand: unzip, run ``revs-prepare.exe --ipa=<your .ipa>``, then ``revs-run.exe game``. See the README for features, test status and controls.
-          "@
-          gh release create $env:GITHUB_REF_NAME $zip.FullName --prerelease --title "$env:GITHUB_REF_NAME (beta)" --notes $notes
+          # The standard text and what's new (tools/release/notes/v<version>.md, required).
+          $notes = Join-Path $env:RUNNER_TEMP "notes.md"
+          python tools/release/notes.py $env:GITHUB_REF_NAME > $notes
+          if ($LASTEXITCODE -ne 0) { throw "release notes missing" }
+          gh release create $env:GITHUB_REF_NAME $zip.FullName --prerelease --title "$env:GITHUB_REF_NAME (beta)" --notes-file $notes

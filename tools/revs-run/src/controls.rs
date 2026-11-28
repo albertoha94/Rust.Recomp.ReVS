@@ -405,12 +405,12 @@ fn controller() -> Vec<Ui> {
     }
     ui.extend(d.into_iter().map(|u| u.scaled(0.92, DRAWING)));
     use Prompt::*;
-    let rows: [(usize, Prompt, &str); 14] = [
+    let rows: [(usize, Prompt, &str); 15] = [
         (0, Stick("L"), "Move"),
         (0, DPad([false, true, false, false]), "180 Turn"),
         (0, DPad([true, false, false, false]), "Dash (Wesker only)"),
         (0, DPad([true; 4]), "While aiming - Dodge"),
-        (0, Pill("LT"), "Aim (Hold)"),
+        (0, Pill("LT"), "Aim (Toggle On/Off)"),
         (0, Stick("R"), "Knife (press)"),
         (0, View, "Controls"),
         (0, Face(Pad::Menu), "Pause (Single Player Only)"),
@@ -418,8 +418,9 @@ fn controller() -> Vec<Ui> {
         (1, Pill("RB"), "Next weapon"),
         (1, Pill("RT"), "While aiming - Fire"),
         (1, Face(Pad::Face("A")), "Interact / Pick up"),
-        (1, Face(Pad::Face("Y")), "Reload"),
-        (1, Face(Pad::Face("X")), "Inventory"),
+        (1, Face(Pad::Face("X")), "Reload"),
+        (1, Face(Pad::Face("Y")), "Inventory"),
+        (1, Face(Pad::Face("B")), "Quick heal"),
     ];
     let mut n = [0; 2];
     for (col, p, label) in rows {
@@ -462,7 +463,7 @@ fn keyboard() -> Vec<Ui> {
         ("Esc", 0.0, 0.0, 22.0, true),
         ("F1", 28.0, 0.0, k, true),
         ("Tab", 0.0, 22.0, 24.0, true),
-        ("Q", 26.0, 22.0, k, false),
+        ("Q", 26.0, 22.0, k, true),
         ("W", 45.0, 22.0, k, true),
         ("E", 64.0, 22.0, k, true),
         ("R", 83.0, 22.0, k, true),
@@ -485,7 +486,7 @@ fn keyboard() -> Vec<Ui> {
     // The mouse: both buttons and the wheel lit.
     mouse(&mut ui, [ox + 122.0, oy + 4.0, 32.0, 56.0], None);
     use Prompt::*;
-    let rows: [(usize, Prompt, &str); 13] = [
+    let rows: [(usize, Prompt, &str); 14] = [
         (0, Keys(&["WASD"]), "Move"),
         (0, Keys(&["Shift", "S"]), "180 Turn"),
         (0, Keys(&["Shift", "W"]), "Dash (Wesker only)"),
@@ -493,6 +494,7 @@ fn keyboard() -> Vec<Ui> {
         (0, Keys(&["E"]), "Interact / Pick up"),
         (0, Keys(&["R"]), "Reload"),
         (0, Keys(&["F"]), "Knife"),
+        (0, Keys(&["Q"]), "Quick heal"),
         (1, Mouse(Click::Right), "Aim (Toggle On/Off)"),
         (1, Mouse(Click::Left), "While aiming - Fire"),
         (1, Mouse(Click::Wheel), "Weapon swap"),

@@ -901,8 +901,10 @@ pub fn report(h: &Host) {
     }
     if !h.fs.guest_out.is_empty() {
         let all: String = h.fs.guest_out.concat();
+        // REVS_GAMEOUT_LINES=N: more of it (research).
+        let n = std::env::var("REVS_GAMEOUT_LINES").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
         println!("game output (stdout/stderr), last lines:");
-        for l in all.lines().rev().take(10).collect::<Vec<_>>().into_iter().rev() {
+        for l in all.lines().rev().take(n).collect::<Vec<_>>().into_iter().rev() {
             println!("    {l}");
         }
     }

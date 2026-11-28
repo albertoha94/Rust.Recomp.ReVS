@@ -33,6 +33,8 @@ pub enum Input {
     Hover(f32, f32),
     /// A controller was connected (true) or disconnected (false).
     PadPlugged(bool),
+    /// The window got (true) or lost (false) the keyboard focus.
+    Focus(bool),
 }
 
 /// Local Match player number of this window (`--player=N`, default 1).
@@ -183,6 +185,8 @@ impl Window {
                 Event::KeyUp { scancode: Some(k), keymod, .. } => {
                     out.push(Input::Key(k, false, keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD)))
                 }
+                Event::Window { win_event: sdl2::event::WindowEvent::FocusGained, .. } => out.push(Input::Focus(true)),
+                Event::Window { win_event: sdl2::event::WindowEvent::FocusLost, .. } => out.push(Input::Focus(false)),
                 Event::ControllerDeviceAdded { which, .. } => added.push(which),
                 Event::ControllerDeviceRemoved { which, .. } if pad_ids.contains(&which) => {
                     if let Some(i) = self.pads.iter().position(|p| p.instance_id() == which) {
