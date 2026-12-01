@@ -34,11 +34,17 @@ pub const FLICK_BACK: u32 = 0x8000;
 pub const FLICK_LEFT: u32 = 0x10000;
 pub const FLICK_RIGHT: u32 = 0x20000;
 
-/// Player states (`_Change_State`): raising the gun (`_State_AtkAimS`),
-/// aiming (`_State_AtkAimM`), firing (`_State_AtkMain`).
+/// Player states (`_Change_State`; `Main_Mission`'s switch at 0x14d940 runs
+/// them): raising the gun (`_State_AtkAimS`), aiming (`_State_AtkAimM`),
+/// aiming through the scope (`_State_AtkAimScope`: the Rocket Launcher; from
+/// state 2 when player +0x94 is set), aiming on the move (`_State_AtkAimMove`),
+/// firing (`_State_AtkMain`). States 4 and 5 fire (0x80, to state 6) and are
+/// lowered by 0x10 (`0x143550` / `0x143400`) like state 2.
 const MOVE: u16 = 0;
 const AIM_START: u16 = 1;
 const AIM: u16 = 2;
+const AIM_SCOPE: u16 = 4;
+const AIM_MOVE: u16 = 5;
 const FIRE: u16 = 6;
 /// Research only (REVS_PLAYERLOG): reload, equip, the HUD layout's handlers.
 const SET_AC_RELOAD: u32 = 0x154d64;
@@ -299,12 +305,12 @@ pub fn hold(bits: u32) {
 
 /// The player has the gun up (raising it, aiming or firing).
 pub fn aiming() -> bool {
-    matches!(state(), Some(AIM_START | AIM | FIRE))
+    matches!(state(), Some(AIM_START | AIM | AIM_SCOPE | AIM_MOVE | FIRE))
 }
 
 /// The player can fire (aiming, or between shots).
 pub fn can_fire() -> bool {
-    matches!(state(), Some(AIM | FIRE))
+    matches!(state(), Some(AIM | AIM_SCOPE | AIM_MOVE | FIRE))
 }
 
 /// `GM_CtrlParam` (a static object) is also the player's attaché case

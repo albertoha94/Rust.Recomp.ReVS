@@ -813,3 +813,15 @@ Version 0.2.2 fixes (2026-11-27):
   (367663e40dd6ed64) and the P1-P4 labels (849d8dce29b58110) are made at run time: the first time one is uploaded
   without a file, `esrgan::later` upscales it in a background thread (it loads from the next start; the built-in
   upscaler draws it meanwhile).
+
+Version 0.3.2, Rocket Launcher fix (2026-11-29):
+- Rocket Launcher aim: firing (left mouse / RT) and lowering (right mouse / LT) did nothing once it was aimed. The
+  player's states run from `Main_Mission`'s switch (0x14d940, the state at player +0x2a): 0 `_State_Move`,
+  1 `_AtkAimS`, 2 `_AtkAimM`, 3 `_AtkAimE`, 4 `_AtkAimScope`, 5 `_AtkAimMove`, 6 `_AtkMain`, 7 `_AtkReload`,
+  8 `_StandReload`, 9 `_Damage`, 10 `_HoldDamage`, 11 `_Down`, 12 `_Respawn`, 13-18 the `_Wep_` switches, 19
+  `_Wep_EqpRemove`, 20-27 ladders / fly down / door / intrude, 28 `_MvtPlay`, 29 none, 30-36 kick bonus / fixed item
+  / equip / trap / partner help, 37 `_Dash`, 38 `_DashAttack`. `_State_AtkAimM` goes to 4 on entry when player
+  +0x94 is set (the scoped weapon) and to 5 on the move; 4 and 5 go to 6 on the gun bit 0x80 and test 0x10 (lower)
+  in 0x143550 / 0x143400 like state 2. `player::aiming` / `can_fire` knew only 1, 2, 6, so in state 4 the port sent
+  0x80 for the right button (aim again) instead of 0x10, and nothing for the left. Both now include 4 and 5. Found
+  by reading the recompiled switch; not checked in a match by script (no scripted way to give the Rocket Launcher).
