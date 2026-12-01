@@ -6,6 +6,9 @@
 //!   picture, above the page number. Tap or click its arrows; or move the
 //!   D-pad focus onto it, then left / right change the colour (A: the next).
 //!   The picture itself shows the colour too (textures.rs `show_art`).
+//! - Character select, next to it: the laser sight's colour, "◀ ━● GREEN ▶"
+//!   (laser.rs), the same way. Only for your own player (COM players have no
+//!   laser sight).
 //!
 //! The bar changes the colour of the player whose lobby portrait was pressed
 //! last (pressing a portrait opens character select for that player, a COM
@@ -24,6 +27,9 @@ use std::sync::Mutex;
 pub const BAR: [f32; 4] = [100.0, 236.0, 110.0, 19.0];
 /// Its name in the D-pad focus list (input.rs).
 pub const BAR_NAME: &str = "PortColor";
+/// The laser colour bar, right of it (under the items).
+pub const LASER_BAR: [f32; 4] = [214.0, 236.0, 110.0, 19.0];
+pub const LASER_BAR_NAME: &str = "PortLaser";
 /// Width of one character's picture on the lobby portraits' sheet and on the
 /// character select sheet (Chris, Jill, Wesker in a row).
 const PORTRAIT_W: u32 = 42;
@@ -83,9 +89,11 @@ struct State {
     /// Lobby: each player's portrait, and character.
     portraits: [Option<[f32; 4]>; 4],
     chars: [Option<usize>; 4],
+    /// Character select: the laser bar is shown.
+    laser: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { screen: Screen::Other, edit: None, sel_ch: None, portraits: [None; 4], chars: [None; 4] });
+static STATE: Mutex<State> = Mutex::new(State { screen: Screen::Other, edit: None, sel_ch: None, portraits: [None; 4], chars: [None; 4], laser: false });
 
 /// The lobby's portraits and characters, if this is a lobby. In a Local
 /// Match lobby only your own portrait is a live button; the others' are
@@ -106,6 +114,15 @@ fn lobby(btns: &[Btn]) -> Option<([Option<[f32; 4]>; 4], [Option<usize>; 4])> {
             let pic = b.pics.iter().find(|(p, _)| p[2] == PORTRAIT_W && p[3] == PORTRAIT_H && p[0] % PORTRAIT_W == 0);
             rects[i - 1] = Some(pic.map_or(b.rect, |p| p.1));
             chars[i - 1] = pic.map(|(p, _)| (p[0] / PORTRAIT_W) as usize).filter(|&c| c < recolor::characters());
+        }
+    }
+    // An empty place (players still joining) keeps its hidden portrait
+    // button, but its "P1".."P4" label isn't drawn: no player there.
+    let imgs = lyt::images();
+    for i in 0..4 {
+        if !imgs.iter().any(|m| m.name == format!("Img{}P", i + 1)) {
+            rects[i] = None;
+            chars[i] = None;
         }
     }
     rects.iter().any(Option::is_some).then_some((rects, chars))
@@ -160,23 +177,44 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
         // SAFETY: called on the game's thread, whose GL context is current.
         unsafe { crate::textures::show_art(Some((ch, colour))) };
         let name = recolor::names()[colour].clone();
-        let [x, y, w, h] = BAR;
-        let cy = y + h / 2.0;
-        ui.push(Ui::Rect(BAR, [0.0, 0.0, 0.0, 0.65]));
-        ui.push(Ui::Frame(BAR, TEAL, 1.0));
-        ui.push(Ui::Tri([(x + 5.0, cy), (x + 13.0, cy - 5.5), (x + 13.0, cy + 5.5)], TEAL));
-        ui.push(Ui::Tri([(x + w - 5.0, cy), (x + w - 13.0, cy - 5.5), (x + w - 13.0, cy + 5.5)], TEAL));
+        let cy = bar_frame(&mut ui, BAR);
         let size = 13.0;
         let tw = label_width(&name, size);
-        let left = x + w / 2.0 - (12.0 + 5.0 + tw) / 2.0;
+        let left = BAR[0] + BAR[2] / 2.0 - (12.0 + 5.0 + tw) / 2.0;
         ui.extend(ball((left + 6.0, cy), 4.5, recolor::swatch(colour)));
         ui.push(Ui::Label((left + 17.0, cy), name, size, [0.93, 0.93, 0.89, 1.0]));
+        if s.edit.is_none_or(|e| e == recolor::local_player()) {
+            let (name, rgb) = crate::laser::COLOURS[crate::laser::choice()];
+            let cy = bar_frame(&mut ui, LASER_BAR);
+            let tw = label_width(name, size);
+            let left = LASER_BAR[0] + LASER_BAR[2] / 2.0 - (16.0 + 5.0 + tw) / 2.0;
+            // A beam ending in a dot.
+            ui.push(Ui::Rect([left, cy - 0.75, 12.0, 1.5], [rgb[0], rgb[1], rgb[2], 0.8]));
+            ui.push(Ui::Circle((left + 13.0, cy), 3.0, [rgb[0], rgb[1], rgb[2], 1.0]));
+            ui.push(Ui::Circle((left + 13.0, cy), 1.3, [1.0, 1.0, 1.0, 0.9]));
+            ui.push(Ui::Label((left + 21.0, cy), name.to_string(), size, [0.93, 0.93, 0.89, 1.0]));
+            s.laser = true;
+        } else {
+            s.laser = false;
+        }
     } else {
         s.screen = Screen::Other;
+        s.laser = false;
         // SAFETY: as above.
         unsafe { crate::textures::show_art(None) };
     }
     ui
+}
+
+/// A bar's backing, frame and arrows; returns its middle's y.
+fn bar_frame(ui: &mut Vec<Ui>, r: [f32; 4]) -> f32 {
+    let [x, y, w, h] = r;
+    let cy = y + h / 2.0;
+    ui.push(Ui::Rect(r, [0.0, 0.0, 0.0, 0.65]));
+    ui.push(Ui::Frame(r, TEAL, 1.0));
+    ui.push(Ui::Tri([(x + 5.0, cy), (x + 13.0, cy - 5.5), (x + 13.0, cy + 5.5)], TEAL));
+    ui.push(Ui::Tri([(x + w - 5.0, cy), (x + w - 13.0, cy - 5.5), (x + w - 13.0, cy + 5.5)], TEAL));
+    cy
 }
 
 /// Character portraits in rows (`ImgIconChara1`..`5`, 40 x 26, the
@@ -257,10 +295,27 @@ const P_W: u32 = 23;
 
 /// The port's own buttons on this screen, for the D-pad focus.
 pub fn buttons() -> Vec<Btn> {
-    if STATE.lock().unwrap().screen != Screen::Select {
+    let s = STATE.lock().unwrap();
+    if s.screen != Screen::Select {
         return Vec::new();
     }
-    vec![Btn { name: BAR_NAME.to_string(), root: "port".to_string(), kind: Kind::Button, enabled: true, rect: BAR, pics: Vec::new() }]
+    let btn = |name: &str, rect| Btn { name: name.to_string(), root: "port".to_string(), kind: Kind::Button, enabled: true, rect, pics: Vec::new() };
+    let mut v = vec![btn(BAR_NAME, BAR)];
+    if s.laser {
+        v.push(btn(LASER_BAR_NAME, LASER_BAR));
+    }
+    v
+}
+
+/// D-pad left / right on one of the port's bars (by its focus name). True:
+/// it was one.
+pub fn step_bar(name: &str, d: i32) -> bool {
+    match name {
+        BAR_NAME => step(d),
+        LASER_BAR_NAME => crate::laser::step(d),
+        _ => return false,
+    }
+    true
 }
 
 /// The colour bar: the next (+1) or previous (-1) colour.
@@ -288,9 +343,14 @@ pub fn press(at: (f32, f32)) -> bool {
         }
         s.screen
     };
+    // The left arrow's third goes back; the rest (the centre too: A) on.
+    let d = |r: [f32; 4]| if at.0 < r[0] + r[2] * 0.3 { -1 } else { 1 };
     if screen == Screen::Select && contains(BAR, at) {
-        // The left arrow's third goes back; the rest (the centre too: A) on.
-        step(if at.0 < BAR[0] + BAR[2] * 0.3 { -1 } else { 1 });
+        step(d(BAR));
+        return true;
+    }
+    if screen == Screen::Select && STATE.lock().unwrap().laser && contains(LASER_BAR, at) {
+        crate::laser::step(d(LASER_BAR));
         return true;
     }
     false

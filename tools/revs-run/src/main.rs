@@ -22,6 +22,7 @@
 //!                      through a pointer lands in rc_miss, which dispatches)
 
 mod audio;
+mod autonav;
 mod colorui;
 mod controls;
 mod esrgan;
@@ -35,10 +36,12 @@ mod nsfile;
 mod objc;
 mod import;
 mod interp;
+mod laser;
 mod input;
 mod lyt;
 mod mcts;
 mod recolor;
+mod split;
 mod textures;
 mod tweaks;
 mod net;
@@ -381,11 +384,43 @@ fn main() {
     let player_given = args.iter().any(|a| a.starts_with("--player="));
     let controller: Option<u32> = args.iter().find_map(|a| a.strip_prefix("--controller=")?.parse().ok());
     gamekit::parse_args(&args);
+    // --gk-auto=join: go through the menus and join the Local Match on this
+    // computer by itself (split-screen players 2-4, autonav.rs);
+    // --gk-auto=host: create one (test runs).
+    match args.iter().find_map(|a| a.strip_prefix("--gk-auto=")) {
+        Some("join") => autonav::enable(autonav::Mode::Join),
+        Some("host") => autonav::enable(autonav::Mode::Host),
+        _ => {}
+    }
+    args.retain(|a| !a.starts_with("--gk-auto="));
+    // --split=N (2-4): split-screen Local Match, this window is player 1 and
+    // starts players 2-N as hidden copies (split.rs), skipping the join
+    // screen (tests).
+    if let Some(n) = args.iter().find_map(|a| a.strip_prefix("--split=")?.parse::<u32>().ok()) {
+        split::set_players(n);
+        // Creating the session by hand: the COM players are set to leave a
+        // place for every split-screen player (autonav.rs).
+        // (Unless --gk-auto set a mode already.)
+        autonav::enable_if_off(autonav::Mode::Assist);
+    }
+    // Options the split-screen children get too.
+    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=")).cloned().collect();
+    // --child=N --split-frame=NAME:WxH: started by player 1's --split, as
+    // player N (split.rs; not for use by hand).
+    let child: Option<u32> = args.iter().find_map(|a| a.strip_prefix("--child=")?.parse().ok());
+    if let Some(n) = child {
+        let frame = args.iter().find_map(|a| a.strip_prefix("--split-frame=")).unwrap_or_default().to_string();
+        if let Err(e) = split::set_child(n, &frame) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+    args.retain(|a| !a.starts_with("--split=") && !a.starts_with("--child=") && !a.starts_with("--split-frame="));
     args.retain(|a| !a.starts_with("--player=") && !a.starts_with("--controller=") && !a.starts_with("--gk-peer="));
     let _ = window::PLAYER.set(player);
     // --windowed: start in a window (default: full screen). Test runs
     // (--frames) and Local Match windows always start windowed.
-    let _ = window::WINDOWED.set(args.iter().any(|a| a == "--windowed") || frames.is_some() || player_given);
+    let _ = window::WINDOWED.set(args.iter().any(|a| a == "--windowed") || frames.is_some() || (player_given && split::players() == 1));
     args.retain(|a| a != "--windowed");
     // --scale=N: the game draws N times its 480 x 320 (sharper picture);
     // default: picked from the desktop size (1080p: 4). --scale=1 = original.
@@ -504,8 +539,14 @@ fn main() {
             std::process::exit(1);
         }
     }
+    // Player 1 can start a split-screen (--split=N, or the join screen in
+    // Local Match): what its other players' copies are started with.
+    if split::child().is_none() {
+        split::setup(&build, &home, split_pass);
+    }
     // Each player's colour per character (port_colors.txt next to the save).
     recolor::init(&home);
+    laser::init(&home);
     records::init(&home);
     let list = build.join("recomp/images.json");
     let images: Vec<serde_json::Value> =
@@ -792,6 +833,7 @@ fn main() {
         let what = data_name(h, **a).map(|n| format!("imported data {n}")).unwrap_or_else(|| "untranslated code".into());
         println!("  call to {a:#x} ({what}): {n} times");
     }
+    split::stop();
     objc::report(h);
     fs::report(h);
     for l in &h.touch.log {
@@ -853,7 +895,7 @@ fn trace_setup() {
         }
     }
     add_hook(MIS_DRAW);
-    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain(player::hooks()) {
+    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS]).chain(laser::HOOKS).chain(player::hooks()) {
         add_hook(a);
     }
     let _ = TRACED.set(traced);
@@ -943,8 +985,17 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     if recolor::HOOKS.contains(&addr) {
         recolor::on_enter(host(), addr, (*c).r[0], (*c).r[1], (*c).r[14]);
     }
+    if laser::HOOKS.contains(&addr) {
+        laser::on_enter(host(), addr, (*c).r[0], (*c).r[14]);
+    }
     if records::HOOKS.contains(&addr) {
         records::on_enter(addr, [(*c).r[0], (*c).r[1], (*c).r[2], (*c).r[3]]);
+    }
+    if addr == split::SET_GAME_PLAYERS {
+        split::on_set_game_players(&mut *c);
+    }
+    if addr == split::GET_PROF_NAME {
+        split::on_get_name(host(), (*c).r[0]);
     }
     if font::HOOKS.contains(&addr) {
         font::on_enter(host(), addr, (*c).r[0]);

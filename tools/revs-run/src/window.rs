@@ -90,21 +90,24 @@ impl Window {
         let video_ctx = sdl.video()?;
         let player = PLAYER.get().copied().unwrap_or(1);
         let title = if player > 1 { format!("{title} - PLAYER {player}") } else { title.to_string() };
-        let window = video_ctx
-            .window(&title, w, h)
-            .position_centered()
-            .opengl()
-            .allow_highdpi()
-            .resizable()
-            .build()
-            .map_err(|e| e.to_string())?;
-        let mut window = window;
-        if !WINDOWED.get().copied().unwrap_or(false) {
+        // A split-screen child (split.rs) draws off screen for player 1's
+        // window: its own window stays hidden and small, and it opens no
+        // controllers (player 1 sends it its controller's events).
+        let child = crate::split::child().is_some();
+        let mut builder = video_ctx.window(&title, if child { 64 } else { w }, if child { 64 } else { h });
+        builder.position_centered().opengl().allow_highdpi();
+        if child {
+            builder.hidden();
+        } else {
+            builder.resizable();
+        }
+        let mut window = builder.build().map_err(|e| e.to_string())?;
+        if !child && !WINDOWED.get().copied().unwrap_or(false) {
             // Borderless, at the desktop's own resolution (no mode change).
             window.set_fullscreen(sdl2::video::FullscreenType::Desktop)?;
         }
         let events = sdl.event_pump()?;
-        let controllers = sdl.game_controller().ok();
+        let controllers = if child { None } else { sdl.game_controller().ok() };
         Ok(Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None })
     }
 
@@ -156,6 +159,34 @@ impl Window {
             None => true,
             Some(n) => pad_ids.iter().position(|&i| i == which) == Some(n),
         };
+        // Split-screen: each controller's events go to the player it belongs
+        // to (split.rs); the others' are sent to their copy of the game.
+        // The join screen takes the presses (releases still reach the game,
+        // so nothing held when it opened stays held).
+        let attached: Vec<u32> = self.pads.iter().filter(|p| p.attached()).map(|p| p.instance_id()).collect();
+        let pad = |which: u32, e: Input, out: &mut Vec<Input>| {
+            if crate::split::joining() {
+                match e {
+                    Input::Pad(b, true) => crate::split::join_pad(which, b, true),
+                    Input::Pad(_, false) => out.push(e),
+                    Input::Axis(_, v) if (v as i32).abs() < 8000 => out.push(e),
+                    _ => {}
+                }
+                return;
+            }
+            if crate::split::players() > 1 {
+                let i = attached.iter().position(|&id| id == which).unwrap_or(0);
+                match crate::split::owner(which, i, attached.len()) {
+                    Some(1) => {}
+                    Some(p) => {
+                        crate::split::forward(p, &e);
+                        return;
+                    }
+                    None => return,
+                }
+            }
+            out.push(e);
+        };
         for e in self.events.poll_iter() {
             match e {
                 Event::Quit { .. } => self.quit = true,
@@ -195,11 +226,15 @@ impl Window {
                     }
                     out.push(Input::PadPlugged(false));
                 }
-                Event::ControllerButtonDown { button, which, .. } if wanted(which) => out.push(Input::Pad(button, true)),
-                Event::ControllerButtonUp { button, which, .. } if wanted(which) => out.push(Input::Pad(button, false)),
-                Event::ControllerAxisMotion { axis, value, which, .. } if wanted(which) => out.push(Input::Axis(axis, value)),
+                Event::ControllerButtonDown { button, which, .. } if wanted(which) => pad(which, Input::Pad(button, true), &mut out),
+                Event::ControllerButtonUp { button, which, .. } if wanted(which) => pad(which, Input::Pad(button, false), &mut out),
+                Event::ControllerAxisMotion { axis, value, which, .. } if wanted(which) => pad(which, Input::Axis(axis, value), &mut out),
                 _ => {}
             }
+        }
+        // A split-screen child: player 1's input for it; player 1 gone: quit.
+        if crate::split::child().is_some() && !crate::split::child_events(&mut out) {
+            self.quit = true;
         }
         if toggle {
             self.toggle_fullscreen();
@@ -238,8 +273,12 @@ impl Window {
     }
 
     /// Where the picture is, in the units mouse events use (see `fit`).
+    /// Split-screen: player 1's own part of the window.
     pub fn picture(&self) -> (f32, f32, f32, f32) {
         let (w, h) = self.window.size();
+        if crate::split::players() > 1 {
+            return crate::split::picture_of(1, w as f32, h as f32);
+        }
         fit(w, h)
     }
 

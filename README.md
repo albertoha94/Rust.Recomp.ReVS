@@ -36,6 +36,7 @@ it yet, please report what you find. ❌ Not available.
 | Even cleaner: setup upscales the game's 2D images and 3D textures (characters, stages) with AI on your own PC (Real-ESRGAN, bundled) | ✅ Tested |
 | Sharper character portraits in the lobby and character select | ✅ Tested |
 | Color variants: 10 colors per character, picked on character select, COM players too (see "New feature: Color variants" below) | ✅ Tested (Training and two-window Local Match, by script) |
+| Laser sight color: 9 colors, each player picks their own on character select (see "Laser sight color" below) | ✅ Tested (Training and split-screen, by script) |
 
 ### Menu changes
 
@@ -59,13 +60,16 @@ it yet, please report what you find. ❌ Not available.
 
 | Feature | Status |
 |---|---|
+| Split-screen: 2-4 players in one window on one PC, joined with A on each controller (see "New feature: Split-screen" below) | ✅ Tested (simulated controllers, by script) |
+| Split-screen with real controllers (each controller drives its own player) | ⚠️ Not tested yet |
 | Local Match between port windows on one PC (`--player=N`: own save and controller per window) | ✅ Tested (2 windows, scripted) |
 | Local Match between a Windows PC and Linux (`--gk-peer=HOST`) | ✅ Tested (Windows host, Linux in WSL2) |
 | Two real controllers on one PC | ⚠️ Not tested yet |
-| A Local Match played to the end | ⚠️ Not tested yet |
+| A Local Match played to the end | ✅ Tested (4 players, split-screen, by script) |
 | Playing against touchHLE (same protocol) | ⚠️ Not tested yet |
 | Two separate computers on a home network | ⚠️ Not tested yet |
-| 3-4 players | ⚠️ Not tested yet |
+| 3-4 players | ✅ Tested (split-screen, by script) |
+| Players on one PC told apart: player 2's name gets "-2" (VERSUS, VERSUS-2...), and each one's colour | ✅ Tested |
 
 ## Playing it
 
@@ -128,11 +132,33 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 | `--player=N` | Local Match window N: own save (`build/home_pN`), "PLAYER N" in the title, controller N |
 | `--controller=N` | only controller N drives this window (0 = all) |
 | `--gk-peer=HOST` | Local Match: also announce to HOST (another computer whose broadcasts don't arrive) |
+| `--split=N` | split-screen with N players (2-4) straight away, without the join screen (for tests) |
 | `--import-save=<folder>` | copy a touchHLE save (`jp.co.capcom.biovsus` or its `Documents`) into the port, then start |
 | `--home=DIR` | save folder (default `build/home`) |
 | `--upscale=off` | draw the game's 2D images as they are (no built-in enlargement) |
 | `--colors=P1:Red,P3:Teal` | these players always wear these colours (for tests) |
 | `--dump-textures` | save the game's 2D images to `build/textures/dump` |
+
+### New feature: Split-screen
+
+Up to 4 players on one PC, each with their own part of one window, in Local Match.
+
+1. Connect 2 or more controllers and open **Local Match**. The split-screen screen appears.
+2. Each player presses **A** on their controller. The first one is player 1, who also has the keyboard and mouse.
+   **B** takes a player out again.
+3. Press **Start** (or Enter) to play. With nobody else joined, player 1's **B** (or Esc) plays Local Match on one
+   screen as before.
+4. Player 1 creates the session as usual. The COM players are set for you so every player has a place, and the
+   other players join it by themselves. "Player 2 is joining..." shows in a part until that player's game is in.
+5. In the lobby, everyone picks their character and colour with their own controller. Player 1's OK shows "Waiting
+   for players" until everyone is in.
+6. Back on the main menu, player 1 has the whole window again.
+
+Notes:
+- Each player has their own save (player 2's is `build/home_p2`, first a copy of player 1's) and name: player 2's
+  is player 1's with "-2" at the end.
+- Only player 1's sound is played.
+- With 1 COM player (3 players), the game gives the COM the lobby's P3 place, so the third player is P4.
 
 ### New feature: Color variants
 
@@ -171,12 +197,20 @@ Each one starts in its original outfit:
   shows the character's own colour), kept in `port_records.txt` in the save folder.
 - **COM players:** tap a COM's portrait to open character select for it, then pick its colour the same way. By
   default a COM wears its character's starting colour, or the next free one if an earlier player already wears that
-  colour on the same character.
+  colour on the same character. A player who never picked a colour for that character (a new split-screen player)
+  gets one the same way.
 - **Saved:** your colour for each character is kept in `port_colors.txt` in the save folder.
 
 The port paints the colours itself when the game loads the outfit, from recipes in `tools/colors.json` (numbers
 only, no game images). In a Local Match between port windows, each player sees the others' colours too (a player
 on touchHLE sees none).
+
+### Laser sight color
+
+The bar right of the outfit bar on character select (◀ ━● GREEN ▶) sets your laser sight's color: Red (the game's),
+Orange, Yellow, Green, Teal, Blue, Purple, Pink or White. It works like the outfit bar. Each player has their own:
+every player only sees their own laser sight, so it is not sent to the others. It is kept in `port_laser.txt` in the
+save folder (in split-screen each player has their own save folder).
 
 ## Controls
 

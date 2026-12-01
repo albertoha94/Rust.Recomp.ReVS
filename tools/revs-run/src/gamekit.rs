@@ -59,6 +59,10 @@ enum Frame {
     /// The port's own: each window's outfit colours (recolor.rs). Never shown
     /// to the game; touchHLE skips frame types it doesn't know.
     Colors = 6,
+    /// The port's own: the names of the peers a window is connected to,
+    /// "peer ID \0 name \0 ..." (a guest is connected to the host only, so it
+    /// learns the other guests' names from the host this way).
+    Names = 7,
 }
 
 impl Frame {
@@ -70,6 +74,7 @@ impl Frame {
             4 => Frame::Data,
             5 => Frame::Bye,
             6 => Frame::Colors,
+            7 => Frame::Names,
             _ => return None,
         })
     }
@@ -198,6 +203,8 @@ struct Session {
     tcp_port: u16,
     last_announce: Option<Instant>,
     peers: HashMap<String, Peer>,
+    /// Names of peers known only through others (`Frame::Names`).
+    names: HashMap<String, String>,
     /// Incoming connections that haven't said who they are yet.
     unidentified: Vec<Conn>,
     /// Events to report on the next poll.
@@ -205,6 +212,8 @@ struct Session {
     in_callback: bool,
 }
 
+/// A peer was let in since the last `send_colors`.
+static NEW_PEER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Live sessions by object address.
 static SESSIONS: Mutex<Option<HashMap<u32, Session>>> = Mutex::new(None);
 /// `--gk-peer=HOST` hosts, announced to besides this computer and the LAN.
@@ -306,6 +315,7 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
                 tcp_port,
                 last_announce: None,
                 peers: HashMap::new(),
+                names: HashMap::new(),
                 unidentified: Vec::new(),
                 queued: Vec::new(),
                 in_callback: false,
@@ -378,7 +388,7 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
                 if peer == s.peer_id {
                     Some(s.display_name.clone())
                 } else {
-                    s.peers.get(&peer).map(|p| p.name.clone())
+                    s.peers.get(&peer).map(|p| p.name.clone()).or_else(|| s.names.get(&peer).cloned())
                 }
             })
             .flatten();
@@ -455,6 +465,7 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
                 conn.send(Frame::Accept, &accept);
                 p.incoming = false;
                 p.connected = true;
+                NEW_PEER.store(true, std::sync::atomic::Ordering::Relaxed);
                 s.queued.push(Event::StateChanged(peer_id, STATE_CONNECTED));
                 true
             })
@@ -477,6 +488,7 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
         "sendData:toPeers:withDataMode:error:" => |h, c, m| {
             let bytes = data_bytes(h, m.arg(h, c, 0));
             let targets = strings_in(h, m.arg(h, c, 1));
+            log_data("send to", &targets.join(","), &bytes);
             write_nil(h, m.arg(h, c, 3));
             with(m.this, |s| {
                 let mut ok = true;
@@ -492,6 +504,7 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
         },
         "sendDataToAllPeers:withDataMode:error:" => |h, c, m| {
             let bytes = data_bytes(h, m.arg(h, c, 0));
+            log_data("send to", "all", &bytes);
             write_nil(h, m.arg(h, c, 2));
             with(m.this, |s| {
                 for p in s.peers.values_mut() {
@@ -664,6 +677,14 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
                 }
                 Some(Frame::Data) if p.connected => events.push(Event::Data(id.clone(), payload)),
                 Some(Frame::Colors) if p.connected => crate::recolor::on_sync(&payload),
+                Some(Frame::Names) if p.connected => {
+                    let f = split_nul(&payload);
+                    for pair in f.chunks_exact(2) {
+                        if pair[0] != s.peer_id && !pair[0].is_empty() {
+                            s.names.insert(pair[0].clone(), pair[1].clone());
+                        }
+                    }
+                }
                 Some(Frame::Bye) => alive = false,
                 _ => {}
             }
@@ -685,6 +706,39 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
 
 /// Called by the run loop: the network work of every live session, then the
 /// game's delegate methods and data handler for what happened.
+/// REVS_GKLOG=1: every game message sent and received (size, first bytes).
+fn log_data(dir: &str, peer: &str, bytes: &[u8]) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("REVS_GKLOG").is_some()) {
+        return;
+    }
+    // A message the same as the last one sent: one line, no bytes.
+    static LAST: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+    if dir == "send to" {
+        let mut last = LAST.lock().unwrap();
+        if *last == bytes {
+            println!("GKSession data: {dir} {peer}: {} bytes, the same again", bytes.len());
+            return;
+        }
+        *last = bytes.to_vec();
+    }
+    let n = if std::env::var("REVS_GKLOG").as_deref() == Ok("2") { bytes.len() } else { 48 };
+    let hex: Vec<String> = bytes.iter().take(n).map(|b| format!("{b:02x}")).collect();
+    println!("GKSession data: {dir} {peer}: {} bytes: {}", bytes.len(), hex.join(" "));
+}
+
+/// Peers that are available to join (not connected), in any session.
+pub fn available_peers() -> usize {
+    let g = SESSIONS.lock().unwrap();
+    g.as_ref().map_or(0, |m| m.values().map(|s| s.peers.values().filter(|p| p.available && !p.connected).count()).sum())
+}
+
+/// Peers connected, in any session.
+pub fn connected_peers() -> usize {
+    let g = SESSIONS.lock().unwrap();
+    g.as_ref().map_or(0, |m| m.values().map(|s| s.peers.values().filter(|p| p.connected).count()).sum())
+}
+
 pub fn pump(h: &mut Host, c: &mut Cpu) {
     send_colors();
     let extra = EXTRA_HOSTS.lock().unwrap().clone();
@@ -713,13 +767,16 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
     }
 }
 
-/// The outfit colours to every connected window: at once when one changed
-/// here, else once a second (a window that joins late catches up).
+/// The outfit colours and the connected peers' names (`Frame::Names`) to
+/// every connected window: at once when a colour changed here or a peer was
+/// let in (the others learn its name before the match can start), else once
+/// a second (a window that joins late catches up).
 fn send_colors() {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap();
     let due = last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
-    if !crate::recolor::take_changed() && !due {
+    let new_peer = NEW_PEER.swap(false, std::sync::atomic::Ordering::Relaxed);
+    if !crate::recolor::take_changed() && !due && !new_peer {
         return;
     }
     *last = Some(Instant::now());
@@ -727,9 +784,27 @@ fn send_colors() {
     let Some(sessions) = g.as_mut() else { return };
     let mut payload = None;
     for s in sessions.values_mut() {
+        // Who this window is connected to, by name.
+        let mut names = Vec::new();
+        for (id, p) in &s.peers {
+            if p.connected {
+                names.extend_from_slice(id.as_bytes());
+                names.push(0);
+                names.extend_from_slice(p.name.as_bytes());
+                names.push(0);
+            }
+        }
+        names.pop();
         for p in s.peers.values_mut() {
             if let Peer { connected: true, conn: Some(conn), .. } = p {
-                conn.send(Frame::Colors, payload.get_or_insert_with(crate::recolor::sync_payload));
+                conn.send(Frame::Names, &names);
+            }
+        }
+        for p in s.peers.values_mut() {
+            if let Peer { connected: true, conn: Some(conn), .. } = p {
+                for msg in payload.get_or_insert_with(crate::recolor::sync_payloads).iter() {
+                    conn.send(Frame::Colors, msg);
+                }
             }
         }
     }
@@ -759,6 +834,7 @@ fn dispatch(h: &mut Host, c: &mut Cpu, session: u32, delegate: u32, handler: u32
             }
         }
         Event::Data(peer, bytes) => {
+            log_data("received from", &peer, &bytes);
             if handler == 0 {
                 return;
             }

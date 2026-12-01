@@ -271,6 +271,8 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
         }
         crate::input::pump(h, c, events);
         crate::gamekit::pump(h, c);
+        crate::autonav::pump(h, c);
+        crate::split::pump(h);
         if c.halt != 0 {
             break;
         }

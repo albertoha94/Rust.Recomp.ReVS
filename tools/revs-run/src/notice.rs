@@ -69,7 +69,7 @@ pub fn disconnected(left: usize, now: f64) {
 
 /// The scheme in use (before any input: a controller if one is connected).
 pub fn scheme(pads: usize) -> Scheme {
-    STATE.lock().unwrap().scheme.unwrap_or(if pads > 0 { Scheme::Controller } else { Scheme::Keyboard })
+    STATE.lock().unwrap().scheme.unwrap_or(if pads > 0 || crate::split::child().is_some() { Scheme::Controller } else { Scheme::Keyboard })
 }
 
 fn mix(c: [f32; 3], a: f32) -> [f32; 4] {
@@ -90,7 +90,7 @@ fn fade_out(now: f64, since: f64) -> f32 {
 pub fn frame(now: f64, pads: usize) -> Vec<Ui> {
     let mut st = STATE.lock().unwrap();
     let start = *st.start.get_or_insert(now);
-    let scheme = st.scheme.unwrap_or(if pads > 0 { Scheme::Controller } else { Scheme::Keyboard });
+    let scheme = st.scheme.unwrap_or(if pads > 0 || crate::split::child().is_some() { Scheme::Controller } else { Scheme::Keyboard });
     let msg = st.msg.as_ref().map(|(text, since)| (text, *since, fade_in(now, *since) * fade_out(now, *since))).filter(|m| m.2 > 0.0);
     // The icon: with a message, and at start until after the first input.
     let start_a = fade_in(now, start) * st.first_input.map_or(1.0, |t| fade_out(now, t));
@@ -138,7 +138,7 @@ const PAD_BAND: [(f32, f32); 20] = [
 /// The scheme's icon, centred at `c` (about 32 x 23 points), after the usual
 /// controller and keyboard pictograms: one teal shape (a gradient from the
 /// bright edge teal to a deeper one) with its details cut out in dark teal.
-fn icon(s: Scheme, c: (f32, f32), a: f32) -> Vec<Ui> {
+pub fn icon(s: Scheme, c: (f32, f32), a: f32) -> Vec<Ui> {
     let rgba = |c: [f32; 3]| [c[0], c[1], c[2], a];
     let light = rgba(TEAL_HI);
     let deep = rgba([TEAL[0] * 0.7, TEAL[1] * 0.7, TEAL[2] * 0.7]);

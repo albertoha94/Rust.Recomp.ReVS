@@ -635,6 +635,24 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let now = h.ui.now();
     s.pointer_moved = false;
     let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
+    // The split-screen join screen (split.rs) takes the presses; releases
+    // still go through, so nothing stays held.
+    let events: Vec<Input> = if crate::split::joining() {
+        events
+            .into_iter()
+            .filter(|e| match e {
+                Input::Key(k, true, _) => {
+                    crate::split::join_key(*k, true);
+                    false
+                }
+                Input::Mouse(p, ..) => *p == 3,
+                Input::Wheel(_) | Input::RightMouse(true) => false,
+                _ => true,
+            })
+            .collect()
+    } else {
+        events
+    };
     for e in events {
         match &e {
             Input::Key(k, true, _) => {
@@ -749,6 +767,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 break;
             }
             ks.remove(0);
+            if let (Scripted::Key(k), true) = (k, down) {
+                if crate::split::joining() {
+                    crate::split::join_key(k, true);
+                    continue;
+                }
+            }
             let pad = matches!(k, Scripted::Pad(_) | Scripted::Axis(..));
             notice::used(if pad { Scheme::Controller } else { Scheme::Keyboard }, h.ui.now());
             match (k, down) {
@@ -876,9 +900,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let nav = dpad(s);
         if nav != (0, 0) && (nav != s.nav || now >= s.nav_next) {
             s.nav_next = now + if nav != s.nav { NAV_DELAY } else { NAV_REPEAT };
-            if cur.is_some_and(|b| b.name == colorui::BAR_NAME) && nav.0 != 0 && nav.1 == 0 {
-                // On the colour bar left / right change the colour.
-                colorui::step(nav.0);
+            if nav.0 != 0 && nav.1 == 0 && cur.is_some_and(|b| colorui::step_bar(&b.name, nav.0)) {
+                // On a colour bar left / right change the colour.
             } else if let Some(from) = cur {
                 let l = ((nav.0 * nav.0 + nav.1 * nav.1) as f32).sqrt();
                 cur = step(&list, from, nav.0 as f32 / l, nav.1 as f32 / l).or(cur);
@@ -1055,10 +1078,15 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             g.window.show_cursor(!menu);
         }
     }
+    // Split-screen: the join screen over Local Match, the lobby's "waiting".
+    let joining = crate::split::screen(&btns, pads, now);
+    let shown = if crate::split::joining() { None } else { shown };
+    port_ui.extend(joining);
     if let Some(g) = h.gfx.as_mut() {
         g.pointer = shown;
-        g.focus = focus_rect;
-        g.badges = if show_badges { badges } else { Vec::new() };
+        let joining = crate::split::joining();
+        g.focus = focus_rect.filter(|_| !joining);
+        g.badges = if show_badges && !joining { badges } else { Vec::new() };
         g.ui = port_ui;
     }
 }

@@ -63,6 +63,12 @@ pub struct Gfx {
     pub capture_next: bool,
     /// That picture: width, height, BGR rows bottom-up.
     captured: Option<(u32, u32, Vec<u8>)>,
+    /// Split-screen child: the off-screen framebuffer it draws into (and its
+    /// colour renderbuffer), the size of its part of player 1's window.
+    child_fbo: (u32, u32),
+    /// Split-screen player 1: each other player's frame as a texture (GL
+    /// name, frames finished when uploaded, width, height), players 2..N.
+    split_tex: Vec<(u32, u32, u32, u32)>,
 }
 
 /// One controller overlay badge: a coloured disc with the button's name.
@@ -633,6 +639,69 @@ unsafe fn draw_overlay(focus: Option<[f32; 4]>, badges: &[Badge]) {
     }
 }
 
+/// Split-screen player 1: draws players 2..N's newest frames, each centred
+/// in its part of the `ww` x `wh` window (uploading the ones that changed).
+/// A player not started yet, or gone, leaves its part black.
+unsafe fn draw_split(tex: &mut Vec<(u32, u32, u32, u32)>, ww: u32, wh: u32) {
+    use gl21 as gl;
+    let n = crate::split::players();
+    tex.resize((n - 1) as usize, (0, 0, 0, 0));
+    gl::MatrixMode(gl::MODELVIEW);
+    gl::LoadIdentity();
+    gl::Enable(gl::TEXTURE_2D);
+    gl::TexEnvi(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, gl::REPLACE as _);
+    gl::BindBuffer(gl::PIXEL_UNPACK_BUFFER, 0);
+    gl::PixelStorei(gl::UNPACK_ALIGNMENT, 4);
+    gl::PixelStorei(gl::UNPACK_ROW_LENGTH, 0);
+    for p in 2..=n {
+        let t = &mut tex[(p - 2) as usize];
+        let Some((seq, w, h, px)) = crate::split::frame(p) else {
+            // No picture (starting, or gone): say so in its part.
+            let (x, y, pw, ph) = crate::split::picture_of(p, ww as f32, wh as f32);
+            gl::Viewport(x.round() as _, (wh as f32 - y - ph).round() as _, pw.round() as _, ph.round() as _);
+            let text = crate::split::status(p);
+            let size = 16.0;
+            gl::Disable(gl::TEXTURE_2D);
+            draw_ui(&[Ui::Label((240.0 - label_width(&text, size) / 2.0, 160.0), text, size, [0.93, 0.93, 0.89, 1.0])]);
+            gl::Enable(gl::TEXTURE_2D);
+            gl::TexEnvi(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, gl::REPLACE as _);
+            continue;
+        };
+        if t.0 == 0 {
+            gl::GenTextures(1, &mut t.0);
+        }
+        gl::BindTexture(gl::TEXTURE_2D, t.0);
+        if (t.2, t.3) != (w, h) {
+            gl::TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as _, w as _, h as _, 0, gl::BGRA, gl::UNSIGNED_BYTE, px as *const _);
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as _);
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as _);
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE as _);
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE as _);
+            t.2 = w;
+            t.3 = h;
+        } else if t.1 != seq {
+            gl::TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, w as _, h as _, gl::BGRA, gl::UNSIGNED_BYTE, px as *const _);
+        }
+        t.1 = seq;
+        let (x, y, pw, ph) = crate::split::picture_of(p, ww as f32, wh as f32);
+        gl::Viewport(x.round() as _, (wh as f32 - y - ph).round() as _, pw.round() as _, ph.round() as _);
+        gl::Begin(gl::QUADS);
+        for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            gl::TexCoord2f(u, v);
+            gl::Vertex2f(u * 2.0 - 1.0, v * 2.0 - 1.0);
+        }
+        gl::End();
+    }
+    // The green dividers between the players.
+    gl::Enable(gl::SCISSOR_TEST);
+    gl::ClearColor(crate::split::DIVIDER[0], crate::split::DIVIDER[1], crate::split::DIVIDER[2], 1.0);
+    for [x, y, w, h] in crate::split::dividers(n, ww as f32, wh as f32) {
+        gl::Scissor(x.round() as _, (wh as f32 - y - h).round() as _, w.round() as _, h.round() as _);
+        gl::Clear(gl::COLOR_BUFFER_BIT);
+    }
+    gl::Disable(gl::SCISSOR_TEST);
+}
+
 impl Gfx {
     /// Opens the window (landscape: the game's 480 x 320 screen, scaled).
     pub fn new(rotation: f32) -> Result<Gfx, String> {
@@ -645,12 +714,17 @@ impl Gfx {
         let scale = std::env::var("REVS_RENDER_SCALE").ok().and_then(|v| v.parse().ok());
         let scale = RENDER_SCALE.get().copied().or(scale).unwrap_or_else(|| {
             let (dw, dh) = window.desktop_size();
+            if crate::split::players() > 1 {
+                // Split-screen: enough for player 1's part of the screen.
+                let (_, _, _, ph) = crate::split::picture_of(1, dw as f32, dh as f32);
+                return ((ph / 320.0).ceil() as i32).clamp(1, 8);
+            }
             auto_scale(dw, dh)
         });
         let _ = RENDER_SCALE.set(scale.clamp(1, 8));
         println!("render scale: {}", render_scale());
         let ctx = GLES1OnGL2Context::new(&mut window)?;
-        let mut g = Gfx { window, ctx, strings: HashMap::new(), present_fbo: 0, present_tex: 0, rotation, frames: 0, extra: false, extra_frames: 0, pointer: None, focus: None, badges: Vec::new(), ui: Vec::new(), capture_next: false, captured: None };
+        let mut g = Gfx { window, ctx, strings: HashMap::new(), present_fbo: 0, present_tex: 0, rotation, frames: 0, extra: false, extra_frames: 0, pointer: None, focus: None, badges: Vec::new(), ui: Vec::new(), capture_next: false, captured: None, child_fbo: (0, 0), split_tex: Vec::new() };
         let desc = unsafe { g.gl().driver_description() };
         println!("OpenGL: {}", desc.replace('\n', ", "));
         Ok(g)
@@ -663,7 +737,11 @@ impl Gfx {
     /// Shows the bound renderbuffer in the window (presentRenderbuffer:).
     /// Draws it as a rotated, scaled quad and puts the game's GL state back.
     pub unsafe fn present(&mut self) {
-        let (ww, wh) = self.window.drawable_size();
+        // A split-screen child draws into its off-screen framebuffer instead.
+        let child = crate::split::child_size();
+        let (ww, wh) = child.unwrap_or_else(|| self.window.drawable_size());
+        let mut child_fbo = self.child_fbo;
+        let mut split_tex = std::mem::take(&mut self.split_tex);
         let rotation = self.rotation;
         let pointer = self.pointer;
         let focus = self.focus;
@@ -711,10 +789,28 @@ impl Gfx {
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as _);
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as _);
             gl::BindFramebufferEXT(gl::FRAMEBUFFER_EXT, 0);
+            if child.is_some() {
+                if child_fbo.0 == 0 {
+                    gl::GenFramebuffersEXT(1, &mut child_fbo.0);
+                    gl::GenRenderbuffersEXT(1, &mut child_fbo.1);
+                    gl::BindRenderbufferEXT(gl::RENDERBUFFER_EXT, child_fbo.1);
+                    gl::RenderbufferStorageEXT(gl::RENDERBUFFER_EXT, gl::RGBA8, ww as _, wh as _);
+                    gl::BindFramebufferEXT(gl::FRAMEBUFFER_EXT, child_fbo.0);
+                    gl::FramebufferRenderbufferEXT(gl::FRAMEBUFFER_EXT, gl::COLOR_ATTACHMENT0_EXT, gl::RENDERBUFFER_EXT, child_fbo.1);
+                }
+                gl::BindFramebufferEXT(gl::FRAMEBUFFER_EXT, child_fbo.0);
+            }
             // Texture -> window.
             // The 3:2 picture, centred; the black bars come from the Clear
             // below (Clear fills the whole window, not just the viewport).
-            let (vx, vy, vw, vh) = crate::window::fit(ww, wh);
+            // Split-screen player 1: centred in its own part of the window
+            // (GL counts rows from the bottom).
+            let (vx, vy, vw, vh) = if child.is_none() && crate::split::players() > 1 {
+                let (x, y, w, h) = crate::split::picture_of(1, ww as f32, wh as f32);
+                (x, wh as f32 - y - h, w, h)
+            } else {
+                crate::window::fit(ww, wh)
+            };
             gl::Viewport(vx.round() as _, vy.round() as _, vw.round() as _, vh.round() as _);
             for cap in [
                 gl::LIGHTING, gl::DEPTH_TEST, gl::BLEND, gl::CULL_FACE, gl::FOG, gl::ALPHA_TEST, gl::SCISSOR_TEST,
@@ -756,6 +852,20 @@ impl Gfx {
                 gl::Disable(gl::TEXTURE_2D);
                 draw_pointer(at, vw / 480.0);
             }
+            if child.is_none() && crate::split::players() > 1 {
+                draw_split(&mut split_tex, ww, wh);
+            }
+            if child.is_some() {
+                // Hand the picture to player 1 (split.rs): BGRA, rows bottom-up.
+                if let Some(slot) = crate::split::child_slot() {
+                    gl::ReadBuffer(gl::COLOR_ATTACHMENT0_EXT);
+                    gl::PixelStorei(gl::PACK_ALIGNMENT, 4);
+                    gl::PixelStorei(gl::PACK_ROW_LENGTH, 0);
+                    gl::BindBuffer(gl::PIXEL_PACK_BUFFER, 0);
+                    gl::ReadPixels(0, 0, ww as _, wh as _, gl::BGRA, gl::UNSIGNED_BYTE, slot as *mut _);
+                    crate::split::child_frame_done();
+                }
+            }
             for mode in [gl::TEXTURE, gl::PROJECTION, gl::MODELVIEW] {
                 gl::MatrixMode(mode);
                 gl::PopMatrix();
@@ -782,6 +892,18 @@ impl Gfx {
         }
         self.present_fbo = fbo;
         self.present_tex = tex;
+        self.child_fbo = child_fbo;
+        self.split_tex = split_tex;
+        if child.is_some() {
+            // Nothing to show in the hidden window (and no wait for its
+            // refresh): the frame went to player 1.
+            if self.extra {
+                self.extra_frames += 1;
+            } else {
+                self.frames += 1;
+            }
+            return;
+        }
         // A screenshot is read from the back buffer before the swap: what the
         // front buffer holds after a swap is undefined (Mesa on Wayland gives
         // garbage; NVIDIA on Windows happened to keep the frame).

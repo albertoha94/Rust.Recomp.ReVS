@@ -825,3 +825,82 @@ Version 0.3.2, Rocket Launcher fix (2026-11-29):
   in 0x143550 / 0x143400 like state 2. `player::aiming` / `can_fire` knew only 1, 2, 6, so in state 4 the port sent
   0x80 for the right button (aim again) instead of 0x10, and nothing for the left. Both now include 4 and 5. Found
   by reading the recompiled switch; not checked in a match by script (no scripted way to give the Rocket Launcher).
+
+Version 0.3.0: split-screen Local Match (2026-11-28):
+- One process per player (`split.rs`): the game has one guest memory and one `Host` per process, and Local Match
+  already runs between port processes, so split-screen keeps that and makes it look like one game. Player 1's
+  process owns the only window, the controllers and the sound. Players 2-N are copies of the same exe started with
+  `<build> --child=N --player=N --home=<player 1's home>_pN --split-frame=NAME:WxH --scale=S --mute --gk-auto=join`
+  (plus player 1's `--fps` / `--upscale`); each logs to `build/split_pN.log`. A child has a hidden 64 x 64 window,
+  opens no controllers, and quits when its stdin closes.
+- Frames: player 1 makes a named shared memory block per child (Windows `CreateFileMappingW`, Unix `shm_open`;
+  `revs-split-<pid>-<generation>-<player>`): a 64-byte header (magic "REVS", width, height, `seq`) and two BGRA
+  frame slots, rows bottom-up. The child's `present` draws into an off-screen framebuffer (RGBA8 renderbuffer) the
+  size of its part of the window, `glReadPixels` into slot `seq % 2`, then bumps `seq`; it doesn't swap. Player 1's
+  `present` draws its own picture in its part, then each child's newest frame (`draw_split`: uploaded only when `seq`
+  changed) and the green dividers (scissor + clear). A part with no frame shows "Player N is joining..." or "Player N
+  disconnected".
+- Layout (`cells`): the grid (2 x 1, 1 x 2, 2 x 2) whose 3:2 pictures come out largest, packed edge to edge with a
+  divider of about 4 pixels at 1080p (`h / 270`), the group centred: black only on its outer edges. On 16:9, 2
+  players sit side by side, 3-4 in a 2 x 2 grid. Mouse and touch points map through player 1's part
+  (`window::picture`).
+- Input: player 1's window routes each controller event to its owner (`split::owner`): the controller that joined
+  as player N on the join screen, or with `--split=N` by connection order (fewer pads than players: they go to the
+  last players). Other players' events go to their child's stdin as text lines, `b NAME 0|1` and `a NAME VALUE`
+  (SDL names); a child's `poll_events` reads them from a thread's queue. Keyboard and mouse are always player 1's.
+- Join screen: player 1 (not a child, one player), on the Local Match menu (BtnSel1-3 + BtnOption, no BtnOK) with 2
+  or more controllers. While it is up, presses go to it (releases still reach the game, so nothing stays held) and
+  autonav waits. A joins the controller as the next player, B leaves (player 1's B, or Esc / Backspace, closes it
+  until the main menu), Start or Enter starts with everyone joined (`set_players`, autonav Assist). Back on the main
+  menu (BtnOffline) after Local Match, `end()`: the children's stdin is closed, they are reaped over the next passes
+  (stopped after 3 s), the shared memory generation moves on, and player 1 has the whole window.
+- Menus by themselves (`autonav.rs`): screens are told by their buttons (`lyt::buttons`). Children: title → Local
+  Match → Join Session → the first session row (230, 82) once a peer is available, player N waiting 100 frames per
+  player before it (the host's game takes one join at a time; two at once dropped one), retried if dropped. Player 1
+  (Assist): on Create Session, BtnSel2 opens Number of Players and the choice is `4 - N` COM players (None / 1 COM /
+  2 COM); OK stays theirs. `--gk-auto=host` does the whole host side for tests.
+- Lobby places: the game's Local Match is for 2 people. `BioVS_LocalConnect::Connect` calls
+  `BioVS_Protocol::SetGamePlayers` (0x75d8c, return address 0xac784) with a value from the table at 0x31f3cc indexed
+  by the Number of Players choice: 2 COM → 4 places, 1 COM → 3, None → 2. A third person joining is sent "entry
+  full" (message 0x18, from `PrtSetup_PeerInfo::OnRecieve`, when the first `GetGamePlayers()` places are taken).
+  In split-screen the hook makes it 4: the COM players fill the places the players leave. A match started with a
+  place still empty is ended by the host's game as soon as the stage loads ("connection lost"), so player 1's lobby
+  OK is held (`split::blocks`, through touch.rs's claimed presses) and covered by "Waiting for players" until every
+  split-screen player is connected. (`SetPlayerCnt`, 0xa9fc0, is something else.)
+- Names: `BioVS_UserData::GetMyProf_Name` (0x9d1e8): the profile name is a C string at UserData +0x412 (at most 10
+  characters; UserData is static at 0x38f56c, `JoinPlayerCnt` at +0x410). For player N > 1 (split-screen or
+  `--player=N` windows) a hook at its entry adds "-N" (shortened to fit), so it is saved with that player's save.
+- A guest is connected to the host only, so it couldn't name or colour the other guests: `displayNameForPeer:`
+  returned nil ("unknown" in the lobby, blank on the results). The host's lobby message (type 0x10, 612 bytes: a
+  10-byte header, then a 150-byte record per place: peer ID at +2, place at +0xa, name at +0x1c) has every name,
+  but the game asks GameKit. Two port-only additions: a `Names` frame (type 7, "peer ID \0 name \0 ...", each
+  window's connected peers, sent once a second and at once when a peer is let in), used by `displayNameForPeer:`
+  for peers it doesn't know itself; and colours passed on in the `Colors` frame, `colors1<TAB>r<player><TAB>...`
+  for colours a window heard from that player's own window (never passed on again, so an old colour can't come
+  back; older versions skip "r1" as not a number). A player with no saved colour for a character gets the first one
+  no earlier player wears, like a COM, so split-screen players don't all wear the default.
+- Lobby colour balls only on taken places: an empty place keeps its hidden portrait button, but its "P1".."P4"
+  picture (`Img<N>P`) isn't drawn.
+- Checked by script (simulated controllers): the join screen, 3 players from it to the lobby (1 COM), leaving back
+  to the main menu (one screen, children closed); 4 players (`--split=4`) through a full Docks match to Total
+  Results with every name and colour right in all four parts; 2-4 joining one after another. Not checked: real
+  controllers, 1440p / 4K full screen.
+- Laser sight colour (`laser.rs`): each player's `GM_CtrlMain_Player` makes one `GM_CtrlSub_LaserSite` (ctor
+  0x1599e8). The beam is an `ERP_Prim` at LaserSite +0xa4; `_Make_LaserSite` sets its colour once
+  (`ERP_Prim::Set_PolColor(0xff202060)` → `_mceAppearance_setColor(app, 1, ...)`: R, G, B, A floats at appearance
+  +0xac..+0xb8, the appearance at prim +8). A hook on `ERP_Prim::Draw` (0x1a3b8) called from `LaserSite::Draw`
+  (return address 0x15a33c) writes the chosen colour (the game's alpha kept) before each draw. A window only makes a
+  LaserSite for its own player (COM players have none, the others' beams aren't drawn), so the choice is the
+  window's own, saved in `<home>/port_laser.txt`, never sent. The bar is `PortLaser` on character select next to
+  `PortColor` (colorui.rs), shown only when character select is for your own player. The beam's end point (a
+  `GM_Element_Model`) isn't recoloured; it wasn't seen drawn in the tests.
+
+| Switch | |
+|---|---|
+| `--split=N` | split-screen with N players (2-4) at start, no join screen; with `--gk-auto=host` the host side runs by itself |
+| `REVS_FAKE_PADS=N` | N controllers counted as connected; on the join screen keys 1-N are controller 1-N's A |
+| `REVS_AUTOREADY=1` | autonav goes on in the lobby: OK whenever it shows (guests ready; the host starts 180 frames after every split-screen player is connected) |
+| `REVS_BTNLOG=1` / `2` | each new screen's buttons; `2` also every button's pictures and every image, every 50 frames |
+| `REVS_GKLOG=1` / `2` | every GKSession data message (first 48 bytes; `2`: all of it); a repeated identical send is one line |
+| `REVS_WINDOW=WxH` | the window's size (split-screen layouts at a given size) |
+| `REVS_LASER=Green` | this laser colour, not saved (tests); `REVS_LASERLOG=1` logs the first beam writes |

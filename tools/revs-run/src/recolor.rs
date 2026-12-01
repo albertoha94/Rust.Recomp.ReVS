@@ -304,6 +304,9 @@ struct Choices {
     /// The last COM pick each window sent, per (its player, COM player):
     /// a new one is taken over as if picked here.
     remote_picks: HashMap<(usize, usize), (usize, usize)>,
+    /// Which players' colours came from their own window (passed on to the
+    /// others; colours passed on to us are not passed on again).
+    direct: [bool; 4],
 }
 
 /// A colour changed here: send to the other windows now (gamekit.rs).
@@ -373,10 +376,13 @@ fn colour_in(s: &Choices, slot: usize, ch: usize, local: usize, depth: u32) -> u
     }
     let start = r.chars.get(ch).map_or(0, |c| c.start);
     if slot == local {
-        return s.saved.get(&ch).copied().unwrap_or(start);
-    }
-    // Another window's own player.
-    if let Some(&c) = s.remote[slot].get(&ch) {
+        if let Some(&c) = s.saved.get(&ch) {
+            return c;
+        }
+        // Never picked here (a split-screen window, a new player): like a
+        // COM player, a colour the players before don't wear.
+    } else if let Some(&c) = s.remote[slot].get(&ch) {
+        // Another window's own player.
         return c;
     }
     // Colours earlier players wear on the same character.
@@ -430,21 +436,34 @@ pub fn pick(slot: usize, ch: usize, colour: usize) {
 // "colors1 TAB <your player> TAB <character>=<colour>,... TAB <player>:<character>=<colour>,..."
 // (indices): your colour for every character, then the colours picked here
 // for the other players (COM).
+//
+// A guest is connected to the host only, so each window also passes on the
+// colours it heard from other windows themselves, as "colors1 TAB r<player>
+// TAB <character>=<colour>,... TAB" (older versions skip these: "r1" isn't a
+// number).
 
 /// True once after a colour changed here.
 pub fn take_changed() -> bool {
     CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// What this window sends to the others.
-pub fn sync_payload() -> Vec<u8> {
+/// What this window sends to the others: its own colours, then the ones
+/// passed on.
+pub fn sync_payloads() -> Vec<Vec<u8>> {
     let local = local_player();
     let n = characters();
     with(|s| {
         let own: Vec<String> = (0..n).map(|ch| format!("{ch}={}", colour_in(s, local, ch, local, 0))).collect();
         let picks: Vec<String> =
             (0..4).filter(|&p| p != local).filter_map(|p| s.picked[p].map(|(ch, c)| format!("{p}:{ch}={c}"))).collect();
-        format!("colors1\t{local}\t{}\t{}", own.join(","), picks.join(",")).into_bytes()
+        let mut out = vec![format!("colors1\t{local}\t{}\t{}", own.join(","), picks.join(",")).into_bytes()];
+        for p in (0..4).filter(|&p| p != local && s.direct[p]) {
+            let mut theirs: Vec<(&usize, &usize)> = s.remote[p].iter().collect();
+            theirs.sort();
+            let list: Vec<String> = theirs.iter().map(|(ch, c)| format!("{ch}={c}")).collect();
+            out.push(format!("colors1\tr{p}\t{}\t", list.join(",")).into_bytes());
+        }
+        out
     })
 }
 
@@ -453,7 +472,8 @@ pub fn on_sync(payload: &[u8]) {
     let text = String::from_utf8_lossy(payload);
     let f: Vec<&str> = text.split('\t').collect();
     let [magic, from, own, picks] = f[..] else { return };
-    let (Ok(from), true) = (from.parse::<usize>(), magic == "colors1") else { return };
+    let relayed = from.starts_with('r');
+    let (Ok(from), true) = (from.trim_start_matches('r').parse::<usize>(), magic == "colors1") else { return };
     let local = local_player();
     if from > 3 || from == local {
         return;
@@ -465,14 +485,29 @@ pub fn on_sync(payload: &[u8]) {
         (a < r.chars.len() && b < n).then_some((a, b))
     };
     with(|s| {
+        // Heard from their own window: that wins over passed-on colours.
+        if relayed && s.direct[from] {
+            return;
+        }
+        if !relayed {
+            s.direct[from] = true;
+        }
         let theirs: HashMap<usize, usize> = own.split(',').filter_map(pair).collect();
         if s.remote[from] != theirs {
             for (&ch, &c) in &theirs {
                 if s.remote[from].get(&ch) != Some(&c) {
-                    println!("colors: P{} {} wears {} (from their window)", from + 1, r.chars[ch].name, r.order[c]);
+                    let how = if relayed { "passed on" } else { "from their window" };
+                    println!("colors: P{} {} wears {} ({how})", from + 1, r.chars[ch].name, r.order[c]);
                 }
             }
             s.remote[from] = theirs;
+            if !relayed {
+                // Pass the change on now.
+                CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        if relayed {
+            return;
         }
         for x in picks.split(',') {
             let Some((p, rest)) = x.split_once(':') else { continue };
@@ -837,8 +872,18 @@ mod tests {
         assert_eq!(super::colour_of(1, 2), 3, "P2 Wesker");
         assert_eq!(super::colour_of(2, 0), 7, "P3 (COM) Chris, picked on P2's window");
         assert_eq!(super::colour_of(0, 0), super::recipes().chars[0].start, "our own colour stays ours");
-        let mine = String::from_utf8(super::sync_payload()).unwrap();
+        let all = super::sync_payloads();
+        let mine = String::from_utf8(all[0].clone()).unwrap();
         assert!(mine.starts_with("colors1\t0\t") && mine.contains("2:0=7"), "{mine}");
+        // P2's colours passed on to the others; P3's, passed on to us, not.
+        super::on_sync(b"colors1\tr2\t0=5\t");
+        assert_eq!(super::colour_of(2, 0), 7, "P3 Chris: still the COM pick");
+        let again = super::sync_payloads();
+        assert_eq!(again.len(), 2, "only P2's passed on");
+        assert!(String::from_utf8(again[1].clone()).unwrap().starts_with("colors1\tr1\t0=1,"));
+        // Passed-on colours don't override what a window said itself.
+        super::on_sync(b"colors1\tr1\t0=6\t");
+        assert_eq!(super::colour_of(1, 0), 1);
         super::on_sync(b"garbage");
         super::on_sync(b"colors1\t9\t0=1\t");
     }

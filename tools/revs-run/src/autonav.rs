@@ -1,0 +1,342 @@
+//! Goes through the menus by itself: split-screen players 2-4 (split.rs)
+//! start their own copy of the game, which walks title → Local Match → Join
+//! and joins player 1's session, so nobody has to do it by hand.
+//!
+//! Creating the session, the COM players are set to fill only the places the
+//! split-screen players leave (4 - N: 2 players, 2 COM; 4 players, none), so
+//! every player has a place in the lobby. Player 1 creates it by hand
+//! (`Mode::Assist`: only that choice is made for them, OK stays theirs) or,
+//! in test runs, by itself (`--gk-auto=host`).
+//!
+//! Each pass looks at the buttons on screen (lyt.rs, by name) and taps the
+//! first one in `STEPS` that is there and enabled, once per screen (a new
+//! set of buttons is a new screen). It stops once the lobby is reached: the
+//! player takes over from there (character, colour, ready).
+//!
+//! REVS_AUTOREADY=1 (test runs) goes on in the lobby: OK is tapped whenever
+//! it is there (guests: ready; host: start, once every split-screen player
+//! is connected).
+//!
+//! REVS_BTNLOG=1 prints each new screen's root layouts and buttons (to find
+//! the names).
+
+use crate::lyt::Btn;
+use crate::{Cpu, Host};
+use std::sync::Mutex;
+
+/// What to tap on the screen whose buttons are `names` (None: wait).
+/// The screens' root layouts have no names, so a screen is told by its
+/// buttons:
+/// - title ("Press any key"): no buttons yet, the main menu not seen: tap the
+///   middle;
+/// - main menu (BtnOnline / BtnOffline / BtnSingle): BtnOffline, Local Match;
+/// - Local Match (BtnSel1-3 Create / Join / Profile, with BtnOption): BtnSel2,
+///   Join Session (host: BtnSel1, Create Session);
+/// - Join Session (the session list: BtnUpdate, no other buttons; the rows
+///   are a table, not buttons): once a session is found, its first row
+///   (tapped again every RETRY_EVERY frames until the screen changes).
+///   The host's game takes one new player at a time (two joining at once:
+///   one is dropped), so split-screen player N waits JOIN_GAP frames per
+///   player before it;
+/// - dropped while joining (only BtnOK on screen, not connected): BtnOK, back
+///   to the list to try again;
+/// - host, Create Session (BtnSel1 / BtnSel2 / BtnOK: Team / Free For All,
+///   COM players): split-screen, first BtnSel2 (COM players), then BtnOK;
+/// - Number of Players (BtnSel1-3 None / 1 COM / 2 COM, only BtnBack
+///   besides), opened by that BtnSel2: the 4 - N choice.
+fn step(s: &State, names: &[&str]) -> Option<(Target, After)> {
+    let has = |n: &str| names.contains(&n);
+    let mode = s.mode;
+    let split = crate::split::players();
+    let creating = mode != Mode::Join;
+    let create_screen = has("BtnSel1") && has("BtnSel2") && has("BtnOK") && !has("BtnOption");
+    let com_screen = has("BtnSel1") && has("BtnSel2") && has("BtnSel3") && has("BtnBack") && !has("BtnOption") && !has("BtnOK") && !has("BtnHelp");
+    if creating && split > 1 {
+        if create_screen && !s.com_done && !s.com_open {
+            return Some((Target::Button("BtnSel2"), After::ComOpened));
+        }
+        if com_screen && s.com_open {
+            let pick = ["BtnSel1", "BtnSel2", "BtnSel3"][(4 - split.min(4)) as usize];
+            return Some((Target::Button(pick), After::ComSet));
+        }
+    }
+    if mode == Mode::Assist {
+        return None;
+    }
+    let seen_menu = s.seen_menu;
+    let tap = |t: Target| Some((t, After::Nothing));
+    if names.is_empty() {
+        return if seen_menu { None } else { tap(Target::Point(240.0, 160.0)) };
+    }
+    if has("BtnOffline") {
+        return tap(Target::Button("BtnOffline"));
+    }
+    if has("BtnSel1") && has("BtnSel2") && has("BtnSel3") && has("BtnOption") && !has("BtnOK") {
+        return tap(Target::Button(if mode == Mode::Host { "BtnSel1" } else { "BtnSel2" }));
+    }
+    if mode == Mode::Join && has("BtnUpdate") && !has("BtnSel1") {
+        let turn = s.list_since + JOIN_GAP * (s.player.max(2) - 2) as u64;
+        return if crate::gamekit::available_peers() > 0 && s.frame >= turn { tap(Target::Point(FIRST_ROW.0, FIRST_ROW.1)) } else { None };
+    }
+    if mode == Mode::Join && s.joined && has("BtnOK") && crate::gamekit::connected_peers() == 0
+        && !names.iter().any(|n| n.starts_with("BtnSel") || n.starts_with("BtnChara") || n.starts_with("BtnName"))
+    {
+        return tap(Target::Button("BtnOK"));
+    }
+    if mode == Mode::Host && create_screen && (split <= 1 || s.com_done) {
+        return tap(Target::Button("BtnOK"));
+    }
+    None
+}
+
+/// What a tap did, for the next screens.
+enum After {
+    Nothing,
+    /// Number of Players opened.
+    ComOpened,
+    /// The COM players chosen.
+    ComSet,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mode {
+    #[default]
+    Off,
+    /// Join the Local Match on this computer (split-screen players 2-4).
+    Join,
+    /// Create one (test runs: `--gk-auto=host`).
+    Host,
+    /// Split-screen player 1 creating the session by hand: only the COM
+    /// players are set for them.
+    Assist,
+}
+
+enum Target {
+    Button(&'static str),
+    Point(f32, f32),
+}
+
+/// Frames between split-screen players joining (the host takes one at a time).
+const JOIN_GAP: u64 = 100;
+/// REVS_AUTOREADY host: frames between the last player joining and the start.
+const START_AFTER: u64 = 180;
+/// Frames a tap is held down.
+const TAP_FRAMES: u64 = 3;
+/// Frames a screen must stay the same before a tap (its buttons are still
+/// sliding in while it opens).
+const SETTLE_FRAMES: u64 = 20;
+/// The title screen: first tap (after the logos). Screens without buttons to
+/// watch change (the title, the session list) are tapped again this often.
+const TITLE_FROM: u64 = 150;
+const RETRY_EVERY: u64 = 60;
+/// The middle of the session list's first row (landscape points).
+const FIRST_ROW: (f32, f32) = (230.0, 82.0);
+
+#[derive(Default)]
+struct State {
+    mode: Mode,
+    done: bool,
+    /// The main menu was seen (the title is behind).
+    seen_menu: bool,
+    /// Number of Players was opened by us / the COM players are set.
+    com_open: bool,
+    com_done: bool,
+    /// This copy's player number, the frame now, and since when the session
+    /// list is shown.
+    player: u32,
+    frame: u64,
+    list_since: u64,
+    /// Connected to the host once (a later drop is retried).
+    joined: bool,
+    /// The buttons last pass, and since when they've been the same.
+    sig: String,
+    since: u64,
+    /// The screen tapped on already (taps once per screen).
+    tapped: String,
+    /// Finger down until this frame.
+    up_at: Option<(u64, (f32, f32))>,
+    /// The last tap on a screen that is tapped again until it changes.
+    retry_tap: u64,
+    /// REVS_AUTOREADY: in the lobby, going on to the match; since when every
+    /// split-screen player is connected (host).
+    in_lobby: bool,
+    all_in_since: Option<u64>,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+/// `--gk-auto=join` / `host`: this copy joins (creates) the Local Match by itself.
+pub fn enable(mode: Mode) {
+    STATE.lock().unwrap().get_or_insert_with(State::default).mode = mode;
+}
+
+/// Starts over in `mode` (a new split-screen, or its end: Off).
+pub fn restart(mode: Mode) {
+    *STATE.lock().unwrap() = Some(State { mode, ..State::default() });
+}
+
+/// A split-screen starts (join screen): Assist, or (`--gk-auto=host` test
+/// runs) Host again from here.
+pub fn restart_split() {
+    let host = STATE.lock().unwrap().as_ref().is_some_and(|s| s.mode == Mode::Host);
+    restart(if host { Mode::Host } else { Mode::Assist });
+}
+
+/// The same, unless a mode is set already.
+pub fn enable_if_off(mode: Mode) {
+    let mut g = STATE.lock().unwrap();
+    let s = g.get_or_insert_with(State::default);
+    if s.mode == Mode::Off {
+        s.mode = mode;
+    }
+}
+
+fn log_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("REVS_BTNLOG").is_some())
+}
+
+fn signature(roots: &[String], btns: &[Btn]) -> String {
+    let mut s = roots.join(",");
+    s.push('|');
+    for b in btns {
+        s.push_str(&b.name);
+        s.push(if b.enabled { '+' } else { '-' });
+        s.push(',');
+    }
+    s
+}
+
+/// Called by the run loop on every pass.
+pub fn pump(h: &mut Host, c: &mut Cpu) {
+    let mut guard = STATE.lock().unwrap();
+    let s = guard.get_or_insert_with(State::default);
+    if (s.mode == Mode::Off && !log_on()) || crate::split::joining() {
+        return;
+    }
+    let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
+    if let Some((at, p)) = s.up_at {
+        if frame >= at {
+            crate::touch::finger_at(h, c, crate::touch::MOUSE, 3, p.0, p.1);
+            s.up_at = None;
+        }
+        return;
+    }
+    let (roots, btns) = (crate::lyt::roots(), crate::lyt::buttons());
+    if std::env::var("REVS_BTNLOG").as_deref() == Ok("2") && frame % 50 == 0 {
+        for b in &btns {
+            println!("autonav: frame {frame}: {} pics {:?}", b.name, b.pics);
+        }
+        for i in crate::lyt::images() {
+            println!("autonav: frame {frame}: image {} {:?} at {:?}", i.name, i.src, i.rect);
+        }
+    }
+    let sig = signature(&roots, &btns);
+    if sig != s.sig {
+        if log_on() {
+            println!("autonav: frame {frame}: roots {roots:?}");
+            for b in &btns {
+                println!("  {} ({}) {:?}{} at {:?}", b.name, b.root, b.kind, if b.enabled { "" } else { " disabled" }, b.rect);
+            }
+        }
+        s.sig = sig;
+        s.since = frame;
+        return;
+    }
+    if s.mode == Mode::Off || s.done || frame < s.since + SETTLE_FRAMES {
+        return;
+    }
+    let names: Vec<&str> = btns.iter().map(|b| b.name.as_str()).collect();
+    if names.contains(&"BtnOffline") {
+        s.seen_menu = true;
+    }
+    // The lobby (each player's portrait and name buttons, connected): the
+    // player takes over.
+    let lobby = names.iter().any(|n| n.starts_with("BtnChara") || n.starts_with("BtnName"));
+    let auto_ready = std::env::var_os("REVS_AUTOREADY").is_some() && s.mode != Mode::Assist;
+    // Left the lobby (a guest waiting once ready, or the match): nothing
+    // more to tap, but a return to it taps OK again.
+    if s.in_lobby && !lobby {
+        return;
+    }
+    if crate::gamekit::connected_peers() > 0 && lobby {
+        if !auto_ready {
+            println!("autonav: frame {frame}: in the lobby, done");
+            s.done = true;
+            return;
+        }
+        if !s.in_lobby {
+            println!("autonav: frame {frame}: in the lobby, tapping OK when it shows");
+            s.in_lobby = true;
+        }
+        if s.tapped == s.sig {
+            return;
+        }
+        // The host starts once every split-screen player is in.
+        // (A few seconds later: the last one sees the lobby and everyone's
+        // name first.)
+        if s.mode == Mode::Host {
+            if crate::gamekit::connected_peers() + 1 < crate::split::players() as usize {
+                s.all_in_since = None;
+                return;
+            }
+            if frame < *s.all_in_since.get_or_insert(frame) + START_AFTER {
+                return;
+            }
+        }
+        let Some(b) = btns.iter().find(|b| b.name == "BtnOK" && b.enabled) else { return };
+        let p = b.centre();
+        println!("autonav: frame {frame}: tap BtnOK (lobby)");
+        crate::touch::finger_at(h, c, crate::touch::MOUSE, 0, p.0, p.1);
+        s.up_at = Some((frame + TAP_FRAMES, p));
+        s.tapped = s.sig.clone();
+        return;
+    }
+    let dropped = s.mode == Mode::Join && s.joined && names.contains(&"BtnOK") && crate::gamekit::connected_peers() == 0;
+    let retried = (names.is_empty() && !s.seen_menu) || (names.contains(&"BtnUpdate") && !names.contains(&"BtnSel1")) || dropped;
+    if retried {
+        if frame < TITLE_FROM || (s.retry_tap > 0 && frame < s.retry_tap + RETRY_EVERY) {
+            return;
+        }
+    } else if s.tapped == s.sig {
+        return;
+    }
+    s.frame = frame;
+    if crate::gamekit::connected_peers() > 0 {
+        s.joined = true;
+    }
+    s.player = crate::window::PLAYER.get().copied().unwrap_or(1);
+    let on_list = names.contains(&"BtnUpdate") && !names.contains(&"BtnSel1");
+    if !on_list {
+        s.list_since = u64::MAX / 2;
+    } else if s.list_since == u64::MAX / 2 || s.list_since == 0 {
+        s.list_since = frame;
+    }
+    let Some((target, after)) = step(s, &names) else { return };
+    let (p, what) = match target {
+        Target::Point(x, y) => ((x, y), "the middle".to_string()),
+        Target::Button(n) => match btns.iter().find(|b| b.name == n && b.enabled) {
+            Some(b) => (b.centre(), b.name.clone()),
+            None => return,
+        },
+    };
+    match after {
+        After::Nothing => {}
+        After::ComOpened => s.com_open = true,
+        After::ComSet => {
+            s.com_open = false;
+            s.com_done = true;
+            println!("autonav: {} COM players for {} split-screen players", 4 - crate::split::players().min(4), crate::split::players());
+            if s.mode == Mode::Assist {
+                s.done = true;
+            }
+        }
+    }
+    if retried {
+        s.retry_tap = frame;
+    }
+    println!("autonav: frame {frame}: tap {what}");
+    crate::touch::finger_at(h, c, crate::touch::MOUSE, 0, p.0, p.1);
+    s.up_at = Some((frame + TAP_FRAMES, p));
+    s.tapped = s.sig.clone();
+}

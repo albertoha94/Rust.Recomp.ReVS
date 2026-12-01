@@ -233,7 +233,7 @@ static CLAIMED: [std::sync::atomic::AtomicBool; FINGERS] = [const { std::sync::a
 fn claimed(h: &Host, id: usize, phase: u32, at: (f32, f32)) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     let Some(flag) = CLAIMED.get(id) else { return false };
-    if phase == 0 && !is_down(h, id) && crate::colorui::press(at) {
+    if phase == 0 && !is_down(h, id) && (crate::colorui::press(at) || crate::split::blocks(at)) {
         flag.store(true, Relaxed);
     }
     let mine = flag.load(Relaxed);
