@@ -71,7 +71,7 @@ fn find_all(h: &Host, o: u32, name: &str, depth: u32, out: &mut Vec<u32>) {
 }
 
 /// The part called `name` under `o` (depth first).
-fn find(h: &Host, o: u32, name: &str, depth: u32) -> Option<u32> {
+pub(crate) fn find(h: &Host, o: u32, name: &str, depth: u32) -> Option<u32> {
     if o == 0 || depth > 16 {
         return None;
     }
@@ -139,15 +139,85 @@ fn page_counter(h: &Host, root: u32) {
     }
 }
 
+/// Coin Shoot's stage select (its records, `Sub_lytStgInfoCC`): the game's
+/// OK (y 280 to 324) sat under the actions bar (y 298), and raised over it,
+/// on the page number. From the first picture: OK at y 252, centred, as on
+/// the Match screen's stage select; the number (y 262 to 284) hidden, and
+/// drawn by matchscr.rs between the stage's name and the records, which make
+/// room for it: the name up 10 (plate 37 to 65, under the title bar's 37),
+/// the records up 3 (81 to 250, OK's box from 251). (User, 2026-12-20.)
+const SELECT_OK_Y: i32 = 252;
+const COIN_STAGE_NAME_UP: i32 = 10;
+const COIN_STAGE_RECORDS_Y: i32 = -3;
+
+fn coin_stage(h: &Host, root: u32) {
+    if find(h, root, "ImgChara", 0).is_some() {
+        return;
+    }
+    let (Some(records), Some(ok), Some(name)) = (find(h, root, "Sub_lytStgInfoCC", 0), find(h, root, "BtnOK", 0), find(h, root, "MessSel", 0)) else { return };
+    let (n, kids) = (h.rd32(root + 0x18), h.rd32(root + 0xc));
+    if kids == 0 || n >= 256 {
+        return;
+    }
+    let kids: Vec<u32> = (0..n).map(|i| h.rd32(kids + 4 * i)).collect();
+    // The page number's parts: on InfoPageNow's line (the backing starts 3
+    // above it), between x 200 and 280; not the OK.
+    if let Some(now) = find(h, root, "InfoPageNow", 0) {
+        let y = h.rd32(now + 0x40) as i32;
+        for &o in &kids {
+            let r = rect_of(h, o);
+            if kind_of_vt(h, o).is_none() && (y - 3..=y).contains(&(r[1] as i32)) && r[0] >= 200.0 && r[0] + r[2] <= 280.0 && r[3] <= 24.0 {
+                h.wr8(o + 0x51, 0);
+            }
+        }
+    }
+    move_to_y(h, ok, SELECT_OK_Y);
+    move_to_y(h, records, COIN_STAGE_RECORDS_Y);
+    // The name and its plate (the part after it, 260 wide): 53 and 47 in
+    // the game.
+    move_to_y(h, name, 53 - COIN_STAGE_NAME_UP);
+    if let Some(&plate) = kids.iter().position(|&k| k == name).and_then(|i| kids.get(i + 1)) {
+        if rect_of(h, plate)[2] == 260.0 {
+            move_to_y(h, plate, 47 - COIN_STAGE_NAME_UP);
+        }
+    }
+}
+
+/// Stage and character select (the Match screen's and Coin Shoot's): the
+/// game's OK (y 280 to 324) is under the actions bar (y 298), which reaches
+/// it in most languages and schemes. It sits above the bar from the page's
+/// first picture, at y 252 (the bar's own fallback, `clear_bar`, moved it a
+/// picture late, and only once the bar was long enough: a jump the user saw,
+/// 2026-12-20). Not the results (no `MessSel`, OK stays: their bar is short).
+fn select_ok(h: &Host, root: u32) {
+    let char_page = find(h, root, "ImgChara", 0).is_some();
+    let stage_page = find(h, root, "MessSel", 0).is_some() && find(h, root, "InfoPageNow", 0).is_some() && find(h, root, "BtnPrev", 0).is_some();
+    if !(char_page || stage_page) || find(h, root, "Sub_lytStgInfoCC", 0).is_some() {
+        return;
+    }
+    if let Some(ok) = find(h, root, "BtnOK", 0).filter(|&o| (h.rd32(o + 0x40) as i32) > SELECT_OK_Y) {
+        move_to_y(h, ok, SELECT_OK_Y);
+    }
+}
+
 /// Where the help button goes (its top, points): under the black title bar.
 const HELP_Y: i32 = 40;
 /// Where the first scoreboard row goes (its layout's top, points; the row
 /// starts 4 below it): just under the header's message plate (notice.rs,
 /// y 4 to 19), so the message never covers P1. The game puts it at 0.
 const SCORE_Y: i32 = 17;
+/// 8 players: row 4 drawn again as row n (5-8) by eight.rs; 0 when not.
+static SCORE_ROW4_AS: AtomicU32 = AtomicU32::new(0);
+
+/// Places the scoreboard's row-4 layout `root` as row `n` (1-based; eight.rs
+/// draws it again for players 5-8), until it is placed back as row 4.
+pub fn score_row(h: &Host, root: u32, n: i32) {
+    SCORE_ROW4_AS.store(if n == 4 { 0 } else { n as u32 }, Ordering::Relaxed);
+    move_to_y(h, root, SCORE_Y + 20 * (n - 1));
+}
 
 /// Moves a part (and its touch areas) so its top is at `y`.
-fn move_to_y(h: &Host, o: u32, y: i32) {
+pub fn move_to_y(h: &Host, o: u32, y: i32) {
     let dy = y - h.rd32(o + 0x40) as i32;
     if dy == 0 {
         return;
@@ -295,8 +365,14 @@ fn edit_screens(h: &Host, root: u32) {
     }
     event_prompt(h, root);
     page_counter(h, root);
+    coin_stage(h, root);
+    select_ok(h, root);
     if let Some(n) = name.strip_prefix("Sub_lytScore").and_then(|n| n.parse::<i32>().ok()) {
         if (1..=4).contains(&n) {
+            let n = match SCORE_ROW4_AS.load(Ordering::Relaxed) {
+                m if n == 4 && m != 0 => m as i32,
+                _ => n,
+            };
             move_to_y(h, root, SCORE_Y + 20 * (n - 1));
         }
     }
@@ -377,6 +453,8 @@ pub struct Img {
     pub src: [u32; 4],
     /// Where it is drawn (landscape points).
     pub rect: [f32; 4],
+    /// How opaque it is, with the parts it is in (0-1).
+    pub alpha: f32,
 }
 
 #[derive(Default)]
@@ -389,6 +467,9 @@ struct Lists {
     /// Names of the visible root layouts drawn, this frame and the last one.
     current_roots: Vec<String>,
     last_roots: Vec<String>,
+    /// Each button's layout (its address) and name, this frame and the last.
+    current_button_roots: Vec<(u32, String)>,
+    last_button_roots: Vec<(u32, String)>,
     /// Visible pictures named Img*, with their sheet area (this frame, last).
     current_imgs: Vec<Img>,
     last_imgs: Vec<Img>,
@@ -414,7 +495,7 @@ const MARKS: [(u32, Kind); 4] =
     [(0x42b4c, Kind::Button), (0x59f64, Kind::Button), (0x470bc, Kind::Action), (0x45f14, Kind::Slider)];
 const MSGPROC_SLOT: u32 = 12;
 
-fn name_of(h: &Host, o: u32) -> String {
+pub(crate) fn name_of(h: &Host, o: u32) -> String {
     let node = h.rd32(o + 8);
     if node == 0 {
         return String::new();
@@ -434,7 +515,7 @@ fn kind_of(h: &Host, l: &mut Lists, o: u32) -> Option<Kind> {
     })
 }
 
-fn rect_of(h: &Host, o: u32) -> [f32; 4] {
+pub fn rect_of(h: &Host, o: u32) -> [f32; 4] {
     [0, 4, 8, 12].map(|k| h.rd32(o + 0x3c + k) as i32 as f32)
 }
 
@@ -482,7 +563,7 @@ fn pics_of(h: &Host, o: u32) -> Vec<([u32; 4], [f32; 4])> {
     pics
 }
 
-fn walk(h: &Host, l: &mut Lists, o: u32, root: &str, depth: u32) {
+fn walk(h: &Host, l: &mut Lists, o: u32, root: &str, depth: u32, alpha: f32) {
     if o == 0 || depth > 16 {
         return;
     }
@@ -495,6 +576,7 @@ fn walk(h: &Host, l: &mut Lists, o: u32, root: &str, depth: u32) {
         }
         return;
     }
+    let alpha = alpha * h.rd32(o + 0x4c).min(255) as f32 / 255.0;
     let name = name_of(h, o);
     let n = h.rd32(o + 0x18);
     let kids = h.rd32(o + 0xc);
@@ -503,26 +585,12 @@ fn walk(h: &Host, l: &mut Lists, o: u32, root: &str, depth: u32) {
             // Split-screen: not drawn (its pictures and text hidden) and
             // can't be pressed (disabled); left out of the buttons.
             h.wr8(o + 0x50, 0);
-            if kids != 0 && n < 64 {
-                for i in 0..n {
-                    let k = h.rd32(kids + 4 * i);
-                    if k != 0 {
-                        h.wr8(k + 0x51, 0);
-                    }
-                }
-            }
+            hide_pics(h, o);
             return;
         }
         if name == "BtnBack" {
             // Backtrack: the button stays, its pictures are not drawn.
-            if kids != 0 && n < 64 {
-                for i in 0..n {
-                    let k = h.rd32(kids + 4 * i);
-                    if k != 0 {
-                        h.wr8(k + 0x51, 0);
-                    }
-                }
-            }
+            hide_pics(h, o);
         }
         if name != "BtnBack" {
             clear_bar(h, o);
@@ -534,24 +602,90 @@ fn walk(h: &Host, l: &mut Lists, o: u32, root: &str, depth: u32) {
         return;
     }
     if name.starts_with("Img") {
-        l.current_imgs.push(Img { src: [0x98, 0x9c, 0xa0, 0xa4].map(|k| h.rd32(o + k)), rect: rect_of(h, o), name });
+        l.current_imgs.push(Img { src: [0x98, 0x9c, 0xa0, 0xa4].map(|k| h.rd32(o + k)), rect: rect_of(h, o), alpha, name });
     }
     if kids != 0 && n < 256 {
         for i in 0..n {
             let k = h.rd32(kids + 4 * i);
-            walk(h, l, k, root, depth + 1);
+            walk(h, l, k, root, depth + 1, alpha);
         }
     }
 }
 
 /// Called just before `LYT_CmpProduct::Draw(this)` runs.
+/// While set (rows8.rs drawing a row's parts again elsewhere), drawn parts
+/// are not listed: those copies are pictures, not buttons.
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_quiet(q: bool) {
+    QUIET.store(q, Ordering::Relaxed);
+}
+
+/// Root layouts drawn into the picture being made (visible ones; true: also
+/// enabled), since the last `take_drawn`.
+static DRAWN: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+/// The buttons of the enabled ones: the layout's address, the button's name.
+static DRAWN_AT: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+
+/// The buttons drawn into the picture being made, since the last call.
+pub fn take_drawn_at() -> Vec<(u32, String)> {
+    std::mem::take(&mut DRAWN_AT.lock().unwrap())
+}
+
+/// The layouts with a button `name` in the last complete frame.
+pub fn button_at(name: &str) -> Vec<(u32, String)> {
+    LISTS.lock().unwrap().as_ref().map_or(Vec::new(), |l| l.last_button_roots.iter().filter(|b| b.1 == name).cloned().collect())
+}
+
+/// What this picture shows, at its `present` (gfx.rs). The lists below are
+/// those of the last complete frame, up to two game steps older: the port's
+/// parts made from them must not stay on a picture whose screen is gone.
+pub fn take_drawn() -> Vec<(String, bool)> {
+    std::mem::take(&mut DRAWN.lock().unwrap())
+}
+
+/// The pictures of every `BtnBack` under `o` are not drawn (Backtrack).
+fn hide_back(h: &Host, o: u32) {
+    let mut backs = Vec::new();
+    find_all(h, o, "BtnBack", 0, &mut backs);
+    for b in backs {
+        hide_pics(h, b);
+    }
+}
+
+/// A button's pictures and texts are not drawn; the button still works.
+fn hide_pics(h: &Host, o: u32) {
+    let (n, kids) = (h.rd32(o + 0x18), h.rd32(o + 0xc));
+    if kids != 0 && n < 64 {
+        for i in 0..n {
+            let k = h.rd32(kids + 4 * i);
+            if k != 0 {
+                h.wr8(k + 0x51, 0);
+            }
+        }
+    }
+}
+
+/// Draws a part of a layout by itself; its buttons aren't listed (they are
+/// the whole layout's).
+pub fn draw_part(c: &mut crate::Cpu, part: u32) {
+    let before = QUIET.swap(true, Ordering::Relaxed);
+    crate::guest_call(c, DRAW, &[part]);
+    QUIET.store(before, Ordering::Relaxed);
+}
+
 pub fn on_draw(h: &Host, this: u32) {
+    if QUIET.load(Ordering::Relaxed) {
+        edit_screens(h, this);
+        return;
+    }
     let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
     let mut guard = LISTS.lock().unwrap();
     let l = guard.get_or_insert_with(Lists::default);
     if frame != l.frame {
         l.last = std::mem::take(&mut l.current);
         l.last_roots = std::mem::take(&mut l.current_roots);
+        l.last_button_roots = std::mem::take(&mut l.current_button_roots);
         l.last_imgs = std::mem::take(&mut l.current_imgs);
         l.last_hidden = std::mem::take(&mut l.current_hidden);
         l.current_walked.clear();
@@ -572,14 +706,36 @@ pub fn on_draw(h: &Host, this: u32) {
             dump(h, this, 0);
         }
     }
+    if h.rd8(this + 0x51) != 0 {
+        DRAWN.lock().unwrap().push((root.clone(), h.rd8(this + 0x50) != 0));
+    }
     if l.current_walked.contains(&this) {
+        // (A press turns the back button's pictures on again.)
+        hide_back(h, this);
+        // Drawn again, for another picture of this frame.
+        // (Only buttons it has: the next screen's layout can be at the same
+        // address as the one just gone.)
+        DRAWN_AT.lock().unwrap().extend(l.current_button_roots.iter().filter(|b| b.0 == this && find(h, this, &b.1, 0).is_some()).cloned());
         return;
     }
     l.current_walked.push(this);
     if h.rd8(this + 0x51) != 0 {
         l.current_roots.push(root.clone());
     }
-    walk(h, l, this, &root, 0);
+    let (n0, h0) = (l.current.len(), l.current_hidden.len());
+    walk(h, l, this, &root, 0, 1.0);
+    if h.rd8(this + 0x50) == 0 {
+        // A disabled layout takes no presses: the game disables a screen as
+        // it leaves (a Local Match guest's lobby stays drawn, fading, under
+        // "Beginning mission" for ~25 frames, its Cancel button still shown;
+        // the host's hides its buttons). Its buttons aren't listed, so no
+        // selection box and no lobby colour balls (colorui.rs) on it.
+        l.current.truncate(n0);
+        l.current_hidden.truncate(h0);
+    }
+    let here: Vec<(u32, String)> = l.current[n0..].iter().map(|b| (this, b.name.clone())).collect();
+    DRAWN_AT.lock().unwrap().extend(here.iter().cloned());
+    l.current_button_roots.extend(here);
 }
 
 /// Names of the visible root layouts drawn in the last complete frame
@@ -608,8 +764,14 @@ pub fn hidden_buttons() -> Vec<Btn> {
     guard.as_ref().map_or(Vec::new(), |l| l.last_hidden.clone())
 }
 
-/// The buttons on screen in the last complete frame.
+/// The buttons on screen in the last complete frame (the Match screen's
+/// where the port draws them: matchscr.rs).
 pub fn buttons() -> Vec<Btn> {
+    crate::matchscr::fix(raw_buttons())
+}
+
+/// The same as the game has them.
+pub fn raw_buttons() -> Vec<Btn> {
     let guard = LISTS.lock().unwrap();
     guard.as_ref().map_or(Vec::new(), |l| l.last.clone())
 }

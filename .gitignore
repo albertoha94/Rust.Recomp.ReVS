@@ -6,6 +6,8 @@
 /out/
 /extracted/
 target/
+target-watch*/
+target-4/
 *.ipa
 *.app/
 *.bin

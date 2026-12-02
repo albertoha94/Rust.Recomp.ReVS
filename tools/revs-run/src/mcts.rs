@@ -82,8 +82,13 @@ fn mct(e: &[u8], flat: bool) -> Option<(u32, u32, u32, &[u8])> {
     Some((fmt, w, h, data))
 }
 
+/// One 2D image of `Acv_Tex.bin` (`d`) by its file name.
+pub fn flat_file<'a>(d: &'a [u8], name: &str) -> Option<(u32, u32, u32, &'a [u8])> {
+    acv_entries(d).into_iter().find(|(n, _)| n == name).and_then(|(_, e)| mct(e, true))
+}
+
 /// RGBA8 pixels of one texture.
-fn decode(fmt: u32, w: u32, h: u32, data: &[u8]) -> Vec<u8> {
+pub fn decode(fmt: u32, w: u32, h: u32, data: &[u8]) -> Vec<u8> {
     if fmt == PVRTC_4 || fmt == PVRTC_2 {
         let px = crate::gles::decode_pvrtc(data, fmt == PVRTC_2, w, h);
         return px.iter().flat_map(|p| p.to_le_bytes()).collect();

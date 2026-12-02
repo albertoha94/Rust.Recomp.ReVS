@@ -19,16 +19,21 @@
 //! - Input: player 1 sends each child its own controller's events as text
 //!   lines on the child's stdin ("b NAME 0|1", "a NAME VALUE", SDL names). A
 //!   child quits when its stdin closes (player 1 quit or crashed).
-//! - Controllers: keyboard and mouse are always player 1's. With as many
-//!   controllers as players, controller k is player k + 1; with fewer, they go
-//!   to the last players (one controller and 2 players: keyboard player 1,
-//!   controller player 2).
+//! - Controllers: keyboard and mouse are always player 1's. A controller is
+//!   whoever's who joined with it on the Match screen (`Join`). With
+//!   `--split=N` (tests) by connection order: with as many controllers as
+//!   players, controller k is player k + 1; with fewer, they go to the last
+//!   players.
+//! - A controller that drops out during the session (`pad_lost`): everything it
+//!   held is let go and that player's part says so (notice.rs `pad_lost`). The
+//!   next controller nobody owns that presses A takes the place (`adopt`),
+//!   the lowest player first; the match goes on meanwhile.
 
 use crate::window::Input;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Mutex, OnceLock};
 
@@ -286,19 +291,132 @@ pub fn setup(build: &Path, home: &Path, pass: Vec<String>) {
     let _ = SETUP.set(Setup { build: build.to_path_buf(), home: home.to_path_buf(), pass });
 }
 
-/// The controllers that joined on the join screen (SDL instance ids), in
+/// The people's controllers (SDL instance ids; `KEYBOARD`: the keyboard), in
 /// player order: the first is player 1's.
 static OWNERS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 /// The player controller `which` (SDL instance id; `index` in connection
 /// order, of `count`) belongs to: the one it joined as, or (`--split=N`, no
-/// join screen) by connection order. None: a controller that didn't join.
+/// Match screen) by connection order. None: a controller that didn't join.
 pub fn owner(which: u32, index: usize, count: usize) -> Option<u32> {
     let owners = OWNERS.lock().unwrap();
     if owners.is_empty() {
         return Some(pad_owner(index, count));
     }
     owners.iter().position(|&w| w == which).map(|i| i as u32 + 1)
+}
+
+/// In `OWNERS`: this player's controller dropped out.
+const NOBODY: u32 = u32::MAX - 1;
+/// Player 1's controller dropped out and they went on with the keyboard
+/// (`keyboard_takes_over`): a controller can still take the place back.
+static ON_KEYBOARD: AtomicBool = AtomicBool::new(false);
+
+/// `owners` without the Match screen (`--split=N`): the controllers `ids` by
+/// connection order; player 1 without one plays on the keyboard.
+fn owners_by_order(ids: &[u32], n: u32) -> Vec<u32> {
+    (1..=n)
+        .map(|p| {
+            let mine = (0..ids.len()).find(|&i| pad_owner(i, ids.len()) == p).map(|i| ids[i]);
+            mine.unwrap_or(if p == 1 { KEYBOARD } else { NOBODY })
+        })
+        .collect()
+}
+
+/// Controller `which` dropped out during a split-screen session (`ids`: the
+/// controllers connected until then, in order): the player it belonged to.
+/// None: nobody's, or no session (the Match screen has `pad_removed`).
+pub fn pad_lost(which: u32, ids: &[u32]) -> Option<u32> {
+    if players() <= 1 || child().is_some() {
+        return None;
+    }
+    let mut owners = OWNERS.lock().unwrap();
+    if owners.is_empty() {
+        *owners = owners_by_order(ids, players());
+    }
+    let p = take_away(&mut owners, which)?;
+    println!("split: player {p}'s controller dropped out");
+    Some(p)
+}
+
+fn take_away(owners: &mut [u32], which: u32) -> Option<u32> {
+    let i = owners.iter().position(|&w| w == which)?;
+    owners[i] = NOBODY;
+    Some(i as u32 + 1)
+}
+
+/// The players without a controller since theirs dropped out (a bit each;
+/// not those whose program closed): player 1's part, for the pause.
+pub fn lost_pads() -> u8 {
+    if child().is_some() {
+        return 0;
+    }
+    let none: Vec<u32> = OWNERS.lock().unwrap().iter().enumerate().filter(|o| *o.1 == NOBODY).map(|o| o.0 as u32).collect();
+    none.into_iter().filter(|&p| p < players() && (p == 0 || !gone(p + 1))).fold(0, |m, p| m | 1 << p)
+}
+
+/// Controller `which`, nobody's, pressed A: the player whose place it takes
+/// (the lowest one without a controller), if any.
+pub fn adopt(which: u32) -> Option<u32> {
+    let mut owners = OWNERS.lock().unwrap();
+    let p = give(&mut owners, which, ON_KEYBOARD.load(Ordering::Relaxed))?;
+    if p == 1 {
+        ON_KEYBOARD.store(false, Ordering::Relaxed);
+    }
+    println!("split: a controller took player {p}'s place");
+    Some(p)
+}
+
+/// `on_keyboard`: player 1 lost theirs and plays on the keyboard; after the
+/// players who have nothing to play with, a controller is for them.
+fn give(owners: &mut [u32], which: u32, on_keyboard: bool) -> Option<u32> {
+    if owners.contains(&which) {
+        return None;
+    }
+    let i = owners.iter().position(|&w| w == NOBODY).or_else(|| (on_keyboard && owners.first() == Some(&KEYBOARD)).then_some(0))?;
+    owners[i] = which;
+    Some(i as u32 + 1)
+}
+
+/// Player 1 pressed a key or mouse button while their controller is gone:
+/// they go on with the keyboard. True: it was gone.
+pub fn keyboard_takes_over() -> bool {
+    LAST.store(KEYBOARD, Ordering::Relaxed);
+    let open = JOIN.lock().unwrap().open;
+    let mut owners = OWNERS.lock().unwrap();
+    // On the Match screen: at any time.
+    if players() <= 1 && open && owners.first().is_some_and(|&w| w != KEYBOARD) {
+        owners[0] = KEYBOARD;
+        println!("split: player 1 is on the keyboard, their controller may join");
+        return true;
+    }
+    if players() <= 1 || owners.first() != Some(&NOBODY) {
+        return false;
+    }
+    owners[0] = KEYBOARD;
+    ON_KEYBOARD.store(true, Ordering::Relaxed);
+    println!("split: player 1 goes on with the keyboard");
+    true
+}
+
+/// Player 1 plays with the keyboard and mouse (one player: always may).
+/// `pads`: controllers connected (without the Match screen, player 1 has one only
+/// if there is one for everybody).
+pub fn keyboard_plays(pads: usize) -> bool {
+    let n = players() as usize;
+    n <= 1 || OWNERS.lock().unwrap().first().map_or(pads.max(fake_pads()) < n, |&w| w == KEYBOARD)
+}
+
+/// The program of player `p` (2..N) was started, and closed by itself.
+pub fn lost(p: u32) -> bool {
+    let guard = PARENT.lock().unwrap();
+    guard.as_ref().is_some_and(|g| g.children.iter().any(|c| c.player == p && c.gone))
+}
+
+/// Everybody else's did.
+fn all_lost() -> bool {
+    let guard = PARENT.lock().unwrap();
+    guard.as_ref().is_some_and(|g| !g.children.is_empty() && g.children.iter().all(|c| c.gone))
 }
 
 /// Player `p`'s copy (2..N) has quit (or never started).
@@ -322,6 +440,8 @@ pub fn forward(p: u32, e: &Input) {
     let line = match e {
         Input::Pad(b, down) => format!("b {} {}", b.string(), *down as u8),
         Input::Axis(a, v) => format!("a {} {v}", a.string()),
+        Input::PadLost => "lost".to_string(),
+        Input::PadBack => "back".to_string(),
         _ => return,
     };
     FORWARD.lock().unwrap().push((p, line));
@@ -360,7 +480,8 @@ fn start(w: u32, h: u32) -> Parent {
                 println!("split: player {p}: couldn't copy player 1's save: {e}");
             }
         }
-        let scale = ((ph as f32 / 320.0).ceil() as i32).clamp(1, 8);
+        // What the part's size needs; a sharpness asked for (`--scale`) caps it.
+        let scale = ((ph as f32 / 320.0).ceil() as i32).clamp(1, 8).min(crate::gfx::SCALE_ASKED.get().copied().unwrap_or(8));
         let log = setup.build.join(format!("split_p{p}.log"));
         let out = std::fs::File::create(&log).ok();
         let mut cmd = Command::new(&exe);
@@ -373,6 +494,8 @@ fn start(w: u32, h: u32) -> Parent {
             .arg("--sfx-only")
             .arg("--gk-auto=join")
             .args(&setup.pass)
+            // The number as it is now: it can change between sessions.
+            .arg(format!("--players={}", crate::eight::chosen().max(n)))
             .stdin(Stdio::piped());
         match out.as_ref().map(|f| (f.try_clone(), f.try_clone())) {
             Some((Ok(a), Ok(b))) => {
@@ -397,6 +520,7 @@ fn start(w: u32, h: u32) -> Parent {
 /// Player 1's run loop, every pass: starts the children once the window is
 /// open, sends them their input and notices those that quit.
 pub fn pump(h: &mut crate::Host) {
+    FRAME.store(h.gfx.as_ref().map_or(0, |g| g.frames), Ordering::Relaxed);
     reap();
     if players() <= 1 || child().is_some() {
         return;
@@ -471,9 +595,10 @@ fn reap() {
     });
 }
 
-/// Player 1, back on the main menu or out of the lobby: players 2-N quit (without waiting for
-/// them) and player 1 has the whole window again.
-fn end() {
+/// Player 1, back on the main menu: players 2-N quit (without waiting for
+/// them) and player 1 has the whole window again. `keep`: on the way back to
+/// the Match screen, with everyone still joined.
+fn end(keep: bool) {
     if let Some(parent) = PARENT.lock().unwrap().take() {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
         let mut closing = CLOSING.lock().unwrap();
@@ -483,9 +608,33 @@ fn end() {
         }
     }
     GEN.fetch_add(1, Ordering::Relaxed);
+    BY_HAND.store(false, Ordering::Relaxed);
     set_players(1);
-    OWNERS.lock().unwrap().clear();
-    crate::autonav::restart(crate::autonav::Mode::Off);
+    {
+        let mut owners = OWNERS.lock().unwrap();
+        if keep {
+            // (A place whose controller is gone is free again.)
+            let first = owners.first().copied();
+            owners.retain(|&w| w != NOBODY);
+            if first == Some(NOBODY) {
+                owners.insert(0, NOBODY);
+            }
+        } else {
+            owners.clear();
+        }
+    }
+    ON_KEYBOARD.store(false, Ordering::Relaxed);
+    if !keep {
+        crate::notice::pad_back();
+        crate::autonav::restart(crate::autonav::Mode::Off);
+        JOIN.lock().unwrap().open = false;
+    }
+    JOIN.lock().unwrap().in_lobby = false;
+    crate::matchscr::fit(if keep { people() } else { 1 });
+    // What was picked for the session's COMs, and what its people wore.
+    crate::recolor::forget_others();
+
+    crate::matchscr::forget_com();
     println!("split: back to one screen");
 }
 
@@ -561,29 +710,23 @@ const FROM_CONNECT: u32 = 0xac784;
 /// Create Session's "Number of Players" only adds COM players (2 COM: 4
 /// places, 1 COM: 3, None: 2; a table indexed by the choice), and a third
 /// person asking to join is sent "entry full". Online Match plays 4 people,
-/// so the match itself takes them. Split-screen: always 4 places; the COM
-/// players chosen (4 - N, autonav.rs) fill the ones the players leave.
+/// so the match itself takes them. Split-screen: as many places as players
+/// (4 at most): a match with an empty place is ended by the game.
 pub fn on_set_game_players(c: &mut crate::Cpu) {
     if c.r[14] != FROM_CONNECT {
         return;
     }
     if players() <= 1 && child().is_none() {
-        // Player 1 pressed OK on Create Session: the join screen opens in the
-        // lobby, for the players the COM choice leaves (4 places: 2 COM, 2
-        // players; 1 COM, 3; None, 4).
-        let mut j = JOIN.lock().unwrap();
-        if j.setup && !j.open && !j.leaving {
-            let asked = c.r[1].clamp(2, MAX_PLAYERS);
-            j.expected = (MAX_PLAYERS - (asked - 2)) as usize;
-            j.pending = true;
-            c.r[1] = MAX_PLAYERS;
-            println!("lobby: {MAX_PLAYERS} places for split-screen ({} COM, {} players)", asked - 2, j.expected);
-        }
         return;
     }
-    if c.r[1] != MAX_PLAYERS {
-        println!("lobby: {MAX_PLAYERS} places (the game asked for {})", c.r[1]);
-        c.r[1] = MAX_PLAYERS;
+    // EXPERIMENT (8 players): REVS_EXP_PLACES=N sets the places.
+    if child().is_none() {
+        crate::eight::set_people(players());
+    }
+    let places = std::env::var("REVS_EXP_PLACES").ok().and_then(|v| v.parse().ok()).unwrap_or(crate::eight::players().min(MAX_PLAYERS));
+    if c.r[1] != places {
+        println!("lobby: {places} places (the game asked for {})", c.r[1]);
+        c.r[1] = places;
     }
 }
 
@@ -620,6 +763,8 @@ pub fn set_child(player: u32, frame: &str) -> Result<(), String> {
                 (Some("a"), Some(n), Some(v)) => {
                     sdl2::controller::Axis::from_string(n).zip(v.parse().ok()).map(|(a, v)| Input::Axis(a, v))
                 }
+                (Some("lost"), ..) => Some(Input::PadLost),
+                (Some("back"), ..) => Some(Input::PadBack),
                 _ => None,
             };
             if let Some(e) = e {
@@ -642,6 +787,9 @@ pub fn child_events(out: &mut Vec<Input>) -> bool {
     let Some(rx) = guard.as_ref() else { return false };
     loop {
         match rx.try_recv() {
+            // (Still on its way through the menus by itself: a press there
+            // would take it elsewhere.)
+            Ok(Input::Pad(_, true) | Input::Key(_, true, _) | Input::Mouse(..) | Input::RightMouse(true) | Input::Wheel(_)) if !shown() => {}
             Ok(e) => out.push(e),
             Err(TryRecvError::Empty) => return true,
             Err(TryRecvError::Disconnected) => return false,
@@ -723,72 +871,142 @@ mod tests {
         assert_eq!(local_name("ABCDEFGHIJ", 3), "ABCDEFGH-3");
     }
 
+    /// A controller that drops out leaves its place; the next one nobody owns
+    /// takes the lowest empty one.
+    #[test]
+    fn dropped_controllers_come_back() {
+        let mut o = vec![10, 11, 12];
+        assert_eq!(give(&mut o, 20, false), None, "nobody misses a controller");
+        assert_eq!(take_away(&mut o, 12), Some(3));
+        assert_eq!(take_away(&mut o, 11), Some(2));
+        assert_eq!(take_away(&mut o, 99), None);
+        assert_eq!(give(&mut o, 10, false), None, "player 1's own A");
+        assert_eq!(give(&mut o, 20, false), Some(2));
+        assert_eq!(give(&mut o, 21, false), Some(3));
+        assert_eq!(o, [10, 20, 21]);
+        // Player 1 went on with the keyboard: the others come first.
+        let mut o = vec![KEYBOARD, NOBODY];
+        assert_eq!(give(&mut o, 30, true), Some(2));
+        assert_eq!(give(&mut o, 31, true), Some(1));
+        // The keyboard joined as player 1: no controller takes that place.
+        let mut o = vec![KEYBOARD, 11];
+        assert_eq!(give(&mut o, 31, false), None);
+    }
+
+    #[test]
+    fn the_font_has_the_joining_line() {
+        crate::lang::tests::check(&JOINING);
+        assert!(JOINING.iter().all(|s| crate::gfx::label_width(s, 16.0) < 300.0));
+    }
+
+    /// The Match screen's joining: A takes the next place, B leaves.
+    #[test]
+    fn joining_and_leaving() {
+        use sdl2::controller::Button::{Start, A, B};
+        let mut o = vec![KEYBOARD];
+        assert_eq!(pressed(&mut o, 5, Start, true), Pressed::Nothing);
+        assert_eq!(pressed(&mut o, 5, A, false), Pressed::Nothing, "on one of its pages");
+        assert_eq!(pressed(&mut o, 5, A, true), Pressed::Joined(2));
+        assert_eq!(pressed(&mut o, 5, A, true), Pressed::Nothing, "again");
+        assert_eq!(pressed(&mut o, 6, A, true), Pressed::Joined(3));
+        assert_eq!(pressed(&mut o, 7, A, true), Pressed::Joined(4));
+        assert_eq!(pressed(&mut o, 8, A, true), Pressed::Full);
+        assert_eq!(pressed(&mut o, 6, B, true), Pressed::Left(3));
+        assert_eq!(o, [KEYBOARD, 5, 7], "the fourth moves up");
+        // Player 1's controller is the game's; pulled out, the next A is player 1.
+        let mut o = vec![1, 2];
+        assert_eq!(pressed(&mut o, 1, B, true), Pressed::Game);
+        o[0] = NOBODY;
+        assert_eq!(pressed(&mut o, 2, A, true), Pressed::Nothing);
+        assert_eq!(pressed(&mut o, 3, A, true), Pressed::First);
+        assert_eq!(o, [3, 2]);
+    }
+
     #[test]
     fn pads_fill_the_last_players() {
         set_players(2);
         assert_eq!(pad_owner(0, 1), 2);
         assert_eq!(pad_owner(0, 2), 1);
         assert_eq!(pad_owner(1, 2), 2);
+        // The same as a list (a controller dropping out in `--split=N`).
+        assert_eq!(owners_by_order(&[7], 2), [KEYBOARD, 7]);
+        assert_eq!(owners_by_order(&[7, 8], 2), [7, 8]);
         set_players(1);
     }
 }
 
-// ------------------------------------------------------------- join screen
+// ------------------------------------------------------------- joining
 //
-// Player 1 creates a Local Match session (Local Match goes straight to Create
-// Session, flow.rs): a screen over the session's lobby asks who plays. Each
-// controller's A joins, and so does Enter on the keyboard (the keyboard and
-// mouse are always player 1's: they join as player 1, the controllers after
-// them; playing on the keyboard, it has joined already). Local Match is for
-// 2 or more people: every place the COM players leave needs one. Player 2-4's
-// B leaves its place; player 1's B (Esc for the keyboard, or B / Esc before
-// anyone joined) leaves the session, back to Create Session. Once everyone
-// is in, player 1 starts the split-screen: A or Start, Enter on the keyboard.
-// A controller plugged in plays the game's entry sound, one pulled out its
-// error sound (and leaves its place). Back on the main menu, the
-// split-screen ends.
+// On the Match screen (matchscr.rs, over Training's setup): the device that
+// opened it is player 1's; another controller's A takes the next place, its B
+// (or pulling it out) leaves again. The keyboard and mouse are always player
+// 1's: a key or click takes player 1 over, and their controller may join.
+// Player 1's OK with people joined starts the split-screen (`Way::Out`): the
+// menus are walked (autonav.rs `Split`) from the setup through the main menu
+// into a Local Match session with the same settings (eight.rs `to_session`),
+// behind the Match screen's last picture; players 2-N start meanwhile. Once
+// the session's lobby shows, the window splits. Leaving the lobby goes the
+// other way (`Way::Back`), everyone still joined. On the main menu, or in a
+// match, it is all over.
 
-struct Join {
-    open: bool,
-    /// Player 1 left: the lobby is being left (autonav.rs), back to Create
-    /// Session; the screen stays drawn meanwhile.
-    leaving: bool,
-    /// The split-screen reached Local Match (it ends on the main menu).
-    in_local: bool,
-    /// The split-screen's lobby showed: back on Create Session or the Local
-    /// Match menu (the lobby was left), it ends.
-    in_lobby: bool,
-    /// When the screen opened (fade in).
-    since: f64,
-    /// Create Session was seen (since the main menu): a session made from it
-    /// opens the join screen.
-    setup: bool,
-    /// The players to join.
-    expected: usize,
-    /// The session was made: open the join screen once the lobby shows.
-    pending: bool,
+/// Where the menus are being walked behind the kept picture.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Way {
+    No,
+    Out,
+    Back,
 }
 
-static JOIN: Mutex<Join> = Mutex::new(Join {
-    open: false,
-    leaving: false,
-    in_local: false,
-    in_lobby: false,
-    since: 0.0,
-    setup: false,
-    expected: 0,
-    pending: false,
-});
+struct Join {
+    /// The Match screen or one of its pages is up (one window).
+    open: bool,
+    path: Way,
+    /// When the path began; since when its end shows.
+    since: f64,
+    there: Option<f64>,
+    /// The session's settings are to be set (matchscr.rs `pump`).
+    set_up: bool,
+    /// The split-screen's lobby was reached: the main menu ends it.
+    in_lobby: bool,
+    /// When somebody last joined or left, or came too late.
+    moved_at: f64,
+    late_at: f64,
+    now: f64,
+    /// The menu driver to set next pass (autonav.rs; not from inside it).
+    mode: Option<crate::autonav::Mode>,
+}
 
-/// Sounds for the join screen, played at the game's next step (autonav.rs:
+static JOIN: Mutex<Join> =
+    Mutex::new(Join { open: false, path: Way::No, since: 0.0, there: None, set_up: false, in_lobby: false, moved_at: -9.0, late_at: -9.0, now: 0.0, mode: None });
+/// What was pressed last: a controller's id, or `KEYBOARD`.
+static LAST: AtomicU32 = AtomicU32::new(KEYBOARD);
+/// The controllers connected now (window.rs, each pass).
+static ATTACHED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// The way into a session may take this long (seconds).
+const PATH_TIME: f64 = 30.0;
+/// ... and the way back (about 5 s).
+const BACK_TIME: f64 = 12.0;
+/// The walk back hung: not started by itself again in this session.
+static BY_HAND: AtomicBool = AtomicBool::new(false);
+/// The lobby has faded in this long after it first shows.
+const LOBBY_IN: f64 = 0.3;
+/// After someone joined or left, player 1's OK does nothing for this long.
+const SETTLE: f64 = 0.5;
+/// How long "To let others join, go back." stays.
+const LATE: f64 = 3.0;
+
+/// Sounds for the joining, played at the game's next step (autonav.rs:
 /// `play_sounds`).
 static SOUNDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// `SND_VS_SE_SWITCH` (a player joins) and `SND_VS_SE_CAUTION` (a player
-/// leaves, or player 1 can't start yet) (`Bio4_Sound::PlaySE` ids).
+/// leaves, or can't join) (`Bio4_Sound::PlaySE` ids).
 const SE_SWITCH: u32 = 9;
 const SE_CAUTION: u32 = 6;
+/// `SND_VS_SE_KETTEI`: a menu's confirm.
+const SE_OK: u32 = 3;
 
-/// Plays the join screen's sounds (autonav.rs, every pass).
+/// Plays the joining's sounds (autonav.rs, every pass).
 pub fn play_sounds(c: &mut crate::Cpu) {
     let ids = std::mem::take(&mut *SOUNDS.lock().unwrap());
     for id in ids {
@@ -810,153 +1028,308 @@ pub fn removed(name: &str) -> bool {
 /// The keyboard (and mouse) among the joined players: always player 1.
 const KEYBOARD: u32 = u32::MAX;
 
-/// The join screen is up: input goes to it, not the game.
-pub fn joining() -> bool {
+/// The menus are being walked behind the kept picture: input doesn't reach
+/// the game, and the window shows the last picture whole.
+pub fn busy() -> bool {
+    JOIN.lock().unwrap().path != Way::No
+}
+
+/// ... on the way into a session.
+pub fn going_out() -> bool {
+    JOIN.lock().unwrap().path == Way::Out
+}
+
+/// The people on the Match screen (one window).
+pub fn people() -> u32 {
+    (OWNERS.lock().unwrap().len() as u32).clamp(1, MAX_PLAYERS)
+}
+
+/// Somebody joined or left a moment ago.
+pub fn settling() -> bool {
     let j = JOIN.lock().unwrap();
-    j.open || j.leaving
+    j.now - j.moved_at < SETTLE
 }
 
-/// Player 1 left the join screen: autonav.rs leaves the lobby.
-pub fn leaving() -> bool {
-    JOIN.lock().unwrap().leaving
+pub fn note_attached(ids: &[u32]) {
+    let mut a = ATTACHED.lock().unwrap();
+    if *a != ids {
+        *a = ids.to_vec();
+    }
 }
 
-/// A controller was pulled out (window.rs): it leaves its place.
-pub fn pad_removed(which: u32) {
-    if !JOIN.lock().unwrap().open {
-        return;
+fn moved(what: &str, player: usize, se: u32) {
+    {
+        let mut j = JOIN.lock().unwrap();
+        j.moved_at = j.now;
+    }
+    sound(se);
+    println!("split: player {player} {what}");
+    crate::matchscr::fit(people());
+}
+
+/// What a controller's press does to `owners` on the Match screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pressed {
+    /// Player 1's: the game's.
+    Game,
+    Nothing,
+    /// It took player 1's place.
+    First,
+    /// Player N joined, left.
+    Joined(usize),
+    Left(usize),
+    Full,
+}
+
+/// `here`: the Match screen itself is up (not one of its pages).
+fn pressed(owners: &mut Vec<u32>, which: u32, b: sdl2::controller::Button, here: bool) -> Pressed {
+    use sdl2::controller::Button::{A, B};
+    match (owners.iter().position(|&w| w == which), b) {
+        (Some(0), _) => Pressed::Game,
+        (Some(i), B) if here => {
+            owners.remove(i);
+            Pressed::Left(i + 1)
+        }
+        (None, A) if owners.first() == Some(&NOBODY) => {
+            owners[0] = which;
+            Pressed::First
+        }
+        (None, A) if here && owners.len() < MAX_PLAYERS as usize => {
+            owners.push(which);
+            Pressed::Joined(owners.len())
+        }
+        (None, A) if here => Pressed::Full,
+        _ => Pressed::Nothing,
+    }
+}
+
+/// A controller's event (window.rs), before anyone gets it. True: it isn't
+/// player 1's, or the menus are being walked; the game doesn't get it.
+pub fn pad_before(which: u32, e: &Input) -> bool {
+    use sdl2::controller::Button;
+    if child().is_some() {
+        return false;
+    }
+    let down = match e {
+        Input::Pad(b, true) => Some(*b),
+        _ => None,
+    };
+    if down.is_some() {
+        LAST.store(which, Ordering::Relaxed);
+    }
+    let (open, path) = {
+        let j = JOIN.lock().unwrap();
+        (j.open, j.path)
+    };
+    if path != Way::No {
+        if down == Some(Button::B) && OWNERS.lock().unwrap().first() == Some(&which) {
+            cancel("player 1's B");
+        }
+        // What was held is let go.
+        return !matches!(e, Input::Pad(_, false)) && !matches!(e, Input::Axis(_, v) if (*v as i32).abs() < 8000);
+    }
+    if !open || players() > 1 {
+        return false;
+    }
+    let here = crate::matchscr::setup_up();
+    let Some(b) = down else { return OWNERS.lock().unwrap().first() != Some(&which) };
+    let what = pressed(&mut OWNERS.lock().unwrap(), which, b, here);
+    match what {
+        Pressed::Game => return false,
+        Pressed::Nothing => {}
+        Pressed::First => {
+            println!("split: a controller took player 1's place");
+            crate::notice::pad_back();
+        }
+        Pressed::Joined(p) => moved("joined", p, SE_SWITCH),
+        Pressed::Left(p) => moved("left", p, SE_CAUTION),
+        Pressed::Full => sound(SE_CAUTION),
+    }
+    true
+}
+
+/// A controller was pulled out (window.rs) on the Match screen: its place is
+/// free. None: not on that screen; Some(true): it was player 1's.
+pub fn pad_removed(which: u32) -> Option<bool> {
+    if players() > 1 || !JOIN.lock().unwrap().open {
+        return None;
     }
     let mut owners = OWNERS.lock().unwrap();
-    if let Some(i) = owners.iter().position(|&w| w == which) {
-        owners.remove(i);
-        sound(SE_CAUTION);
-        println!("split: player {} left (controller pulled out)", i + 1);
+    match owners.iter().position(|&w| w == which) {
+        Some(0) => {
+            owners[0] = NOBODY;
+            Some(true)
+        }
+        Some(i) => {
+            owners.remove(i);
+            drop(owners);
+            moved("left (controller pulled out)", i + 1, SE_CAUTION);
+            Some(false)
+        }
+        None => Some(false),
     }
 }
 
-/// The game's Local Match menu (Create / Join / Profile, Options).
-fn local_match_menu(btns: &[crate::lyt::Btn]) -> bool {
-    let has = |n: &str| btns.iter().any(|b| b.name == n);
-    has("BtnSel1") && has("BtnSel2") && has("BtnSel3") && has("BtnOption") && !has("BtnOK")
+/// A controller nobody owns pressed A while the screen is split: there is
+/// no place for it.
+pub fn came_late() {
+    if !crate::matchscr::host_up() {
+        return;
+    }
+    let mut j = JOIN.lock().unwrap();
+    j.late_at = j.now;
+    drop(j);
+    sound(SE_CAUTION);
+    println!("split: somebody came late");
 }
 
-/// Local Match's Create Session screen (Team / Free For All, COM players, OK).
-fn create_session(btns: &[crate::lyt::Btn]) -> bool {
-    let has = |n: &str| btns.iter().any(|b| b.name == n);
-    has("BtnSel1") && has("BtnSel2") && has("BtnOK") && !has("BtnOption") && !has("BtnSel3")
+/// Player 1's OK on the Match screen. True: people joined, the split-screen
+/// starts; the game doesn't get the press.
+pub fn begin() -> bool {
+    let n = OWNERS.lock().unwrap().len() as u32;
+    if n < 2 {
+        return false;
+    }
+    {
+        let mut j = JOIN.lock().unwrap();
+        if j.path != Way::No {
+            return true;
+        }
+        (j.path, j.since, j.there, j.set_up, j.in_lobby) = (Way::Out, j.now, None, true, false);
+        j.mode = Some(crate::autonav::Mode::Split);
+    }
+    set_players(n);
+    sound(SE_OK);
+    println!("split: {n} players");
+    true
+}
+
+/// The session's settings are to be set now (asked once): how many people.
+pub fn take_set_up() -> Option<u32> {
+    std::mem::take(&mut JOIN.lock().unwrap().set_up).then(players)
+}
+
+/// Player 1 gives up on the way into a session, or it took too long.
+pub fn cancel(why: &str) {
+    let mut j = JOIN.lock().unwrap();
+    if j.path != Way::Out {
+        return;
+    }
+    (j.path, j.since, j.there, j.set_up) = (Way::Back, j.now, None, false);
+    j.mode = Some(crate::autonav::Mode::Unsplit);
+    drop(j);
+    sound(SE_CAUTION);
+    println!("split: not started ({why}), back to the Match screen");
+}
+
+/// Player 1 ends the session (gamekit.rs), the leave question's Yes: the last
+/// picture stays from here on, before the others' parts lose theirs.
+pub fn leaving() {
+    if child().is_some() || players() < 2 || !crate::flow::leave_asked() {
+        return;
+    }
+    let mut j = JOIN.lock().unwrap();
+    if j.path == Way::No {
+        (j.path, j.since, j.there) = (Way::Back, j.now, None);
+    }
+}
+
+/// Player 1 leaves the lobby (flow.rs): back to the Match screen.
+pub fn going_back() {
+    let mut j = JOIN.lock().unwrap();
+    if j.path == Way::Out {
+        return;
+    }
+    if j.path == Way::No {
+        (j.path, j.since, j.there) = (Way::Back, j.now, None);
+    }
+    j.mode = Some(crate::autonav::Mode::Unsplit);
+}
+
+/// The walk back doesn't get on (autonav.rs, or it took too long): the window
+/// shows the game again and player 1 goes back by hand.
+pub fn by_hand() {
+    println!("split: ERROR: the way back hangs, player 1 goes on by hand");
+    BY_HAND.store(true, Ordering::Relaxed);
+    let mut j = JOIN.lock().unwrap();
+    (j.path, j.mode) = (Way::No, Some(crate::autonav::Mode::Off));
 }
 
 fn lobby(btns: &[crate::lyt::Btn]) -> bool {
     btns.iter().any(|b| b.name.starts_with("BtnChara") || b.name.starts_with("BtnName"))
 }
 
-/// Player 1 leaves: the session's lobby is left (autonav.rs), back to
-/// Create Session.
-fn leave() {
-    OWNERS.lock().unwrap().clear();
-    let mut j = JOIN.lock().unwrap();
-    j.open = false;
-    j.leaving = true;
-    println!("split: leaving the session");
-}
-
-/// Starts the split-screen with the controllers that joined, once every
-/// place left by the COM players has a player.
-fn begin() {
-    let n = OWNERS.lock().unwrap().len() as u32;
-    let mut j = JOIN.lock().unwrap();
-    if n < 2 || (n as usize) < j.expected {
-        sound(SE_CAUTION);
-        return;
+/// The walk's next button on this screen (autonav.rs), if it has one.
+pub fn walk(out: bool, names: &[&str]) -> Option<&'static str> {
+    let has = |n: &str| names.contains(&n);
+    // (Create Session; in Team without BtnSel2, the number of people.)
+    let create = has("BtnSel1") && has("BtnOK") && !has("BtnOption") && !has("BtnSel3");
+    if out && create {
+        return Some("BtnOK");
     }
-    j.open = false;
-    j.in_local = true;
-    set_players(n);
-    // The session is made already; a new one (back in Local Match) gets the
-    // COM players set for these players (autonav.rs).
-    crate::autonav::restart_split();
-    println!("split: {n} players");
-}
-
-/// Players who can join: the places the COM players leave.
-fn limit() -> usize {
-    let e = JOIN.lock().unwrap().expected;
-    if e == 0 { MAX_PLAYERS as usize } else { e }
-}
-
-/// A controller button while the join screen is up (window.rs).
-pub fn join_pad(which: u32, b: sdl2::controller::Button, down: bool) {
-    use sdl2::controller::Button;
-    if !down {
-        return;
+    if has("BtnOffline") && (if out { going_out() } else { players() == 1 }) {
+        return Some("BtnOffline");
     }
-    let mut owners = OWNERS.lock().unwrap();
-    let joined = owners.iter().position(|&w| w == which);
-    match (b, joined) {
-        (Button::A, None) if owners.len() < limit() => {
-            owners.push(which);
-            sound(SE_SWITCH);
-            println!("split: player {} joined", owners.len());
-        }
-        // Player 1 starts.
-        (Button::A | Button::Start, Some(0)) => {
-            drop(owners);
-            begin();
-        }
-        (Button::B, Some(0)) => {
-            drop(owners);
-            leave();
-        }
-        (Button::B, None) if owners.is_empty() => {
-            drop(owners);
-            leave();
-        }
-        (Button::B, Some(i)) => {
-            owners.remove(i);
-            sound(SE_CAUTION);
-            println!("split: player {} left", i + 1);
-        }
-        _ => {}
-    }
-}
-
-/// A key while the join screen is up (input.rs): Enter starts, Esc closes.
-pub fn join_key(k: sdl2::keyboard::Scancode, down: bool) {
-    use sdl2::keyboard::Scancode as K;
-    if !down {
-        return;
-    }
-    // REVS_FAKE_PADS (tests): keys 1-4 are controller 1-4's A.
-    let fake = [K::Num1, K::Num2, K::Num3, K::Num4].iter().position(|&n| n == k);
-    if let Some(i) = fake.filter(|&i| i < fake_pads()) {
-        join_pad(FAKE_PAD + i as u32, sdl2::controller::Button::A, true);
-        return;
-    }
-    let mut owners = OWNERS.lock().unwrap();
-    let keyboard = owners.first() == Some(&KEYBOARD);
-    match k {
-        K::Return | K::KpEnter | K::Space if !keyboard && owners.len() < limit() => {
-            // Always player 1 (its window has the keyboard and mouse).
-            owners.insert(0, KEYBOARD);
-            sound(SE_SWITCH);
-            println!("split: keyboard joined as player 1");
-        }
-        K::Return | K::KpEnter | K::Space if keyboard => {
-            drop(owners);
-            begin();
-        }
-        // The keyboard is player 1 (or nobody joined yet): leave the session.
-        K::Escape | K::Backspace if keyboard || owners.is_empty() => {
-            drop(owners);
-            leave();
-        }
-        _ => {}
-    }
+    if out { (going_out() && crate::matchscr::setup_up()).then_some("BtnBack") } else { create.then_some("BtnBack") }
 }
 
 /// REVS_FAKE_PADS=N (tests): N controllers counted as connected, which join
 /// with the keys 1-N (their ids from FAKE_PAD on).
 const FAKE_PAD: u32 = 1000;
+/// Presented frames, for `REVS_PADS`.
+static FRAME: AtomicU64 = AtomicU64::new(0);
+
+/// What a scripted controller does (`REVS_PADS`).
+pub enum FakePad {
+    Event(Input),
+    /// Unplugged.
+    Drop,
+}
+
+/// REVS_PADS=F:N:EVENT;... (tests, player 1's process): from presented frame
+/// F, controller N (1-`REVS_FAKE_PADS`, the ones that joined; a higher number
+/// is one plugged in later) sends EVENT as a real one would: `a+` / `a-` (a
+/// button down / up, SDL names), `leftx=0.9` (an axis), or `drop`
+/// (unplugged). `R30` as F: 30 frames after player 1's first results opened.
+/// What is due now, with the controller's id.
+pub fn scripted_pads() -> Vec<(u32, FakePad)> {
+    static SCRIPT: OnceLock<Mutex<Vec<(u64, u32, String)>>> = OnceLock::new();
+    let script = SCRIPT.get_or_init(|| {
+        let v = std::env::var("REVS_PADS").unwrap_or_default();
+        let parse = |e: &str| {
+            let mut it = e.trim().splitn(3, ':');
+            Some((crate::input::script_time(it.next()?)?, it.next()?.parse::<u32>().ok()?, it.next()?.to_string()))
+        };
+        let on = child().is_none();
+        Mutex::new(v.split(';').filter(|e| on && !e.trim().is_empty()).filter_map(parse).collect())
+    });
+    let now = FRAME.load(Ordering::Relaxed);
+    let mut out = Vec::new();
+    script.lock().unwrap().retain(|(f, n, e)| {
+        if !crate::input::script_due(*f, now) {
+            return true;
+        }
+        let button = |name: &str, down| sdl2::controller::Button::from_string(name).map(|b| FakePad::Event(Input::Pad(b, down)));
+        let what = if e == "drop" {
+            Some(FakePad::Drop)
+        } else if let Some((a, v)) = e.split_once('=') {
+            let v = v.parse::<f32>().unwrap_or(0.0).clamp(-1.0, 1.0);
+            sdl2::controller::Axis::from_string(a).map(|a| FakePad::Event(Input::Axis(a, (v * 32767.0) as i16)))
+        } else {
+            e.strip_suffix('+').and_then(|b| button(b, true)).or_else(|| e.strip_suffix('-').and_then(|b| button(b, false)))
+        };
+        println!("REVS_PADS: frame {now}: controller {n} {e}{}", if what.is_none() { " (not understood)" } else { "" });
+        out.extend(what.map(|w| (FAKE_PAD + n.saturating_sub(1), w)));
+        false
+    });
+    out
+}
+
+/// The simulated controllers' ids (`REVS_FAKE_PADS`).
+pub fn fake_ids() -> Vec<u32> {
+    (0..fake_pads() as u32).map(|i| FAKE_PAD + i).collect()
+}
+
 fn fake_pads() -> usize {
     std::env::var("REVS_FAKE_PADS").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
@@ -964,7 +1337,7 @@ fn fake_pads() -> usize {
 /// Player 1 can't start the match yet: a split-screen player isn't in the
 /// session (still starting, or gone). A match started with a place empty is
 /// ended by the game as soon as it loads.
-fn waiting() -> bool {
+pub fn waiting() -> bool {
     players() > 1 && child().is_none() && crate::gamekit::connected_peers() + 1 < players() as usize
 }
 
@@ -985,151 +1358,99 @@ pub fn blocks(at: (f32, f32)) -> bool {
     lobby(&btns) && btns.iter().any(|b| b.name == "BtnOK" && b.contains(at))
 }
 
-/// Player 1, every pass (input.rs): opens and closes the join screen, ends
-/// the split-screen on the main menu, and returns what to draw.
-pub fn screen(btns: &[crate::lyt::Btn], pads: usize, now: f64) -> Vec<crate::gfx::Ui> {
-    use crate::gfx::{label_width, Ui};
+/// Player 1, every pass (input.rs): opens and closes the joining, ends the
+/// split-screen on the main menu, and returns what to draw.
+pub fn screen(btns: &[crate::lyt::Btn], now: f64) -> Vec<crate::gfx::Ui> {
     if child().is_some() {
         return Vec::new();
     }
-    let pads = pads.max(fake_pads());
     let main_menu = btns.iter().any(|b| b.name == "BtnOffline");
-    let mut j = JOIN.lock().unwrap();
-    if main_menu {
-        j.setup = false;
-        j.pending = false;
-        j.leaving = false;
-        j.expected = 0;
-        j.in_lobby = false;
-        if j.in_local {
-            j.in_local = false;
-            drop(j);
-            end();
-            return Vec::new();
+    let (setup, setup_up) = (crate::matchscr::setup_shown(), crate::matchscr::setup_up());
+    let (open, path, in_lobby) = {
+        let mut j = JOIN.lock().unwrap();
+        j.now = now;
+        if let Some(m) = j.mode.take() {
+            crate::autonav::restart(m);
         }
-    }
-    if players() > 1 {
-        // (--split=N: from Local Match on, the main menu ends it too.)
-        let setup_screen = (local_match_menu(btns) || create_session(btns)) && !lobby(btns);
-        if setup_screen && j.in_lobby {
-            // The lobby was left (its leave dialog's Yes): the session is
-            // gone, so are players 2-N. Create Session opens the join screen
-            // again for the next one.
-            j.in_local = false;
-            j.in_lobby = false;
-            j.pending = false;
-            j.setup = create_session(btns);
-            drop(j);
-            end();
-            return Vec::new();
-        }
-        if setup_screen {
-            j.in_local = true;
-        }
-        if lobby(btns) {
-            j.in_lobby = true;
-        }
-    } else if create_session(btns) && !j.pending {
-        // Setting up a session (again, after leaving one): the join screen
-        // opens for it. (Pending: OK was pressed, the screen is still going.)
-        j.setup = true;
-        if j.leaving {
-            j.leaving = false;
-            println!("split: left the session");
-        }
-    } else if j.pending && lobby(btns) {
-        // The session is made (Create Session's OK): its lobby is up.
-        j.pending = false;
-        j.open = true;
-        j.since = now;
-        let mut owners = OWNERS.lock().unwrap();
-        owners.clear();
-        // Playing on the keyboard: it is player 1 already.
-        let scheme = crate::notice::scheme(pads);
-        if scheme == crate::notice::Scheme::Keyboard {
-            owners.push(KEYBOARD);
-        }
-        println!("split: join screen ({pads} controllers and the keyboard, {} players; {scheme:?} in use)", j.expected);
-    }
-    let mut ui = Vec::new();
-    const TEXT: [f32; 4] = [0.93, 0.93, 0.89, 1.0];
-    const DIM: [f32; 4] = [0.55, 0.62, 0.6, 1.0];
-    let label = |ui: &mut Vec<Ui>, cx: f32, cy: f32, s: &str, size: f32, c: [f32; 4]| {
-        ui.push(Ui::Label((cx - label_width(s, size) / 2.0, cy), s.to_string(), size, c));
+        (j.open, j.path, j.in_lobby)
     };
-    if j.open || j.leaving {
-        let a = ((now - j.since) / 0.25).clamp(0.0, 1.0) as f32;
-        ui.push(Ui::Rect([0.0, 0.0, 480.0, 320.0], [0.0, 0.02, 0.02, 0.72]));
-        let panel = [40.0, 60.0, 400.0, 200.0];
-        ui.push(Ui::Rect(panel, [0.02, 0.07, 0.07, 0.92]));
-        ui.push(Ui::Frame(panel, DIVIDER, 1.0));
-        label(&mut ui, 240.0, 80.0, "Split-screen", 16.0, TEXT);
-        if j.leaving {
-            // Until Create Session shows (the lobby's leave dialog under it).
-            label(&mut ui, 240.0, 160.0, "Leaving the session...", 11.0, DIM);
-            return ui.into_iter().map(|u| u.faded(a)).collect();
-        }
-        label(&mut ui, 240.0, 98.0, "Press A on your controller or Enter on the keyboard.", 11.0, DIM);
-        let want = if j.expected == 0 { MAX_PLAYERS as usize } else { j.expected };
-        let (owners, keyboard) = {
-            let o = OWNERS.lock().unwrap();
-            (o.len(), o.first() == Some(&KEYBOARD))
-        };
-        for i in 0..want {
-            let x0 = 240.0 - (want as f32 * 91.0 - 9.0) / 2.0;
-            let r = [x0 + i as f32 * 91.0, 114.0, 82.0, 84.0];
-            let joined = i < owners;
-            ui.push(Ui::Rect(r, if joined { [0.05, 0.2, 0.18, 0.9] } else { [0.0, 0.0, 0.0, 0.5] }));
-            ui.push(Ui::Frame(r, if joined { DIVIDER } else { [0.2, 0.32, 0.3] }, 1.0));
-            let cx = r[0] + r[2] / 2.0;
-            label(&mut ui, cx, r[1] + 16.0, &format!("P{}", i + 1), 15.0, if joined { TEXT } else { DIM });
-            if joined {
-                let scheme = if i == 0 && keyboard { crate::notice::Scheme::Keyboard } else { crate::notice::Scheme::Controller };
-                ui.extend(crate::notice::icon(scheme, (cx, r[1] + 44.0), 1.0));
-                label(&mut ui, cx, r[1] + 70.0, "Ready", 11.0, TEXT);
-            } else if i == owners {
-                // Pulsing: the next place.
-                let p = (0.6 + 0.4 * (now * 4.0).cos()) as f32;
-                label(&mut ui, cx, r[1] + 48.0, "Press A", 11.0, [TEXT[0], TEXT[1], TEXT[2], p]);
+    if players() > 1 {
+        if main_menu && (in_lobby || path == Way::Back) || path == Way::Back && setup_up {
+            end(path == Way::Back);
+        } else if lobby(btns) && !setup {
+            let mut j = JOIN.lock().unwrap();
+            j.in_lobby = true;
+            if path == Way::Out && now - *j.there.get_or_insert(now) > LOBBY_IN {
+                j.path = Way::No;
+                println!("split: the lobby is up after {:.1} s", now - j.since);
             }
         }
-        use crate::actions::{hints, Hint, Pad};
-        let ready = owners >= want.max(2);
-        let status = if ready {
-            format!("Everyone ready. Player 1 must press {} to continue.", if keyboard { "Enter" } else { "A" })
-        } else {
-            let n = want - owners.min(want);
-            format!("Waiting for {n} more player{}", if n == 1 { "" } else { "s" })
-        };
-        label(&mut ui, 240.0, 212.0, &status, 11.0, if ready { TEXT } else { DIM });
-        let mut row = Vec::new();
-        if ready {
-            row.push(if keyboard { Hint::key("Enter", "Continue") } else { Hint::pad(Pad::Face("A"), "Continue") });
-        } else {
-            row.push(Hint::both(Pad::Face("A"), "Enter", "Join"));
+    } else if setup {
+        if path == Way::Back && setup_up {
+            JOIN.lock().unwrap().path = Way::No;
+            crate::autonav::restart(crate::autonav::Mode::Off);
         }
-        row.push(Hint::both(Pad::Face("B"), "Esc", "Back"));
-        ui.extend(hints(&row, (240.0, 238.0)));
-        // Frames can't fade (Ui::faded): they show once it's half in.
-        return ui.into_iter().filter(|u| a >= 0.5 || !matches!(u, Ui::Frame(..))).map(|u| u.faded(a)).collect();
+        if !open {
+            JOIN.lock().unwrap().open = true;
+            let mut owners = OWNERS.lock().unwrap();
+            if owners.is_empty() {
+                owners.push(LAST.load(Ordering::Relaxed));
+            }
+            println!("split: the Match screen, {} joined, player 1 on {}", owners.len(), if owners[0] == KEYBOARD { "the keyboard" } else { "a controller" });
+        }
+    } else if open && path == Way::No && (main_menu || crate::lyt::roots().iter().any(|r| r == "Sub_lytHealthBar")) {
+        JOIN.lock().unwrap().open = false;
+        OWNERS.lock().unwrap().clear();
+        crate::notice::pad_back();
+        crate::matchscr::fit(1);
     }
-    // The lobby's OK while a player is still joining.
-    if waiting() && lobby(btns) {
-        if let Some(b) = btns.iter().find(|b| b.name == "BtnOK") {
-            let r = b.rect;
-            ui.push(Ui::Rect([r[0], r[1] + 4.0, r[2], r[3] - 8.0], [0.02, 0.05, 0.05, 0.85]));
-            label(&mut ui, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, "Waiting for players", 11.0, DIM);
+    if players() > 1 && all_lost() {
+        // Nobody else is left (or their programs can't start): back.
+        match path {
+            Way::Out => cancel("everyone else's game closed"),
+            Way::No if !BY_HAND.load(Ordering::Relaxed) && crate::matchscr::host_up() => {
+                println!("split: everyone else's game closed, back to the Match screen");
+                going_back();
+            }
+            _ => {}
         }
     }
-    ui
+    if path != Way::No && now - JOIN.lock().unwrap().since > if path == Way::Out { PATH_TIME } else { BACK_TIME } {
+        if path == Way::Out {
+            cancel("it took too long");
+        } else {
+            by_hand();
+        }
+    }
+    let late = now - JOIN.lock().unwrap().late_at;
+    if path == Way::No && players() > 1 && late < LATE && crate::matchscr::host_up() {
+        return crate::matchscr::late_ui((late.min(LATE - late) / 0.2).clamp(0.0, 1.0) as f32);
+    }
+    if path == Way::No && players() == 1 && setup_up {
+        let owners = OWNERS.lock().unwrap();
+        let free = ATTACHED.lock().unwrap().iter().any(|w| !owners.contains(w));
+        if free && owners.len() < MAX_PLAYERS as usize && owners.first() != Some(&NOBODY) {
+            return crate::matchscr::join_hint(owners.len() as u32);
+        }
+    }
+    Vec::new()
 }
+
+/// A part whose game is still starting (for 2: the right number).
+const JOINING: crate::lang::Word = [
+    "Player 2 is joining...",
+    "Le joueur 2 arrive...",
+    "El jugador 2 est\u{e1} entrando...",
+    "玩家 2 正在加入...",
+    "玩家 2 正在加入...",
+];
 
 /// What to show in player `p`'s part of the window while it has no picture
 /// (gfx.rs): starting, or gone.
 pub fn status(p: u32) -> String {
     if gone(p) {
-        format!("Player {p} disconnected")
+        crate::matchscr::gone_line(p)
     } else {
-        format!("Player {p} is joining...")
+        crate::lang::pick(&JOINING).replace('2', &p.to_string())
     }
 }

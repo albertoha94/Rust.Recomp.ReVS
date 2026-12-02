@@ -192,6 +192,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
             play_se(c, SE_CAUTION);
         }
         research(h, frame, r[0]);
+        crate::melee8::step(h, c, r[0], r[1]);
         if HEAL.swap(false, Ordering::Relaxed) {
             use_heal(h, c, frame, r[0], r[1]);
         }
@@ -199,6 +200,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
         if held != 0 {
             h.wr32(INPUT_HELD, h.rd32(INPUT_HELD) | held);
         }
+        test_grenades(h, r[0]);
         let dir = SWAP.swap(0, Ordering::Relaxed);
         if dir != 0 {
             swap_weapon(h, frame, r[0], dir);
@@ -333,6 +335,27 @@ static SWAP: AtomicI32 = AtomicI32::new(0);
 /// Takes the next (+1) or previous (-1) main weapon out at the player's next step.
 pub fn swap(dir: i32) {
     SWAP.store(dir.signum(), Ordering::Relaxed);
+}
+
+/// REVS_GRENADES=N (test): every N steps grenades come to your hand (5 of them
+/// when they run out), when the game would take a weapon swap.
+fn test_grenades(h: &Host, player: u32) {
+    static EVERY: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    static STEPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let Some(every) = *EVERY.get_or_init(|| std::env::var("REVS_GRENADES").ok()?.parse().ok().filter(|&n| n > 0)) else { return };
+    if STEPS.fetch_add(1, Ordering::Relaxed) < every || !matches!(state(), Some(MOVE | AIM)) || h.rd32(player + EQUIP_REQ) != NO_REQ {
+        return;
+    }
+    STEPS.store(0, Ordering::Relaxed);
+    let thrown = |i: &u32| {
+        let item = h.rd32(SLOTS + i * SLOT_SIZE + 8);
+        item != 0 && h.rd8(item + 0xc) == 0 && h.rd8(item + 0xe) == 1
+    };
+    if let Some(i) = (0..10).find(thrown) {
+        let count = SLOTS + i * SLOT_SIZE + 12;
+        h.wr32(count, h.rd32(count).max(5));
+        h.wr32(player + EQUIP_REQ, i);
+    }
 }
 
 /// The slots holding a main weapon, in case order: a weapon (item type,

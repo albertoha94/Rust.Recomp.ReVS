@@ -273,6 +273,8 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
             }
         }
         crate::input::pump(h, c, events);
+        crate::font::pump(h, c);
+        crate::matchscr::pump(h, c);
         crate::gamekit::pump(h, c);
         crate::autonav::pump(h, c);
         crate::split::pump(h);
@@ -352,7 +354,31 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
                 fired = true;
                 crate::render_diff(h, c);
                 if tick {
-                    h.ui.long_steps += (h.ui.now() - now - interval).max(0.0);
+                    let took = h.ui.now() - now;
+                    h.ui.long_steps += (took - interval).max(0.0);
+                    // REVS_STEPLOG=<ms>: every step that took longer or started later than that.
+                    static STEPLOG: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+                    // REVS_STALL=<window>:<step>:<seconds>: that window (1 = host, 2-4 = --child=N)
+                    // stops once for that long after that step (a test switch: the network timeouts).
+                    static STALL: std::sync::OnceLock<Option<(u64, f64)>> = std::sync::OnceLock::new();
+                    if let Some((at, secs)) = *STALL.get_or_init(|| {
+                        let v = std::env::var("REVS_STALL").ok()?;
+                        let mut it = v.split(':');
+                        let win: u32 = it.next()?.parse().ok()?;
+                        let me = std::env::args().find_map(|a| a.strip_prefix("--child=").and_then(|n| n.parse().ok())).unwrap_or(1u32);
+                        (win == me).then_some(())?;
+                        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+                    }) {
+                        if h.ui.steps as u64 == at {
+                            println!("stall: step {at}, {secs} s");
+                            std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+                        }
+                    }
+                    if let Some(ms) = *STEPLOG.get_or_init(|| std::env::var("REVS_STEPLOG").ok().and_then(|v| v.parse().ok())) {
+                        if took * 1000.0 > ms || lost * 1000.0 > ms {
+                            println!("step {}: took {:.0} ms, started {:.0} ms late (t {:.1} s)", h.ui.steps, took * 1000.0, lost * 1000.0, now);
+                        }
+                    }
                     crate::interp::end_step();
                     plan_extra_renders(h);
                 }
@@ -379,6 +405,9 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
         } else {
             idle_since = None;
         }
+    }
+    if let Some(g) = h.gfx.as_mut() {
+        g.window.hold_pointer(false, "closing");
     }
     speed_summary(h);
 }
@@ -497,7 +526,7 @@ fn after_present(h: &mut Host) {
     let frames = h.gfx.as_ref().map_or(0, |g| g.frames);
     crate::coverage_frame(frames);
     watch_frame(h, frames);
-    if h.ui.shots.contains(&frames) {
+    if h.ui.shots.contains(&frames) || crate::rows8::shot_at(frames) {
         if let Some(base) = h.ui.screenshot.clone() {
             let stem = base.file_stem().map_or("shot".into(), |s| s.to_string_lossy().into_owned());
             let path = base.with_file_name(format!("{stem}_{frames}.bmp"));
@@ -523,7 +552,7 @@ fn after_present(h: &mut Host) {
     }
     // Will the next frame be saved? Then `present` keeps its picture.
     let next = frames + 1;
-    let want = h.ui.screenshot.is_some() && (h.ui.shots.contains(&next) || h.ui.max_frames == Some(next));
+    let want = h.ui.screenshot.is_some() && (h.ui.shots.contains(&next) || crate::rows8::shot_at(next) || h.ui.max_frames == Some(next));
     if let Some(g) = h.gfx.as_mut() {
         g.capture_next = want;
     }

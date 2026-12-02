@@ -124,7 +124,8 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
     // ones too): it is the game's again, with filtering that needs no mipmaps.
     forget_art(tex);
     forget_logo(tex);
-    let _ = FONT_TEX.compare_exchange(tex, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+    forget_sheet(tex);
+    forget_font(tex);
     let _ = ICON_TEX.compare_exchange(tex, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
     if st.replaced.remove(&tex) {
         gl21::TexParameteri(gl21::TEXTURE_2D, gl21::GENERATE_MIPMAP, gl21::FALSE as _);
@@ -154,7 +155,11 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
         }
     }
     // A character's outfit: the colour its player wears (recolor.rs).
-    let variant = crate::recolor::take(key);
+    let outfit = crate::recolor::take(key);
+    if let Some(o) = &outfit {
+        crate::twins::on_outfit(tex, o.ch, o.player);
+    }
+    let variant = outfit.and_then(|o| o.variant);
     let mut tex_w = w;
     if let Some(path) = st.load.get(&key) {
         match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| png_read(&b)) {
@@ -199,6 +204,20 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
         upload_big(g, w, h, &px);
         st.replaced.insert(tex);
     }
+    if let Some(style) = label_style(key).filter(|_| crate::eight::layout()) {
+        add_score_labels(g, tex_w / w, w, h, style);
+        add_result_labels(g, tex_w / w, w, h, style);
+    }
+    if key == MARK_SHEET {
+        *MARKS.lock().unwrap() = Some((tex, None));
+        let lang = MARK_LANG.load(std::sync::atomic::Ordering::Relaxed);
+        if lang <= 0xff {
+            mark_row(lang as u8);
+        }
+    }
+    if let Some(png) = rank_png(key).filter(|_| crate::eight::layout()) {
+        add_ranks(g, tex_w / w, w, h, png);
+    }
     if key == TITLE_SHEET {
         add_title_credit(g, tex_w / w, w, h);
         add_title_press(g, tex_w / w, w, h);
@@ -206,8 +225,9 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
     if Some(key) == crate::recolor::art_hash() {
         keep_art(tex);
     }
-    if key == MENU_FONT {
-        FONT_TEX.store(tex, std::sync::atomic::Ordering::Relaxed);
+    note_sheet(key, tex);
+    if let Some(k) = FONTS.iter().position(|&f| f == key) {
+        FONT_TEX[k].store(tex, std::sync::atomic::Ordering::Relaxed);
     }
     if key == ICON_SHEET {
         ICON_TEX.store(tex, std::sync::atomic::Ordering::Relaxed);
@@ -332,14 +352,155 @@ unsafe fn draw_eyecatch(tex: u32, k: u32, logo: &TitleLogo) {
     gl21::BindTexture(gl21::TEXTURE_2D, bound as u32);
 }
 
-/// The game's menu font sheet (font.rs draws the port's text from it).
-const MENU_FONT: u64 = 0x367663e40dd6ed64;
-/// Its GL texture name (0: not uploaded, or deleted).
-static FONT_TEX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The game's menu font sheets (font.rs draws the port's text from them): the
+/// European one, and the Chinese one's two halves.
+const FONTS: [u64; 3] = [0x367663e40dd6ed64, 0x1bf4a893a5c6de2e, 0x0322a99c508b1037];
+/// Their GL texture names (0: not uploaded, or deleted).
+static FONT_TEX: [std::sync::atomic::AtomicU32; 3] = [const { std::sync::atomic::AtomicU32::new(0) }; 3];
 
-/// The GL texture of the game's menu font, if uploaded.
-pub fn font_tex() -> Option<u32> {
-    Some(FONT_TEX.load(std::sync::atomic::Ordering::Relaxed)).filter(|&t| t != 0)
+/// The GL texture of one of the game's menu fonts (`FONTS`), if uploaded.
+pub fn font_tex(which: usize) -> Option<u32> {
+    Some(FONT_TEX[which].load(std::sync::atomic::Ordering::Relaxed)).filter(|&t| t != 0)
+}
+
+fn forget_font(tex: u32) {
+    for f in &FONT_TEX {
+        let _ = f.compare_exchange(tex, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The game's sheets the port's own screens draw from (matchscr.rs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sheet {
+    /// `2d_cmn_00`: windows, bars, plates.
+    Windows,
+    /// `2d_cmn_02_*`: "P1".."P8" (one per language).
+    Labels,
+    /// `2d_mychara_00`: the characters as character select shows them. The
+    /// port loads its own copy (`want_faces`): the game's is only there on
+    /// that screen, and is painted in the colour picked (`show_art`).
+    Faces,
+    /// `2d_cmn_01_*`: buttons with their words, CANCEL's (one per language).
+    Plates,
+    /// The OK marks (one per language).
+    Marks,
+}
+/// Each sheet's hashes, and its size in the game's texels.
+const SHEETS: [(Sheet, &[u64], (f32, f32)); 4] = [
+    (
+        Sheet::Plates,
+        &[0xc22e2e728f17f5a5, 0xb825cf5135c62799, 0x242df2cb8849e21d, 0xeab4ee4535f804c4, 0xfb30bc48c1a3dac2, 0x17b1eb4b3abf4c22],
+        (512.0, 512.0),
+    ),
+    (
+        Sheet::Marks,
+        &[0xd92861f52a538fd6, 0xefbd1e3f16d82d89, 0x20f1e612843b02ad, 0xd8a89e74785f307b, 0x618c232ad04db5cf, 0x8f9074e1d202fa25],
+        (512.0, 256.0),
+    ),
+    (Sheet::Windows, &[0xd014cc879af25ce6], (512.0, 512.0)),
+    (
+        Sheet::Labels,
+        &[0xb740f865892d6fd1, 0xf53edb64f66280b0, 0xe9ea5a76876c56e8, 0x04722f4ef54a6ad9, 0x0e2a3119c61aa3c6, 0x313902e66bc126a7],
+        (512.0, 256.0),
+    ),
+];
+/// The GL textures holding them now, the newest last.
+static LIVE: Mutex<Vec<(Sheet, u32)>> = Mutex::new(Vec::new());
+
+fn note_sheet(key: u64, tex: u32) {
+    if let Some((s, ..)) = SHEETS.iter().find(|s| s.1.contains(&key)) {
+        LIVE.lock().unwrap().push((*s, tex));
+    }
+}
+
+fn forget_sheet(tex: u32) {
+    LIVE.lock().unwrap().retain(|l| l.1 != tex);
+}
+
+/// A sheet's GL texture and size (the game's texels), if it is there.
+pub fn sheet(s: Sheet) -> Option<(u32, f32, f32)> {
+    if s == Sheet::Faces {
+        return match *FACES.lock().unwrap() {
+            Faces::Ready(tex) => Some((tex, 512.0, 512.0)),
+            _ => None,
+        };
+    }
+    let tex = LIVE.lock().unwrap().iter().rev().find(|l| l.0 == s)?.1;
+    let size = SHEETS.iter().find(|e| e.0 == s)?.2;
+    Some((tex, size.0, size.1))
+}
+
+/// The port's copy of the character select sheet.
+enum Faces {
+    No,
+    /// Being read and enlarged, on a thread of its own.
+    Coming(std::sync::mpsc::Receiver<Option<(u32, u32, Vec<u8>)>>),
+    Ready(u32),
+    Failed,
+}
+static FACES: Mutex<Faces> = Mutex::new(Faces::No);
+
+/// Loads the port's copy of the character select sheet (2d_mychara_00.mct in
+/// the game's Acv_Tex.bin; with the same replacement or enlarging as the
+/// game's upload gets), from the main menu on; later passes upload it.
+pub fn want_faces(h: &mut crate::Host) {
+    let mut f = FACES.lock().unwrap();
+    match &*f {
+        Faces::No => {
+            let Some(d) = h.fs.bundle_file("Acv_Tex.bin") else {
+                println!("textures: no Acv_Tex.bin for the faces");
+                *f = Faces::Failed;
+                return;
+            };
+            let Some((fmt, w, ht, data)) = crate::mcts::flat_file(&d, "2d_mychara_00.mct") else {
+                println!("textures: no character select sheet in Acv_Tex.bin");
+                *f = Faces::Failed;
+                return;
+            };
+            let key = hash(fmt, w, ht, data);
+            let data = data.to_vec();
+            let (file, kind) = {
+                let st = STATE.lock().unwrap();
+                st.as_ref().map_or((None, None), |st| (st.load.get(&key).cloned(), st.auto.get(&key).copied()))
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let made = file.and_then(|p| std::fs::read(p).ok()).and_then(|b| png_read(&b).ok()).unwrap_or_else(|| {
+                    let px = crate::mcts::decode(fmt, w, ht, &data);
+                    kind.map_or((w, ht, px.clone()), |k| auto_upscale(k, w, ht, &px))
+                });
+                let _ = tx.send(Some(made));
+            });
+            *f = Faces::Coming(rx);
+        }
+        Faces::Coming(rx) => {
+            let got = match rx.try_recv() {
+                Ok(m) => m,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(_) => None,
+            };
+            let (Some((w, ht, px)), Some(g)) = (got, h.gfx.as_mut()) else {
+                println!("textures: the character select sheet couldn't be read");
+                *f = Faces::Failed;
+                return;
+            };
+            let mut g = g.gl();
+            // SAFETY: the game's thread, its GL context made current above.
+            unsafe {
+                let (mut bound, mut align, mut tex) = (0, 0, 0);
+                gl21::GetIntegerv(gl21::TEXTURE_BINDING_2D, &mut bound);
+                gl21::GetIntegerv(gl21::UNPACK_ALIGNMENT, &mut align);
+                gl21::GenTextures(1, &mut tex);
+                gl21::BindTexture(gl21::TEXTURE_2D, tex);
+                upload_big(&mut *g, w, ht, &px);
+                gl21::PixelStorei(gl21::UNPACK_ALIGNMENT, align);
+                gl21::BindTexture(gl21::TEXTURE_2D, bound as u32);
+                println!("textures: the faces' sheet, {w} x {ht}");
+                *f = Faces::Ready(tex);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The game's action icon sheet (512 x 512, 64-texel round icons: the HUD's
@@ -506,6 +667,258 @@ fn shrink_4x(px: &[u8], w4: u32, h4: u32, k: u32) -> (u32, u32, Vec<u8>) {
     (w, h, out)
 }
 
+/// The match score list's labels ("P1".."P4": a grid of 17-point tiles from
+/// (34, 15), the n-th tile for player n + 1). With 8 players the port draws
+/// "P5".."P8" into the next 4 tiles (empty on the sheet): P1's "P" and the
+/// digit from the sheet's top row (9-point cells at y 0, the same font).
+/// The same sheet in each language (`REVS_LANG` 0-1 English, 2 French, 3
+/// Spanish, 4-5 Chinese), the same places: "P1", "J1" (a letter, then the
+/// digit) or "1人" (the digit, then the sign).
+const SCORE_LABELS: u64 = 0xb740f865892d6fd1;
+const LABEL_SHEETS: [(u64, LabelStyle); 5] = [
+    (SCORE_LABELS, LabelStyle::LetterDigit),
+    (0xe9ea5a76876c56e8, LabelStyle::LetterDigit),
+    (0x04722f4ef54a6ad9, LabelStyle::LetterDigit),
+    (0x0e2a3119c61aa3c6, LabelStyle::DigitSign),
+    (0x313902e66bc126a7, LabelStyle::DigitSign),
+];
+#[derive(Clone, Copy, PartialEq)]
+enum LabelStyle {
+    LetterDigit,
+    DigitSign,
+}
+fn label_style(key: u64) -> Option<LabelStyle> {
+    LABEL_SHEETS.iter().find(|s| s.0 == key).map(|s| s.1)
+}
+const LABEL_TILE: (u32, u32, u32) = (34, 15, 17);
+/// Where in a tile the digit goes (x, y; "P1": left of it the letter;
+/// "1人": the sign right of its cell), and the top row's digit cells (w, h).
+const LABEL_DIGIT_AT: (u32, u32) = (6, 2);
+const LABEL_DIGIT_FIRST_AT: (u32, u32) = (0, 2);
+const DIGIT_CELL: (u32, u32) = (9, 15);
+
+/// In a new label tile, where pixel `x` comes from, with the digit's cell
+/// at `dx` (`cw` wide): P1's tile (the letter, or the sign), the digit, or
+/// nothing.
+fn label_part(style: LabelStyle, x: u32, dx: u32, cw: u32) -> Option<bool> {
+    let digit = x >= dx && x - dx < cw;
+    match style {
+        LabelStyle::LetterDigit if x < dx => Some(false),
+        LabelStyle::DigitSign if x >= dx + cw => Some(false),
+        _ => digit.then_some(true),
+    }
+}
+
+unsafe fn add_score_labels(g: &mut dyn GLES, k: u32, w: u32, h: u32, style: LabelStyle) {
+    let (tw, th) = (w * k, h * k);
+    let mut sheet = vec![0u8; (tw * th * 4) as usize];
+    gl21::PixelStorei(gl21::PACK_ALIGNMENT, 1);
+    gl21::GetTexImage(gl21::TEXTURE_2D, 0, gl21::RGBA, gl21::UNSIGNED_BYTE, sheet.as_mut_ptr() as *mut _);
+    let (x0, y0, t) = (LABEL_TILE.0 * k, LABEL_TILE.1 * k, LABEL_TILE.2 * k);
+    let at = if style == LabelStyle::DigitSign { LABEL_DIGIT_FIRST_AT } else { LABEL_DIGIT_AT };
+    let (dx, dy) = (at.0 * k, at.1 * k);
+    let (cw, chh) = (DIGIT_CELL.0 * k, DIGIT_CELL.1 * k);
+    let px = |x: u32, y: u32| (((y * tw) + x) * 4) as usize;
+    // Tiles 4..7, side by side.
+    let (bw, bh) = (4 * t, t);
+    if x0 + 8 * t > tw || y0 + t > th {
+        return;
+    }
+    let mut out = vec![0u8; (bw * bh * 4) as usize];
+    for n in 0..4u32 {
+        for y in 0..t {
+            for x in 0..t {
+                let o = ((y * bw + n * t + x) * 4) as usize;
+                // The "P" (or "人") from P1's tile; the digit from the top row.
+                let src = match label_part(style, x, dx, cw) {
+                    Some(false) => Some(px(x0 + x, y0 + y)),
+                    Some(true) if y >= dy && y - dy < chh => Some(px((n + 5) * cw + x - dx, y - dy)),
+                    _ => None,
+                };
+                if let Some(i) = src {
+                    out[o..o + 4].copy_from_slice(&sheet[i..i + 4]);
+                }
+            }
+        }
+    }
+    g.PixelStorei(gles11::UNPACK_ALIGNMENT, 1);
+    g.TexSubImage2D(gles11::TEXTURE_2D, 0, (x0 + 4 * t) as _, y0 as _, bw as _, bh as _, gles11::RGBA, gles11::UNSIGNED_BYTE, out.as_ptr() as *const _);
+}
+
+/// The Total Results rows' "P1".."P4" (23 x 20 tiles from (213, 50) on the
+/// same sheet, the digit's cell 11 points in and 3 down). With 8 players
+/// "P5".."P8" go in an empty strip below (rows8.rs points the rows
+/// there): P1's "P" and the top row's digit, a little lighter (these
+/// labels' strokes are thinner).
+const RESULT_TILE: (u32, u32, u32, u32) = (213, 50, 23, 20);
+pub const RESULT_LABELS_AT: (u32, u32) = (213, 100);
+const RESULT_DIGIT_AT: (u32, u32) = (11, 3);
+const RESULT_DIGIT_FIRST_AT: (u32, u32) = (1, 3);
+
+unsafe fn add_result_labels(g: &mut dyn GLES, k: u32, w: u32, h: u32, style: LabelStyle) {
+    let (tw, th) = (w * k, h * k);
+    let mut sheet = vec![0u8; (tw * th * 4) as usize];
+    gl21::PixelStorei(gl21::PACK_ALIGNMENT, 1);
+    gl21::GetTexImage(gl21::TEXTURE_2D, 0, gl21::RGBA, gl21::UNSIGNED_BYTE, sheet.as_mut_ptr() as *mut _);
+    let (x0, y0, tw1, th1) = (RESULT_TILE.0 * k, RESULT_TILE.1 * k, RESULT_TILE.2 * k, RESULT_TILE.3 * k);
+    let at = if style == LabelStyle::DigitSign { RESULT_DIGIT_FIRST_AT } else { RESULT_DIGIT_AT };
+    let (dx, dy) = (at.0 * k, at.1 * k);
+    let (cw, chh) = (DIGIT_CELL.0 * k, DIGIT_CELL.1 * k);
+    let (ax, ay) = (RESULT_LABELS_AT.0 * k, RESULT_LABELS_AT.1 * k);
+    let (bw, bh) = (4 * tw1, th1);
+    if ax + bw > tw || ay + bh > th || x0 + tw1 > tw {
+        return;
+    }
+    let px = |x: u32, y: u32| (((y * tw) + x) * 4) as usize;
+    let mut out = vec![0u8; (bw * bh * 4) as usize];
+    for n in 0..4u32 {
+        for y in 0..th1 {
+            for x in 0..tw1 {
+                let o = ((y * bw + n * tw1 + x) * 4) as usize;
+                match label_part(style, x, dx, cw) {
+                    Some(false) => {
+                        let i = px(x0 + x, y0 + y);
+                        out[o..o + 4].copy_from_slice(&sheet[i..i + 4]);
+                    }
+                    Some(true) if y >= dy && y - dy < chh => {
+                        let i = px((n + 5) * cw + x - dx, y - dy);
+                        out[o..o + 4].copy_from_slice(&sheet[i..i + 4]);
+                        out[o + 3] = (out[o + 3] as u32 * 7 / 8) as u8;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    g.PixelStorei(gles11::UNPACK_ALIGNMENT, 1);
+    g.TexSubImage2D(gles11::TEXTURE_2D, 0, ax as _, ay as _, bw as _, bh as _, gles11::RGBA, gles11::UNSIGNED_BYTE, out.as_ptr() as *const _);
+}
+
+/// The marks over the characters ("1P".."4P": 32-point tiles, a row per
+/// language style: 0 "1P", 1 "P1", 2-3 "J1", 4-5 "1人"; rows 6-7 empty).
+/// With 8 players the port puts the language's "5P".."8P" in row 6 when the
+/// first mark of players 5-8 is made (eight.rs `SET_MARKER`, which knows the
+/// language): the sheet's own letter from one of its tiles, and the digits
+/// from tools/make-marker-digits.ps1 (16 x 32 cells, 4x).
+const MARK_SHEET: u64 = 0x849d8dce29b58110;
+const MARK_DIGITS: &[u8] = include_bytes!("../assets/marker_5_8.png");
+pub const MARK_ROW: u32 = 6;
+/// The sheet's GL name, and the language its row 6 was made for.
+static MARKS: Mutex<Option<(u32, Option<u8>)>> = Mutex::new(None);
+/// The language of the last mark of players 5-8 (u32::MAX: none yet).
+static MARK_LANG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// A mark of players 5-8 is made, in language `lang`: row 6 gets its
+/// style now, or when the sheet is uploaded.
+///
+/// # Safety
+/// On the game's thread, with its GL context current.
+pub unsafe fn mark_language(lang: u8) {
+    MARK_LANG.store(lang as u32, std::sync::atomic::Ordering::Relaxed);
+    mark_row(lang);
+}
+
+/// Per language row: the tile whose letter is used, the column where letter
+/// and digit meet, whether the digit is left of it, and where the digit's
+/// cell goes (all in points).
+fn mark_style(lang: u8) -> (u32, u32, bool, i32) {
+    match lang {
+        0 => (3, 17, true, 1),
+        1 => (3, 16, false, 14),
+        2 | 3 => (3, 13, false, 12),
+        _ => (1, 15, true, 0),
+    }
+}
+
+/// Row 6 of the marks' sheet holds "5P".."8P" (in language `lang`'s style):
+/// made now if needed. False if the sheet isn't loaded.
+unsafe fn mark_row(lang: u8) -> bool {
+    let mut m = MARKS.lock().unwrap();
+    let Some((tex, done)) = m.as_mut() else { return false };
+    if *done == Some(lang) {
+        return true;
+    }
+    if gl21::IsTexture(*tex) == 0 {
+        return false;
+    }
+    let (mut bound, mut pack, mut unpack) = (0, 0, 0);
+    gl21::GetIntegerv(gl21::TEXTURE_BINDING_2D, &mut bound);
+    gl21::GetIntegerv(gl21::PACK_ALIGNMENT, &mut pack);
+    gl21::GetIntegerv(gl21::UNPACK_ALIGNMENT, &mut unpack);
+    gl21::BindTexture(gl21::TEXTURE_2D, *tex);
+    let (mut tw, mut th) = (0, 0);
+    gl21::GetTexLevelParameteriv(gl21::TEXTURE_2D, 0, gl21::TEXTURE_WIDTH, &mut tw);
+    gl21::GetTexLevelParameteriv(gl21::TEXTURE_2D, 0, gl21::TEXTURE_HEIGHT, &mut th);
+    let k = (tw / 128).max(1) as u32;
+    let ok = tw as u32 == 128 * k && th as u32 == 256 * k;
+    let digits = png_read(MARK_DIGITS).ok().filter(|_| ok);
+    if let Some((w4, h4, dpx)) = digits {
+        let (dw, _, dpx) = shrink_4x(&dpx, w4, h4, k);
+        let (tw, t) = (tw as u32, 32 * k);
+        let mut sheet = vec![0u8; (tw * th as u32 * 4) as usize];
+        gl21::PixelStorei(gl21::PACK_ALIGNMENT, 1);
+        gl21::GetTexImage(gl21::TEXTURE_2D, 0, gl21::RGBA, gl21::UNSIGNED_BYTE, sheet.as_mut_ptr() as *mut _);
+        let (tile, split, left, cell_x) = mark_style(lang.min(5));
+        let (split, cell_x, cw) = (split * k, cell_x * k as i32, 16 * k);
+        let row = lang.min(5) as u32;
+        let mut out = vec![0u8; (4 * t * t * 4) as usize];
+        for n in 0..4u32 {
+            for y in 0..t {
+                for x in 0..t {
+                    let o = ((y * 4 * t + n * t + x) * 4) as usize;
+                    let digit_side = (x < split) == left;
+                    if !digit_side {
+                        let i = (((row * t + y) * tw + tile * t + x) * 4) as usize;
+                        out[o..o + 4].copy_from_slice(&sheet[i..i + 4]);
+                        continue;
+                    }
+                    let cx = x as i32 - cell_x;
+                    if (0..cw as i32).contains(&cx) {
+                        let i = ((y * dw + n * cw + cx as u32) * 4) as usize;
+                        out[o..o + 4].copy_from_slice(&dpx[i..i + 4]);
+                    }
+                }
+            }
+        }
+        gl21::PixelStorei(gl21::UNPACK_ALIGNMENT, 1);
+        gl21::TexSubImage2D(gl21::TEXTURE_2D, 0, 0, (MARK_ROW * t) as _, (4 * t) as _, t as _, gl21::RGBA, gl21::UNSIGNED_BYTE, out.as_ptr() as *const _);
+        *done = Some(lang);
+    }
+    gl21::PixelStorei(gl21::PACK_ALIGNMENT, pack);
+    gl21::PixelStorei(gl21::UNPACK_ALIGNMENT, unpack);
+    gl21::BindTexture(gl21::TEXTURE_2D, bound as u32);
+    done.is_some() && *done == Some(lang)
+}
+
+/// The match results' rank pictures ("1st".."5th", 46 x 26 from (260, 174)):
+/// with 8 players the port's 6th-8th (4x) go in the empty strip under them.
+/// One sheet per language (2d_cmn_07_<lang>), same layout: English "6th"..
+/// (tools/make-rank-art.ps1), French "6e", Spanish "6º", Chinese "第6名"
+/// (simplified and traditional; tools/make-rank-art-lang.ps1 -Lang fr|es|zh).
+const RANK_SHEETS: [(u64, &[u8]); 5] = [
+    (0xc245e44fde687234, include_bytes!("../assets/rank_6_8.png")),
+    (0x9df7329aa0b7b7ec, include_bytes!("../assets/rank_6_8_fr.png")),
+    (0xfe980daa18f1c7b9, include_bytes!("../assets/rank_6_8_es.png")),
+    (0xc5bee3becee88e3a, include_bytes!("../assets/rank_6_8_zh.png")),
+    (0x6ebd742e6140b661, include_bytes!("../assets/rank_6_8_zh.png")),
+];
+pub const RANKS_AT: (u32, u32) = (260, 200);
+
+fn rank_png(key: u64) -> Option<&'static [u8]> {
+    RANK_SHEETS.iter().find(|s| s.0 == key).map(|s| s.1)
+}
+
+unsafe fn add_ranks(g: &mut dyn GLES, k: u32, w: u32, h: u32, png: &[u8]) {
+    let Ok((w4, h4, px)) = png_read(png) else { return };
+    let (rw, rh, px) = shrink_4x(&px, w4, h4, k);
+    let (ax, ay) = (RANKS_AT.0 * k, RANKS_AT.1 * k);
+    if ax + rw > w * k || ay + rh > h * k {
+        return;
+    }
+    g.PixelStorei(gles11::UNPACK_ALIGNMENT, 1);
+    g.TexSubImage2D(gles11::TEXTURE_2D, 0, ax as _, ay as _, rw as _, rh as _, gles11::RGBA, gles11::UNSIGNED_BYTE, px.as_ptr() as *const _);
+}
+
 /// "Press any key" (tools/make-title-press.ps1, 4x), for the title screen's
 /// "Tap": put in another empty area of the title sheet, under the copyright
 /// line; lyt.rs points the "Tap" part at it.
@@ -536,10 +949,16 @@ unsafe fn add_title_press(g: &mut dyn GLES, k: u32, w: u32, h: u32) {
 /// them, for 3D models too); they must not keep the enlarged images' filtering,
 /// which needs mipmaps those textures don't have (they would draw white).
 pub fn on_delete(names: &[u32]) {
+    let mut marks = MARKS.lock().unwrap();
+    if marks.is_some_and(|(t, _)| names.contains(&t)) {
+        *marks = None;
+    }
+    drop(marks);
     for &n in names {
         forget_art(n);
         forget_logo(n);
-        let _ = FONT_TEX.compare_exchange(n, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+        forget_sheet(n);
+        forget_font(n);
     }
     if let Some(st) = STATE.lock().unwrap().as_mut() {
         for n in names {
@@ -1136,5 +1555,18 @@ mod tests {
         let (w, h, back) = super::png_read(&super::png_write(5, 3, &px)).unwrap();
         assert_eq!((w, h), (5, 3));
         assert_eq!(back, px);
+    }
+
+    #[test]
+    fn rank_art_every_language() {
+        // Each rank sheet's 6th-8th: three 46 x 26 tiles at 4x, filling the
+        // empty strip (260, 200)-(398, 226) of the 512 x 256 sheet.
+        for (key, png) in super::RANK_SHEETS {
+            let (w, h, px) = super::png_read(png).unwrap();
+            assert_eq!((w, h), (3 * 46 * 4, 26 * 4), "{key:016x}");
+            assert!(px.chunks(4).any(|p| p[3] > 0), "{key:016x}");
+            assert_eq!(super::rank_png(key), Some(png));
+        }
+        assert!(super::RANKS_AT.0 + 3 * 46 <= 512 && super::RANKS_AT.1 + 26 <= 256);
     }
 }

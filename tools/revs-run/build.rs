@@ -17,10 +17,17 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|_| pkg.join("../../build/recomp"));
     println!("cargo:rerun-if-env-changed=REVS_RECOMP_DIR");
+    // REVS_WATCH_BUILD=1 (research): memory watch compiled in (rc_cpu.h RC_WATCH, src/watch.rs).
+    println!("cargo:rerun-if-env-changed=REVS_WATCH_BUILD");
+    println!("cargo::rustc-check-cfg=cfg(rc_watch)");
+    let watch = !dll && std::env::var_os("REVS_WATCH_BUILD").is_some();
+    if watch {
+        println!("cargo:rustc-cfg=rc_watch");
+    }
     println!("cargo:rerun-if-changed={}", runtime.display());
     println!("cargo:rerun-if-changed={}", recomp.display());
     if !dll {
-        game_c(&runtime, &recomp);
+        game_c(&runtime, &recomp, watch);
     }
 
     // PVRTC decoder (vendor/PVRTDecompress, MIT).
@@ -34,11 +41,43 @@ fn main() {
         println!("cargo:rustc-link-lib=advapi32");
         // A symbol map next to the exe, to name the code a --watchdog sample was in.
         println!("cargo:rustc-link-arg-bins=/MAP");
+        if !dll {
+            exe_icon(&recomp);
+        }
+    }
+}
+
+/// Developer builds (never the release, `dll`: it holds nothing of the
+/// game): the .ipa's icon as the exe's (revs-analyze icon.rs), from the .ipa
+/// build/image.json names (next to the generated C). Without one the exe keeps
+/// the default icon.
+fn exe_icon(recomp: &std::path::Path) {
+    let Some(build) = recomp.parent() else { return };
+    let image = build.join("image.json");
+    println!("cargo:rerun-if-changed={}", image.display());
+    let ipa = std::fs::read_to_string(&image)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| Some(PathBuf::from(v["path"].as_str()?)));
+    let Some(ipa) = ipa else {
+        println!("cargo:warning=no {}: the exe keeps the default icon", image.display());
+        return;
+    };
+    println!("cargo:rerun-if-changed={}", ipa.display());
+    match revs_analyze::icon::artwork(&ipa) {
+        Ok(pic) => {
+            let res = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("revs_icon.res");
+            std::fs::write(&res, revs_analyze::icon::res_file(&pic)).unwrap();
+            if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+                println!("cargo:rustc-link-arg-bins={}", res.display());
+            }
+        }
+        Err(e) => println!("cargo:warning=the .ipa's icon: {e}; the exe keeps the default icon"),
     }
 }
 
 /// Compiles the generated C (developer builds) into the exe.
-fn game_c(runtime: &std::path::Path, recomp: &std::path::Path) {
+fn game_c(runtime: &std::path::Path, recomp: &std::path::Path, watch: bool) {
     let mut files: Vec<PathBuf> = std::fs::read_dir(recomp)
         .unwrap_or_else(|_| panic!("{} missing: run `revs-analyze recompile <ipa> build all` first", recomp.display()))
         .flatten()
@@ -49,8 +88,11 @@ fn game_c(runtime: &std::path::Path, recomp: &std::path::Path) {
     for f in &files {
         println!("cargo:rerun-if-changed={}", f.display());
     }
-    cc::Build::new()
-        .file(runtime.join("rc_runtime.c"))
+    let mut b = cc::Build::new();
+    if watch {
+        b.define("RC_WATCH", None);
+    }
+    b.file(runtime.join("rc_runtime.c"))
         .files(&files)
         .include(runtime)
         .define("RC_NATIVE", None)

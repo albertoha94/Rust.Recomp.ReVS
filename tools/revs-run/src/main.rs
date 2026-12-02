@@ -25,6 +25,9 @@ mod audio;
 mod autonav;
 mod colorui;
 mod controls;
+mod crash;
+mod eight;
+mod enemies;
 mod esrgan;
 mod font;
 mod fs;
@@ -49,11 +52,20 @@ mod net;
 mod notice;
 mod actions;
 mod soundtest;
+mod lang;
+mod matchscr;
 mod player;
 mod records;
+mod rows8;
+mod melee8;
+mod msg8;
+mod twins;
 mod os;
 mod touch;
 mod uikit;
+mod pause8;
+mod pauseui;
+mod watch;
 mod watchdog;
 mod window;
 
@@ -228,10 +240,12 @@ impl Host {
 /// Calls the guest function at `t` (already set up by the caller: arguments,
 /// lr); a function that wasn't translated stops the run.
 pub(crate) unsafe fn call_guest(c: *mut Cpu, t: u32) {
+    let d = watch::depth();
     match rc_lookup(t) {
         Some(f) => f(c),
         None => rc_trap(c, t, RC_HALT_TRAP),
     }
+    watch::set_depth(d);
 }
 
 /// Calls guest function `f` from a native OS function (a callback, e.g. the
@@ -259,6 +273,31 @@ pub(crate) unsafe extern "C" fn rc_import(c: *mut Cpu, stub: u32, _index: u32) {
     }
 }
 
+/// Called by the generated C before an instruction a code patch names
+/// (revs-analyze patches.rs `At`).
+#[no_mangle]
+pub(crate) unsafe extern "C" fn rc_at(c: *mut Cpu, at: u32) {
+    if at == revs_analyze::eight::LAYOUT_MARK {
+        eight::set_layout();
+    }
+    eight::at(host(), &mut *c, at);
+    msg8::at(host(), &mut *c, at);
+}
+
+/// Called by the generated C where the game uses its player count (code
+/// patch `Players`): this match's.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn rc_players(_c: *mut Cpu) -> u32 {
+    eight::players()
+}
+
+/// Called by the generated C for a 2-bit field a code patch names
+/// (revs-analyze patches.rs `Field`): the value to cut it from.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn rc_field(c: *mut Cpu, at: u32, v: u32, wide: u32) -> u32 {
+    msg8::field(host(), &mut *c, at, v, wide != 0)
+}
+
 /// Called by the generated C for an indirect call to an address that isn't a
 /// translated function.
 #[no_mangle]
@@ -276,6 +315,11 @@ pub(crate) unsafe extern "C" fn rc_miss(c: *mut Cpu, target: u32) {
     if t == 0 {
         let c = &*c;
         eprintln!("call to 0: lr={:#x} sp={:#x} r0={:#x} r1={:#x} r2={:#x} r3={:#x} r4={:#x} r5={:#x}", c.r[14], c.r[13], c.r[0], c.r[1], c.r[2], c.r[3], c.r[4], c.r[5]);
+    }
+    // Reported here, where the game's registers and stack still stand: by the
+    // time `run` returns, the calls on the way out have put back lr (`main`'s).
+    if (*c).halt == 0 {
+        crash::game_stop(h, &*c, target);
     }
     let order = h.misses.len() as u32;
     let e = h.misses.entry(t).or_insert((order, 0));
@@ -310,7 +354,9 @@ fn run(h: &Host, addr: u32, args: [u32; 4], sp: u32) -> Result<u32, String> {
     c.r[..4].copy_from_slice(&args);
     c.r[13] = sp;
     c.r[15] = addr;
+    let d = watch::depth();
     unsafe { f(&mut c) };
+    watch::set_depth(d);
     match c.halt {
         0 => Ok(c.r[0]),
         RC_HALT_IMPORT => {
@@ -319,7 +365,9 @@ fn run(h: &Host, addr: u32, args: [u32; 4], sp: u32) -> Result<u32, String> {
         }
         RC_HALT_TRAP => Err(match data_name(h, c.halt_addr) {
             Some(n) => format!("called imported data {n}"),
-            None => format!("reached untranslated code at {:#x}", c.halt_addr),
+            None => {
+                format!("reached untranslated code at {:#x} (see \"crash:\" above)", c.halt_addr)
+            }
         }),
         w => Err(format!("halted ({w}) at {:#x}", c.halt_addr)),
     }
@@ -358,7 +406,15 @@ struct Loaded {
     bin: macho::Binary,
 }
 
+/// The arguments no option took (`args`: what is left of them, the program
+/// first): all but one build folder.
+fn unknown_args(args: &[String]) -> Vec<&String> {
+    let option = |a: &&String| a.trim_start().starts_with('-');
+    args.iter().skip(1).filter(option).chain(args.iter().skip(1).filter(|a| !option(a)).skip(1)).collect()
+}
+
 fn main() {
+    crash::install();
     let mut args: Vec<String> = std::env::args().collect();
     let strict = args.iter().any(|a| a == "--strict");
     args.retain(|a| a != "--strict");
@@ -370,6 +426,16 @@ fn main() {
     let frames: Option<u64> = args.iter().find_map(|a| a.strip_prefix("--frames=")?.parse().ok());
     let screenshot: Option<PathBuf> = args.iter().find_map(|a| a.strip_prefix("--screenshot=").map(PathBuf::from));
     args.retain(|a| !a.starts_with("--frames=") && !a.starts_with("--screenshot="));
+    // --players=N: players in a match, 2-8 (the game's 4 by default; needs game
+    // code with the 8-player patches). REVS_EXP_PLAYERS=N: the same (tests).
+    let players: Option<u32> = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--players=")?.parse::<u32>().ok())
+        .or_else(|| std::env::var("REVS_EXP_PLAYERS").ok()?.parse().ok());
+    if let Some(n) = players {
+        eight::set_players(n);
+    }
+    args.retain(|a| !a.starts_with("--players="));
     // --home=DIR: the port's own Documents/Library/tmp (never a touchHLE save).
     let home: PathBuf = args.iter().find_map(|a| a.strip_prefix("--home=").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("build/home"));
     args.retain(|a| !a.starts_with("--home="));
@@ -392,6 +458,7 @@ fn main() {
     match args.iter().find_map(|a| a.strip_prefix("--gk-auto=")) {
         Some("join") => autonav::enable(autonav::Mode::Join),
         Some("host") => autonav::enable(autonav::Mode::Host),
+        Some("single") => autonav::enable(autonav::Mode::Single),
         _ => {}
     }
     args.retain(|a| !a.starts_with("--gk-auto="));
@@ -406,7 +473,7 @@ fn main() {
         autonav::enable_if_off(autonav::Mode::Assist);
     }
     // Options the split-screen children get too.
-    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=") || *a == "--fast-join").cloned().collect();
+    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=") || *a == "--fast-join" || *a == "--mute").cloned().collect();
     // --child=N --split-frame=NAME:WxH: started by player 1's --split, as
     // player N (split.rs; not for use by hand).
     let child: Option<u32> = args.iter().find_map(|a| a.strip_prefix("--child=")?.parse().ok());
@@ -424,10 +491,15 @@ fn main() {
     // (--frames) and Local Match windows always start windowed.
     let _ = window::WINDOWED.set(args.iter().any(|a| a == "--windowed") || frames.is_some() || (player_given && split::players() == 1));
     args.retain(|a| a != "--windowed");
+    // --hidden: the window is never shown (test runs in the background, with
+    // --frames / --screenshot; split-screen players are hidden anyway).
+    let _ = window::HIDDEN.set(args.iter().any(|a| a == "--hidden"));
+    args.retain(|a| a != "--hidden");
     // --scale=N: the game draws N times its 480 x 320 (sharper picture);
     // default: picked from the desktop size (1080p: 4). --scale=1 = original.
     if let Some(n) = args.iter().find_map(|a| a.strip_prefix("--scale=")?.parse::<i32>().ok()) {
         let _ = gfx::RENDER_SCALE.set(n.clamp(1, 8));
+        let _ = gfx::SCALE_ASKED.set(n.clamp(1, 8));
     }
     args.retain(|a| !a.starts_with("--scale="));
     let _ = window::ONLY_PAD.set(match controller {
@@ -513,6 +585,13 @@ fn main() {
         recolor::parse_arg(v);
     }
     args.retain(|a| !a.starts_with("--colors="));
+    // Anything left but the build folder is not an option of the port. Said
+    // aloud: a shell that passes several options as one argument (macOS's zsh
+    // doesn't split `$KEYS`) otherwise drops them without a word.
+    for a in unknown_args(&args) {
+        println!("unknown option, ignored: {a:?}");
+    }
+    args.retain(|a| !a.trim_start().starts_with("--"));
     let build = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("build"));
     // A relative build folder that isn't in the current folder: look next to
     // the project this exe was built in (target/release/ -> ../../).
@@ -555,14 +634,16 @@ fn main() {
             std::process::exit(1);
         }
     }
-    // Player 1 can start a split-screen (--split=N, or the join screen in
+    // Player 1 can start a split-screen (--split=N, or the Match screen in
     // Local Match): what its other players' copies are started with.
     if split::child().is_none() {
         split::setup(&build, &home, split_pass);
     }
     // Each player's colour per character (port_colors.txt next to the save).
     recolor::init(&home);
+    crash::set_home(&home);
     laser::init(&home);
+    matchscr::init(&home, players.is_some());
     records::init(&home);
     let list = build.join("recomp/images.json");
     let images: Vec<serde_json::Value> =
@@ -601,6 +682,7 @@ fn main() {
     h.ui.screenshot = screenshot;
     h.ui.shots = shots;
     h.objc.ipa = build.join(images[0]["path"].as_str().unwrap());
+    let _ = window::ICON_FROM.set(h.objc.ipa.clone());
     let ipa = h.objc.ipa.clone();
     if let Err(e) = h.fs.mount(&ipa, home.clone()) {
         println!("files: {e}");
@@ -636,6 +718,8 @@ fn main() {
         println!("loaded {name} at {:#x}", bin.base());
         loaded.push(Loaded { name, bin });
     }
+
+    crash::set_symbols(&loaded[0].bin);
 
     // 2. What the libraries export: name -> address (Thumb bit from the symbol table).
     let mut exports: HashMap<String, u32> = HashMap::new();
@@ -912,8 +996,19 @@ fn trace_setup() {
         }
     }
     add_hook(MIS_DRAW);
-    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK]).chain([flow::JUMP_NEXT, flow::TIMER_MS]).chain(laser::HOOKS).chain(player::hooks()) {
+    pause8::HOOKS.into_iter().for_each(add_hook);
+    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS]).chain(laser::HOOKS).chain(eight::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME]) {
         add_hook(a);
+    }
+    watch::setup();
+    if watch::objbox_wanted() {
+        add_hook(watch::OBJBOX_CTOR);
+    }
+    if watch::chdata_wanted() {
+        add_hook(watch::CHDATA_CTOR);
+    }
+    if watch::protocol_wanted() {
+        add_hook(watch::PROTOCOL_CTOR);
     }
     let _ = TRACED.set(traced);
 }
@@ -990,8 +1085,31 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
             EVENT.store(host().rd8(at), std::sync::atomic::Ordering::Relaxed);
         }
     }
+    if addr == matchscr::TRA_FRAME {
+        matchscr::on_setup_frame((*c).r[0]);
+    }
+    if addr == matchscr::LOBBY_FRAME {
+        matchscr::on_lobby_frame((*c).r[0]);
+    }
+    if addr == rows8::TRA_RENDER {
+        rows8::on_tra_render(host());
+    }
+    if addr == rows8::LOAD_RENDER {
+        rows8::on_load_render(host());
+    }
     if addr == lyt::DRAW {
+        if flow::skipping() {
+            // The old Single Player page after a quit: not shown.
+            lyt::on_draw(host(), (*c).r[0]);
+            return 1;
+        }
+        let moved = rows8::before_draw(host(), (*c).r[0]);
         lyt::on_draw(host(), (*c).r[0]);
+        let drawn = rows8::on_draw(host(), &mut *c);
+        rows8::after_draw(host(), moved);
+        if drawn {
+            return 1;
+        }
     }
     if lyt::SCREEN_HOOKS.contains(&addr) {
         lyt::on_update(host(), addr, (*c).r[1]);
@@ -1003,7 +1121,13 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         return 1;
     }
     if addr == tweaks::GET_GAME {
-        (*c).r[1] = tweaks::text_id((*c).r[1]);
+        (*c).r[1] = eight::com_text_id((*c).r[14], tweaks::text_id((*c).r[1]));
+    }
+    if addr == tweaks::GET_GAME {
+        if let Some(text) = tweaks::own_text(host(), (*c).r[0], (*c).r[1]) {
+            (*c).r[0] = text;
+            return 1;
+        }
     }
     if tweaks::HOOKS.contains(&addr) && tweaks::on_enter(host(), addr, (*c).r[0], (*c).r[1]) {
         return 1;
@@ -1014,6 +1138,21 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     if addr == net::MATCHING_IS_NETWORK && net::on_is_network(&mut *c) {
         return 1;
     }
+    if addr == net::GCLITE_ADD_SCORE && net::on_add_score() {
+        return 1;
+    }
+    if eight::HOOKS.contains(&addr) && eight::on_enter(host(), &mut *c, addr) {
+        return 1;
+    }
+    if pause8::HOOKS.contains(&addr) && pause8::on_enter(host(), &mut *c, addr) {
+        return 1;
+    }
+    if melee8::HOOKS.contains(&addr) && melee8::on_enter(host(), &mut *c, addr) {
+        return 1;
+    }
+    if enemies::HOOKS.contains(&addr) {
+        enemies::on_enter(host(), &mut *c, addr);
+    }
     if laser::HOOKS.contains(&addr) {
         laser::on_enter(host(), &mut *c, addr);
     }
@@ -1023,11 +1162,20 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     if addr == split::SET_GAME_PLAYERS {
         split::on_set_game_players(&mut *c);
     }
+    if addr == watch::OBJBOX_CTOR {
+        watch::on_objbox((*c).r[0]);
+    }
+    if addr == watch::CHDATA_CTOR {
+        watch::on_chdata((*c).r[0]);
+    }
+    if addr == watch::PROTOCOL_CTOR {
+        watch::on_protocol((*c).r[0]);
+    }
     if addr == split::GET_PROF_NAME {
         split::on_get_name(host(), (*c).r[0]);
     }
     if font::HOOKS.contains(&addr) {
-        font::on_enter(host(), addr, (*c).r[0]);
+        font::on_enter(host(), addr, &*c);
     }
     if player::is_hook(addr) {
         let frame = host().gfx.as_ref().map_or(0, |g| g.frames);
@@ -1036,6 +1184,8 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     }
     if addr == RENDER {
         tweaks::each_frame(host());
+        eight::each_frame(host());
+        crash::test(host(), &mut *c);
         RENDER_APP.store((*c).r[0], std::sync::atomic::Ordering::Relaxed);
     }
     if [interp::SET_G3D, interp::SET_CAMERA, interp::DRAW_FIGURE, interp::SET_FRAME, interp::SET_FRAME_ALL, interp::MODEL_DIRECT_DRAW, interp::MODEL_DRAW]
@@ -1168,5 +1318,36 @@ fn coverage_write() {
 ")) {
         Ok(()) => println!("coverage: {} game functions ran, written to {}", list.len(), p.display()),
         Err(e) => println!("coverage: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn options_passed_as_one_are_reported() {
+        let args = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        // zsh: `$K` with two options in it is one argument, with a space first.
+        let a = args(&["revs-run", "build", " --key=R100-R106:Return --key=R150-R156:Return"]);
+        assert_eq!(super::unknown_args(&a), [&a[2]]);
+        assert!(super::unknown_args(&args(&["revs-run", "build"])).is_empty());
+        assert!(super::unknown_args(&args(&["revs-run"])).is_empty());
+        assert_eq!(super::unknown_args(&args(&["revs-run", "--playres=8", "build", "extra"])).len(), 2);
+    }
+
+    /// The launcher's settings (A5): each one's first choice starts the game
+    /// as before (no options), and the others give options the runner reads.
+    #[test]
+    fn launcher_settings_give_known_options() {
+        let m: serde_json::Value = serde_json::from_str(include_str!("../../release/recomplauncher.json")).unwrap();
+        let settings = m["settings"].as_array().unwrap();
+        let args_of = |id: &str| -> Vec<Vec<String>> {
+            let s = settings.iter().find(|s| s["id"] == id).unwrap_or_else(|| panic!("no setting {id}"));
+            assert_eq!(s["in"], "args");
+            s["choices"].as_array().unwrap().iter().map(|c| c["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect()).collect()
+        };
+        let empty: Vec<String> = Vec::new();
+        assert_eq!(args_of("screen"), [empty.clone(), vec!["--windowed".to_string()]]);
+        assert_eq!(args_of("fps"), [empty.clone(), vec!["--fps=40".to_string()], vec!["--fps=20".to_string()]]);
+        assert_eq!(args_of("sharpness"), [empty, vec!["--scale=1".to_string()], vec!["--scale=2".to_string()], vec!["--scale=4".to_string()]]);
     }
 }

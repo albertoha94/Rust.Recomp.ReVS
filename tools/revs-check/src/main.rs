@@ -161,6 +161,22 @@ unsafe extern "C" fn rc_import(c: *mut Cpu, stub: u32, _index: u32) {
 unsafe extern "C" fn rc_miss(c: *mut Cpu, target: u32) {
     rc_trap(c, target, RC_HALT_TRAP);
 }
+/// Code patches (revs-analyze patches.rs): the checker runs the game's own
+/// behaviour (a widened field keeps its 2 bits).
+#[no_mangle]
+unsafe extern "C" fn rc_at(_c: *mut Cpu, _at: u32) {}
+#[no_mangle]
+unsafe extern "C" fn rc_players(_c: *mut Cpu) -> u32 {
+    4
+}
+#[no_mangle]
+unsafe extern "C" fn rc_field(_c: *mut Cpu, _at: u32, v: u32, wide: u32) -> u32 {
+    if wide != 0 {
+        v & 3
+    } else {
+        v
+    }
+}
 extern "C" {
     fn rc_lookup(addr: u32) -> Option<RcFn>;
     fn rc_trap(c: *mut Cpu, addr: u32, why: u32);

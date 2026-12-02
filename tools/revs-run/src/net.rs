@@ -10,7 +10,14 @@
 //!   while a Local Match peer is connected. It wants "reachable, local
 //!   address" (the ad-hoc Wi-Fi), and a guest asks it after each round: "no"
 //!   showed "Wi-Fi Connection Error" there. Only this check: Game Center
-//!   (GCLite) still sees no network, so it doesn't try to send scores.
+//!   (GCLite) still sees no network.
+//! - `BioVS_GCLite::AddSendScore` (hooked, `GCLITE_ADD_SCORE`): queues
+//!   nothing. The game queues a score above 0 at the end of a match
+//!   (`OnGameOver`); the results' OK then opens the Game Center screen
+//!   (-501), which finds no network and shows "Wi-Fi Connection Error"
+//!   (-508). In Local Match that player never got back to the lobby and was
+//!   dropped when the host started the next round. There is no Game Center
+//!   here to send to.
 //! - CFMutableArray: an NSMutableArray (toll-free bridged on iOS), so the
 //!   game's CFArray calls and NSArray messages see the same items.
 //! - inet_pton / inet_aton: parse dotted IPv4, as libc does.
@@ -26,6 +33,14 @@ const AF_INET: u32 = 2;
 
 /// `BioVS_Matching::IsNetwork()`: 1 when the reachability flags are 0x10002.
 pub const MATCHING_IS_NETWORK: u32 = 0x1a1dfc;
+
+/// `BioVS_GCLite::AddSendScore(state, character, score)`.
+pub const GCLITE_ADD_SCORE: u32 = 0x1ce14c;
+
+/// At `GCLITE_ADD_SCORE`'s entry: always skipped (nothing queued).
+pub fn on_add_score() -> bool {
+    true
+}
 
 /// At `MATCHING_IS_NETWORK`'s entry: true (and r0 = 1) to skip it, while a
 /// Local Match peer is connected.

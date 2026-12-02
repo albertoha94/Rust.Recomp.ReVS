@@ -5,19 +5,31 @@
 //! font. lyt.rs moves any game button under it up, out of its way.
 
 use crate::gfx::{label_width, Ui};
+use crate::lang::{pick, Word};
 use crate::notice::Scheme;
 
 /// One action on the bar.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
     Select,
+    /// A on the game's own Help window (no box on its button yet): closes it.
+    Close,
     Back,
+    /// A ready guest in the lobby: not ready again.
+    Cancel,
+    /// The pause for everyone (pauseui.rs): B goes on.
+    Continue,
     /// Back on the main menu: closes the game.
     Quit,
     Help,
     Ok,
+    /// The Match screen: the value the selection box is on.
+    Change,
     /// Lobby: the colour of the portrait the selection box is on.
     Colour,
+    /// Stage select, character select and the results: the next / previous
+    /// page (their arrows).
+    Page,
     /// Inventory commands (the game's BtnSel1-4); Use is Equip's button for
     /// an item that isn't a weapon.
     Equip,
@@ -28,30 +40,45 @@ pub enum Act {
 }
 
 impl Act {
-    fn label(self) -> &'static str {
+    #[cfg(test)]
+    const ALL: [Act; 16] = [
+        Act::Select, Act::Close, Act::Back, Act::Cancel, Act::Continue, Act::Quit, Act::Help, Act::Ok, Act::Change, Act::Colour, Act::Page, Act::Equip, Act::Use, Act::Give, Act::Combine, Act::Discard,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        pick(self.word())
+    }
+
+    /// (The game's own words, but Select, Close, Back, Help, Change, Color.)
+    fn word(self) -> &'static Word {
         match self {
-            Act::Select => "Select",
-            Act::Back => "Back",
-            Act::Quit => "Quit",
-            Act::Help => "Help",
-            Act::Ok => "OK",
-            Act::Colour => "Color",
-            Act::Equip => "Equip",
-            Act::Use => "Use",
-            Act::Give => "Give",
-            Act::Combine => "Combine",
-            Act::Discard => "Discard",
+            Act::Select => &["Select", "Choisir", "Elegir", "选择", "選擇"],
+            Act::Close => &["Close", "Fermer", "Cerrar", "确定", "確定"],
+            Act::Back => &["Back", "Retour", "Volver", "返回", "返回"],
+            Act::Cancel => &["Cancel", "Annuler", "Cancelar", "取消", "取消"],
+            Act::Continue => &crate::pauseui::GO_ON,
+            Act::Quit => &["Quit", "Abandonner", "Retirarse", "退出", "退出"],
+            Act::Help => &["Help", "Aide", "Ayuda", "帮助", "幫助"],
+            Act::Ok => &["OK", "OK", "Aceptar", "OK", "OK"],
+            Act::Change => &["Change", "Changer", "Cambiar", "更改", "更改"],
+            Act::Colour => &["Color", "Couleur", "Color", "换色", "換色"],
+            Act::Page => &["Page", "Page", "Página", "换页", "換頁"],
+            Act::Equip => &["Equip", "Équiper", "Equipar", "装备", "裝備"],
+            Act::Use => &["Use", "Utiliser", "Usar", "使用", "使用"],
+            Act::Give => &["Give", "Donner", "Dar", "递交", "遞交"],
+            Act::Combine => &["Combine", "Combiner", "Combinar", "组合", "組合"],
+            Act::Discard => &["Discard", "Jeter", "Descartar", "舍弃", "捨棄"],
         }
     }
 
     /// Its controller button.
     fn pad(self) -> Pad {
         match self {
-            Act::Select => Pad::Face("A"),
-            Act::Back | Act::Quit => Pad::Face("B"),
+            Act::Select | Act::Close => Pad::Face("A"),
+            Act::Back | Act::Cancel | Act::Continue | Act::Quit => Pad::Face("B"),
             Act::Help => Pad::View,
             Act::Ok => Pad::Menu,
-            Act::Colour => Pad::Bumpers,
+            Act::Change | Act::Colour | Act::Page => Pad::Bumpers,
             Act::Equip | Act::Use => Pad::Pill("RT"),
             Act::Give => Pad::Pill("RB"),
             Act::Combine => Pad::Face("X"),
@@ -62,12 +89,12 @@ impl Act {
     /// Its keys (several: either one, shown "Q / E"; none: not on the keyboard's bar).
     fn keys(self) -> &'static [&'static str] {
         match self {
-            Act::Select => &["Enter"],
-            Act::Back | Act::Quit => &["Esc"],
+            Act::Select | Act::Close => &["Enter"],
+            Act::Back | Act::Cancel | Act::Continue | Act::Quit => &["Esc"],
             Act::Help => &["F1"],
             // No key: Enter on the selected OK does it.
             Act::Ok => &[],
-            Act::Colour => &["Q", "E"],
+            Act::Change | Act::Colour | Act::Page => &["Q", "E"],
             Act::Equip | Act::Use => &["1"],
             Act::Give => &["2"],
             Act::Combine => &["3"],
@@ -196,66 +223,6 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
     ui
 }
 
-/// One prompt in a row of hints (the split-screen join screen): a
-/// controller button, a key or both ("(A) / [Enter] Join"), and its label.
-pub(crate) struct Hint {
-    pad: Option<Pad>,
-    key: Option<&'static str>,
-    label: &'static str,
-}
-
-impl Hint {
-    pub(crate) fn pad(p: Pad, label: &'static str) -> Hint {
-        Hint { pad: Some(p), key: None, label }
-    }
-    pub(crate) fn key(k: &'static str, label: &'static str) -> Hint {
-        Hint { pad: None, key: Some(k), label }
-    }
-    pub(crate) fn both(p: Pad, k: &'static str, label: &'static str) -> Hint {
-        Hint { pad: Some(p), key: Some(k), label }
-    }
-
-    fn prompts_w(&self) -> f32 {
-        self.pad.map_or(0.0, pad_w) + self.key.map_or(0.0, key_w) + if self.pad.is_some() && self.key.is_some() { 8.0 } else { 0.0 }
-    }
-}
-
-/// A row of hints on the bar's plate, centred on `c`.
-pub(crate) fn hints(row: &[Hint], c: (f32, f32)) -> Vec<Ui> {
-    if row.is_empty() {
-        return Vec::new();
-    }
-    let w = row.iter().map(|h| h.prompts_w() + GAP_IN + label_width(h.label, TEXT)).sum::<f32>()
-        + GAP * (row.len() as f32 - 1.0)
-        + 2.0 * PAD_X;
-    let r = [c.0 - w / 2.0, c.1 - H / 2.0, w, H];
-    let mut ui = vec![
-        Ui::Rect(r, [0.02, 0.07, 0.07, 0.5]),
-        Ui::Rect([r[0], r[1] + r[3] - 1.0, r[2], 1.0], rgba(TEAL_HI, 1.0)),
-    ];
-    let cy = r[1] + (r[3] - 1.0) / 2.0;
-    let mut x = r[0] + PAD_X;
-    for h in row {
-        if let Some(p) = h.pad {
-            pad_prompt(&mut ui, p, (x + PROMPT / 2.0, cy));
-            x += pad_w(p);
-        }
-        if let Some(k) = h.key {
-            if h.pad.is_some() {
-                ui.push(Ui::Label((x + 2.0, cy), "/".into(), KEY_TEXT, rgba(TEAL_HI, 1.0)));
-                x += 8.0;
-            }
-            let kw = key_w(k);
-            keycap(&mut ui, k, [x, cy - PROMPT / 2.0, kw, PROMPT]);
-            x += kw;
-        }
-        x += GAP_IN;
-        ui.push(Ui::Label((x, cy), h.label.into(), TEXT, WHITE));
-        x += label_width(h.label, TEXT) + GAP;
-    }
-    ui
-}
-
 /// A controller button: a teal disc with a dark centre and its symbol.
 pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
     let r = PROMPT / 2.0;
@@ -272,7 +239,8 @@ pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
             for (dx, dy) in [(-1.3, -1.3), (1.3, 1.3)] {
                 let f = [c.0 + dx - 2.0, c.1 + dy - 1.6, 4.0, 3.2];
                 ui.push(Ui::Rect(f, INK));
-                ui.push(Ui::Frame(f, TEAL_HI, 0.8));
+                // (As bars: `Ui::Frame` can't fade.)
+                ui.extend(crate::matchscr::outline(f, TEAL_HI, 0.8));
             }
         }
         Pad::Bumpers | Pad::Pill(_) => {}
@@ -295,6 +263,21 @@ pub(crate) fn keycap(ui: &mut Vec<Ui>, name: &str, r: [f32; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_word_in_every_language() {
+        Act::ALL.iter().for_each(|a| crate::lang::tests::check(a.word()));
+    }
+
+    #[test]
+    fn the_whole_bar_can_fade() {
+        // (The Match screen takes the bar along when it fades.)
+        for s in [Scheme::Controller, Scheme::Keyboard] {
+            for a in Act::ALL {
+                assert!(!frame(s, &[a]).iter().any(|u| matches!(u, Ui::Frame(..))), "{a:?}");
+            }
+        }
+    }
 
     #[test]
     fn bar_fits_and_grows() {

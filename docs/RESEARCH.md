@@ -184,6 +184,59 @@ lobby (DEVELOPMENT.md, "Outfit colours"). Two players on the same character don'
 instance uploads its own copy, so no second texture name was needed. Sent between port windows in a Local Match
 (2026-11-24).
 
+## 6. 8 players: what holds the game at 4 (research, 2026-12-01)
+
+Read from the recompiled code (`build/recomp`, function names from `functions.json`); not yet checked in a run.
+
+**How the limit is built in.** A player is an `EPeer` index 0-3. Every per-player table is a fixed block of 4 inside
+a larger object, with the next field right after it, and each accessor checks the index against 3 first:
+
+| Table | Where | Layout |
+|---|---|---|
+| Network entries | `_BioVS_ProtocolBase` +0x14 (`GetEntryPeerID` 0x744e8, `IsEntry`, `GetEntryName`, `ClearEntry` loops to 4) | 4 x 0x38 |
+| Own index, RPC ids | `BioVS_Protocol` +0x11e8 (own peer), +0x11ec (RPC slots, `Set_ChEntry`) | |
+| Other players' HUD boxes | static 0x31f10c (`PlayerNoToBoxEntryID` 0x77420), a 4 x 4 table | row = own peer, -1 on the diagonal, others 0-2 |
+| RPC player numbers | static 0x31f14c (`GetRPCPlayerNo` 0x75acc), 3 per own peer | |
+| VS player info | `BioVS_CommonData` +0x404 (`GetVSPlayerInfo` 0x8fba4) | 4 x 0x18, ends at +0x464 ... |
+| Creature ids | `BioVS_CommonData` +0x464 (`Set/GetCreatureID`) | ... where this starts: 4 bytes |
+| Teams | `BioVS_LocalConnect` +0xb1 (`SetTeam` 0xa9fe0; team 0 / 1) | 4 bytes |
+
+**Where the 1,460 compares with 3 / 4 are.** 871 functions; 551 compares are in unnamed or library code (not
+players). The player ones are in about 25 classes: protocol (`_BioVS_ProtocolBase`, `BioVS_Protocol`:
+connect / ready / disconnect / team mate), Local Match (`BioVS_LocalConnect`, `BioVS_Hdl_LocSetUp_H` / `_G`,
+`BioVS_Hdl_LocSelSes`), Quick Match and Training setup, character select, guests, `BioVS_CommonData`, the match HUD
+(`GM_CtrlLyt_Score`, `SLYT_PlayerBoard`: 3 other-player boxes), results (`BioVS_Hdl_GameResult1`: 8 compares in
+`OnInit`), COM players (`GM_Ai_CtrlRpc`), the player's states (team help, doors, ladders, respawn) and
+`BioVS_UserData` (93: saved records, 4 per match).
+
+**What 8 players needs:**
+1. Every table above moved to one of 8 and every accessor redirected (port patches on the recompiled functions, as
+   tweaks.rs does, or the recompiler rewriting the constants in those functions only). Inline index math
+   (`base + i * stride` written into callers) has to be found caller by caller.
+2. The two static 4 x 4 / 4 x 3 tables rebuilt for 8 (7 other players).
+3. The HUD and results layouts (`.lyt` data) only have places for 3 others and 4 rows: new places drawn by the port
+   or added to the layouts.
+4. Model slots: players use 4-7; 8-11 belong to other things.
+5. Stages: start and respawn points come from the stage scripts. Whether a stage has more than 4 is not known
+   (needs a logged run).
+6. Saved records keep 4 per match: 8-player matches would be kept apart or not recorded.
+
+**The network entry table is self-contained.** Only `_BioVS_ProtocolBase` touches it: `IsConnected`,
+`GetEntryPeerID`, `GetEntryName`, `IsEntry`, `SetEntryPeerID` (0x752f4), `RemoveEntry`, `OnRecieve` index it
+(`i * 0x38`), `ClearEntry` and `HeartBeat` walk it. An entry: +0 peer ID (64-bit), +8 name (32 bytes, C string,
+sanitised as it is copied), +0x28 a 64-bit value `0x732ec` makes from the name. COM players are added with
+`BioVS_Protocol::EntryAI` (0x76094) from every mode's setup (`LocSetUp_H::initJoinRPC`, `QSetUp`, `OnlcSetUp_H`,
+`TraSetUp`), so this table is the first thing all modes need at 8. `EntryAI(p, name, type, flag)` gives a COM
+player the peer ID `-p` and `IsConnected` counts IDs -4..0 as "not a network peer", so COM players 5-8 (-5..-7)
+would read as connected: that test has to cover -7..0. `EntryAI` also fills `BioVS_Protocol`'s per-player RPC
+records (0x98 bytes each from +0x11f8: type at +0, name at +0xd, +0x48, +0x50 ...) and a flag per player at
++0x14fc: two more blocks of 4 with fields after them, used inline by the protocol's other functions. The lobby's places come from
+`SetGamePlayers` (0x75d8c; Local Match table 0x31f3cc).
+
+**Assessment.** Possible, but it is the largest change so far: a few hundred patched functions, new HUD / results
+places, and a stage-data question still open. Split-screen with 8 also needs 8 game processes on one PC and pads
+beyond XInput's 4. Local Match between PCs is the cheapest first target (no split-screen, no new process limits).
+
 ## Suggested order
 
 1. ~~3D textures decoded and replaceable by hash~~ (done 2026-11-24; needed by 2 and 5). Next: upscale them with Real-ESRGAN.

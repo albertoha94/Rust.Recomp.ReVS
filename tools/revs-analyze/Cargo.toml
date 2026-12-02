@@ -1,6 +1,6 @@
 [package]
 name = "revs-analyze"
-version = "0.3.2"
+version = "0.4.2"
 edition = "2021"
 description = "Analysis tools for the RE Mercenaries VS. source port (reads the user's own .ipa)"
 
@@ -10,3 +10,5 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 cpp_demangle = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The game's icon (iTunesArtwork, a JPEG): the window's and a developer build's exe icon (icon.rs)
+jpeg-decoder = { version = "0.3", default-features = false }

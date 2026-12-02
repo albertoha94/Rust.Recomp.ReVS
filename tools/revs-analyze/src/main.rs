@@ -15,7 +15,7 @@ mod objc;
 mod recomp;
 mod subsystems;
 
-use revs_analyze::{image, macho};
+use revs_analyze::{demangle, image, macho};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -272,6 +272,9 @@ fn recompile(ipa_path: &PathBuf, out: &PathBuf, set: &str, libs: &[PathBuf]) -> 
     let mut images = vec![serde_json::json!({ "path": std::fs::canonicalize(ipa_path).unwrap_or(ipa_path.clone()), "dir": out, "base": null })];
     let mut all_starts: BTreeMap<u32, bool> = starts.clone();
     let mut code: BTreeMap<u32, String> = chosen.iter().map(|a| (*a, res.ok[a].clone())).collect();
+    // The port's changes to single constants (patches.rs: 8 players).
+    let n = revs_analyze::patches::apply(&mut code)?;
+    println!("code patches: {n}");
     let mut lib_chosen = Vec::new();
     for d in libs {
         let (path, base) = image::read_image_json(d).ok_or(format!("{}: no image.json (run `functions` on the library first)", d.display()))?;
@@ -800,15 +803,6 @@ fn functions(ipa_path: &PathBuf, out: &PathBuf, base: Option<u32>) -> Result<(),
     println!("imports: {} OS symbols", bin.imports.len());
     println!("wrote {}", out.display());
     Ok(())
-}
-
-/// Demangles an Itanium C++ name (Mach-O adds a leading underscore).
-fn demangle(name: &str) -> Option<String> {
-    let n = name.strip_prefix('_').unwrap_or(name);
-    if !n.starts_with("_Z") {
-        return None;
-    }
-    cpp_demangle::Symbol::new(n).ok().map(|s| s.to_string())
 }
 
 /// Small helper so `write` can take every output type.

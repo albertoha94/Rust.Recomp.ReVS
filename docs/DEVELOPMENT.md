@@ -34,6 +34,13 @@ A release must never hold game code, so the runner is split in two:
   `Rust.Recomp.ReVS-v<version>-windows-x64.zip` and refuses a developer `revs-run` or anything made from a game.
   `tools/release/recomplauncher.json` is the launcher manifest (`@VERSION@` filled in).
 - `.github/workflows/release.yml` does all of it on a `v*` tag and makes a GitHub pre-release.
+- **The icon** (revs-analyze `icon.rs`): the game's is the .ipa's `iTunesArtwork` (a 512 x 512 JPEG at the top of
+  the .ipa; the app's own `resVS_L.png` is 114 px). Every build sets it as the window's icon at start (window.rs
+  `set_icon`, 64 px, from the player's .ipa: no game file is kept). A developer build also embeds it in the exe
+  (build.rs `exe_icon`: the .ipa `build/image.json` names, an RT_GROUP_ICON of 16-256 px in a `.res` the MSVC
+  linker takes). The release (`--features dll`) is built without it: its exe keeps the default icon. The zip has
+  no AppImage or .dmg, so nothing else carries an icon. `jpeg-decoder` (no default features) decodes it; it is in
+  the release's runner too, for the window icon.
 
 Checked by hand (2026-11-22): the zip unpacked into a new folder, setup with only Windows' own folders on PATH
 (35 s on 20 threads), menus and a Training match (walk, aim, fire), and setup again without `--ipa`.
@@ -433,11 +440,10 @@ pictures, so it is uploaded in matches too). textures.rs keeps that sheet's GL n
 and `Ui::Icon` draws a part of it; the cell is drawn 45 points wide centred on 118,19 (its disc fills 50 of 64
 texels), as big as the pause disc. Under each disc, centred at y 45, the key / button that does the same: F1 / View
 under "?", Esc / Menu under pause (only while the game shows `BtnPause`; the controller overlay's "ST" badge for
-pause is gone); a left click on it toggles the
-picture instead of firing (`controls::on_help`; the release after it doesn't fire either). The OS cursor is shown
-in gameplay, so it can be aimed at. The panel is now 400 x 282 at 40,30 with 19-point rows, so the left column fits
+pause is gone). (Until 0.4 a left click on it toggled the picture and the OS cursor was shown in gameplay; now the
+cursor is hidden and held in play, see "0.4: pointer, selection box, MISSION OVER" below.) The panel is now 400 x 282 at 40,30 with 19-point rows, so the left column fits
 8 rows. Texts: Shift + S "180 Turn", Shift + W "Dash (Wesker only)", Shift + WASD "While aiming - Dodge" (any direction), right
-mouse "Aim (Toggle On/Off)", left mouse "While aiming - Fire", "Interact / Pick up", "Pause (Single Player Only)";
+mouse "Aim (Toggle On/Off)", left mouse "While aiming - Fire", "Interact / Pick up", "Pause" (until 0.4 "(Single Player Only)");
 mouse rows show a small mouse with that button lit. Controller: an Xbox-style outline (13 points per half,
 mirrored, smoothed with Catmull-Rom; its rim is the outline pushed out along each corner's normal, `grow`), bumpers
 and triggers, left stick top left, D-pad and right stick below, face buttons in their colours, guide, View and
@@ -504,11 +510,11 @@ checked by script: real mouse presses on the hidden back button, controller butt
 
 Menu pointer and selection box, header (UI stage 1, 2026-11-24; `input.rs`, `notice.rs`, `gfx.rs`, `window.rs`):
 - Selection box: always on a button in menus (inventory too). When the set of selectable buttons changes (a new
-  screen or dialog) it starts on the top one (then the leftmost). Drawn in the game's teal: a dark line, a soft
+  screen or dialog) it starts on the top one (then the leftmost); since 0.4 on OK where there are page arrows. Drawn in the game's teal: a dark line, a soft
   glow, a bright edge and corner brackets (`draw_selection`).
 - Pointer: always shown in menus, a triangle pointing up and left (18 points) in the menu teal, bright at the
   tip, with a bright inner edge and a dark outline (`draw_pointer`); the system
-  cursor is hidden there and shown in gameplay. The mouse moves it (SDL motion events with no button held arrive
+  cursor is hidden there (since 0.4 in gameplay too). The mouse moves it (SDL motion events with no button held arrive
   as `Input::Hover`), and so do both sticks. When it moves over a selectable button the selection box goes there;
   A / Enter always press the selected button, so there is one target.
 - Help: Select (View) or F1 holds a finger on `BtnHelp` while down. The View hold that toggled the overlay is gone.
@@ -538,6 +544,15 @@ Game font and actions bar (UI stage 2, 2026-11-24; `font.rs`, `actions.rs`, `tex
   (hash 367663e40dd6ed64, "menu font"; forgotten when deleted or overwritten). `Ui::Label` draws text with
   that texture (any replacement in `textures/load` too, since UVs are relative), with a soft dark shadow; until
   both are known it falls back to the 5 x 7 font. Nothing of the font is stored.
+- The Chinese font (both Chinese languages): cell 18 x 19, image 512 x 950, 1379 glyphs, as two 512 x 512 textures
+  (1bf4a893a5c6de2e from row 0, 0322a99c508b1037 from row 494). Sizes are given for the European font; `CHINESE_SIZES`
+  turns them into the Chinese letters' (25 is 19, the game's own size). The game uploads a half when it first draws a
+  letter from it; `font::pump` uploads a missing half with the game's `__mceTexture_createGLTexture` (0x310334) and sets
+  its filter. Its Latin letters are a third wider than the European font's: check English texts of the port in Chinese
+  too (the corner message shrinks to `CORNER_W`).
+- The port's own words (`lang.rs`: `Word`, `pick`) are in the game's five languages: the actions bar and the Match screen.
+  A unit test checks that each language has the word and that the game's font has its letters (the list in the test comes
+  from the font's table). The controls picture and the messages are still English only.
 - Actions bar (`actions.rs`): bottom left in menus (not in a match or the inventory), on the header's plate.
   Select (A / Enter) when something is selectable, Back (B / Esc) when there is a back button or Cancel, Quit
   instead on the main menu, Help (View / F1) when there is a "?" button, OK (Menu; controller only) when there is
@@ -578,6 +593,12 @@ Title and main menu logo (UI stage 5, 2026-11-25; `textures.rs`, `lyt.rs`):
   covers, at each sheet's own scale (4x with replacement files), then `TexSubImage2D` into the logo sheet
   (mipmaps follow). The title logo's corner is kept in memory only.
 
+**Since 0.3.2 no port window can join a session, except the split-screen children:** flow.rs `instead` sends every
+other window's jump to the Local Match menu (Create / Join Session) to Create Session, in `--player=N` windows and on
+other computers too. What follows about two windows, Linux against Windows and touchHLE is how it was up to 0.2.2
+(checked then); the protocol is still what the split-screen children use, and the options are still there. The port
+is designed around one PC (user, 2026-12-16).
+
 Local Match (Phase 4 milestone 4, 2026-11-20; `tools/revs-run/src/gamekit.rs`): the port has its own `GKSession`
 (adapted from the touchHLE fork's `gk_session.rs`, MPL-2.0) with the same wire protocol, so port windows can play
 each other and touchHLE. Discovery: UDP on ports 41794-41801, `touchHLE-GKSession-1<TAB>session<TAB>peer<TAB>mode<TAB>tcpport<TAB>name`
@@ -587,7 +608,7 @@ announced to this computer, the LAN broadcast address and each `--gk-peer=HOST`;
 The game's own C++ wrapper (`gkcpp::GKSessionCPPWrapper`) needed two more Foundation methods: `-[NSString
 longLongValue]` (peer IDs become 64-bit numbers; without it every peer was 0, listed as "unknown", and joining
 failed) and `+[NSMutableArray array]` / `addObject:` (the peer list for `sendData:toPeers:`). The "Local Matches
-require Bluetooth" screen is only a notice; its OK leads to Create / Join Session.
+require Bluetooth" screen is only a notice; its OK leads to Create / Join Session (since 0.4 it is skipped, flow.rs).
 
 | Option | |
 |---|---|
@@ -629,7 +650,7 @@ Training and a two-window Local Match, and played by hand (prompts, weapons, mes
 overshoot when something stops or turns), `REVS_FORCE_EVENT=N` (every step sees event N, e.g. 1 = "Examine";
 `N:F` until frame F).
 
-Full screen (2026-11-21): the game starts full screen (borderless, at the desktop's resolution) and **Alt+Enter**
+Full screen (2026-11-21; how it is done on Windows changed in 0.4, see "0.4: full screen"): the game starts full screen (borderless, at the desktop's resolution) and **Alt+Enter**
 switches between full screen and a window; the window can also be resized. The picture keeps its 3:2 shape, with
 black bars on a screen of another shape, and mouse clicks are mapped through the same rectangle (`window::fit`).
 Alt+Enter is not passed to the game as Enter. `--windowed` starts in a window; test runs (`--frames`) and Local
@@ -717,8 +738,8 @@ character the outfit hash, the starting colour (shown as the original texture) a
   number is read from the protocol object (`+0x11e8`) there and on `GetEntryNameUncode` 0x77494, which the lobby
   calls every frame.
 - Choices: yours per character, saved in `<home>/port_colors.txt` ("Chris Red" per line); a colour picked on
-  character select for any player while they keep that character; else (COM) the starting colour, or the next
-  free one in the order when an earlier player wears it on the same character. `--colors=P1:Red,P3:Teal` forces
+  character select for a COM (Local Match lobby) while they keep that character; else (COM) the starting colour, or
+  the next one in the order that nobody else in the match wears (0.4; see "Colours" under "8 players"). `--colors=P1:Red,P3:Teal` forces
   colours for tests.
 - Menus (`colorui.rs`): the lobby is told by its portrait buttons `BtnChara1P`..`4P`, each character by its
   portrait's area on the sheet (42 x 28, x / 42 = character; the button's other pictures are skipped); character
@@ -849,6 +870,17 @@ Version 0.3.2, split-screen Local Match (2026-11-28; first planned as 0.3.0):
   as player N on the join screen, or with `--split=N` by connection order (fewer pads than players: they go to the
   last players). Other players' events go to their child's stdin as text lines, `b NAME 0|1` and `a NAME VALUE`
   (SDL names); a child's `poll_events` reads them from a thread's queue. Keyboard and mouse are always player 1's.
+- A controller that drops out during the session (0.4; `split::pad_lost`, `adopt`): the port releases everything it
+  held (`Input::PadLost`, the line `lost` to a child; input.rs `release_pad`) and that player's part shows
+  "Controller disconnected. Press A to continue" under the timer (notice.rs `pad_lost`; the "?" icon covers the top left) until a controller takes the place. A press of
+  A on a controller nobody owns gives it the lowest place without one (`Input::PadBack`, `back`); that press goes to
+  nobody's game. Player 1 can go on with a key or mouse button instead (`keyboard_takes_over`); a controller's A then
+  takes their place back, after the players who have nothing to play with. The other parts hear nothing, and a spare
+  controller pulled out says nothing. Without a join screen (`--split=N`) the owners are worked out from the
+  connection order when the first one drops. In a single window it is "Control disconnected" as before, and the
+  controller's held input is released there too. On the join screen it still leaves its place (`pad_removed`).
+  Tests: `REVS_PADS`.
+- **The join screen below is gone since 0.4**: people join on the Match screen (see "One Match button").
 - Join screen: player 1 (not a child, one player), on the Local Match menu (BtnSel1-3 + BtnOption, no BtnOK) with 2
   or more controllers (since the first test by hand: on Create Session, with the keyboard as a player; see below). While it is up, presses go to it (releases still reach the game, so nothing stays held) and
   autonav waits. A joins the controller as the next player, B leaves (player 1's B, or Esc / Backspace, closes it
@@ -865,9 +897,12 @@ Version 0.3.2, split-screen Local Match (2026-11-28; first planned as 0.3.0):
   `BioVS_Protocol::SetGamePlayers` (0x75d8c, return address 0xac784) with a value from the table at 0x31f3cc indexed
   by the Number of Players choice: 2 COM → 4 places, 1 COM → 3, None → 2. A third person joining is sent "entry
   full" (message 0x18, from `PrtSetup_PeerInfo::OnRecieve`, when the first `GetGamePlayers()` places are taken).
-  In split-screen the hook makes it 4: the COM players fill the places the players leave. A match started with a
+  In split-screen the hook makes it the number of players, 4 at most (`eight::players`, never fewer than the people).
+  The COMs come after all people (`eight::at` `JOIN_COM_SLOT`; the game had COM 1-2 at places 2-3, before a 3rd
+  person). A match started with a
   place still empty is ended by the host's game as soon as the stage loads ("connection lost"), so player 1's lobby
-  OK is held (`split::blocks`, through touch.rs's claimed presses) and covered by "Waiting for players" until every
+  OK is held (`split::blocks`, through touch.rs's claimed presses) and covered by "Waiting for players" (the Match
+  screen's own "Waiting for P2" in free for all) until every
   split-screen player is connected. (`SetPlayerCnt`, 0xa9fc0, is something else.)
 - Names: `BioVS_UserData::GetMyProf_Name` (0x9d1e8): the profile name is a C string at UserData +0x412 (at most 10
   characters; UserData is static at 0x38f56c, `JoinPlayerCnt` at +0x410). For player N > 1 (split-screen or
@@ -880,7 +915,7 @@ Version 0.3.2, split-screen Local Match (2026-11-28; first planned as 0.3.0):
   for peers it doesn't know itself; and colours passed on in the `Colors` frame, `colors1<TAB>r<player><TAB>...`
   for colours a window heard from that player's own window (never passed on again, so an old colour can't come
   back; older versions skip "r1" as not a number). A player with no saved colour for a character gets the first one
-  no earlier player wears, like a COM, so split-screen players don't all wear the default.
+  the people before them don't wear, so split-screen players don't all wear the default.
 - Lobby colour balls only on taken places: an empty place keeps its hidden portrait button, but its "P1".."P4"
   picture (`Img<N>P`) isn't drawn.
 - Checked by script (simulated controllers): the join screen, 3 players from it to the lobby (1 COM), leaving back
@@ -933,7 +968,7 @@ After the first test by hand (2026-12-03):
 After the second test by hand (2026-12-03):
 - The join screen opens after Create Session's OK, in the lobby. `SetGamePlayers` (0x75d8c, from
   `BioVS_LocalConnect::Connect`) stores the places at `BioVS_Protocol` +0x154c; the game asks 2 + COM. The hook gives
-  4 places and opens the join screen for 4 - COM players (Start waits for all of them). A join screen from
+  the number of players (4 at most) and opens the join screen for 4 - COM players (Start waits for all of them). A join screen from
   `--split=N` never opens; there autonav still sets the COM players.
 - The keyboard is player 1 from the start when `notice::scheme` is Keyboard as the screen opens.
 - `split::removed` (lyt.rs walk): player 1's `BtnBng2P`..`4P` (kick, "BANG") are disabled with their pictures
@@ -1010,8 +1045,490 @@ After the third test by hand (2026-12-03):
 |---|---|
 | `--split=N` | split-screen with N players (2-4) at start, no join screen; with `--gk-auto=host` the host side runs by itself |
 | `REVS_FAKE_PADS=N` | N controllers counted as connected; on the join screen keys 1-N are controller 1-N's A |
+| `REVS_PADS=F:N:EVENT;...` | from presented frame F simulated controller N (1-`REVS_FAKE_PADS`; a higher number: one plugged in later) sends EVENT through the real events' path: `a+` / `a-` (a button down / up, SDL names), `leftx=0.9` (an axis), `drop` (unplugged) |
 | `REVS_AUTOREADY=1` | autonav goes on in the lobby: OK whenever it shows (guests ready; the host starts 180 frames after every split-screen player is connected), and on the results after a match |
+| `REVS_TEAM=1` / `2` | autonav picks Team / Free For All first: the host's Create Session (BtnSel1, then BtnSel`N`), Training's team screen (`2` = Team) |
+| `REVS_EIGHT_SCORES=1` | 8 players: every `_AddScore` (whose handler, points, acting player, caller) and every bot score a guest passed to the host |
 | `REVS_BTNLOG=1` / `2` | each new screen's buttons; `2` also every button's pictures and every image, every 50 frames |
 | `REVS_GKLOG=1` / `2` | every GKSession data message (first 48 bytes; `2`: all of it); a repeated identical send is one line |
 | `REVS_WINDOW=WxH` | the window's size (split-screen layouts at a given size) |
 | `REVS_LASER=Green` | this laser colour, not saved (tests); `REVS_LASERLOG=1` logs each match's beam and the dot's texture copies |
+
+## 0.4: pointer, selection box, MISSION OVER
+
+- **Pointer** (window.rs `hold_pointer`, `show_cursor`; decided at the end of `input::pump`): in gameplay the system's
+  pointer is hidden and held in the window (`SDL_SetWindowMouseGrab`: Windows' `ClipCursor` on the client area),
+  aiming or not. Anything else lets it go in the same pass: the pause dialog, the inventory, MISSION OVER, the results,
+  the window losing the focus (SDL drops the clip then too), closing. In split-screen it is held only while player 1
+  plays with the keyboard (`split::keyboard_plays`); otherwise only hidden over the window. Each change prints
+  `pointer: held (..)` / `let go (..)`. A window that is never shown (`--hidden`, a split child) never touches the
+  desktop's pointer: it only prints, with `[hidden window: not done]`. `--key=F1-F2:Focus Lost` makes a scripted run
+  behave as if the window had lost the focus. The "?" icon stays as a picture over its F1 / View prompt.
+- **Screens** (input.rs): `Screen::Over` is the match picture (a scoreboard root) with the game's input off, not
+  paused and no dialog (`BtnOK` / `BtnYes` / `BtnNo` / `SlBtnYes`): before "Mission start" and from MISSION OVER until
+  the picture goes. Nothing is drawn (box, pointer, actions bar) and presses do nothing. The HUD's own buttons
+  (`hud`: `BtnPause`, the weapon icon, `ActBtn_*`) are never selectable in menus: while the pause dialog opened the box
+  sat on the pause button for 2 frames.
+- **OK first** (`paged`): screens with `BtnPrev`, `BtnNext` and `BtnOK` (Total Results, Player Kills, character select,
+  stage select) open with the box on OK. Turning a page keeps it on the arrow, so
+  repeated presses go on turning. On the results (a paged screen after a match) every button goes for the fade
+  between two pages (about 9 steps), so the arrow is remembered (`page_arrow`) until the match, the lobby or another
+  screen; a page without it puts the box on OK (`page_start`). A / Enter and Start do nothing during that fade, nor
+  for the first second after the results open (`RESULTS_HOLD`; not again on each page). autonav taps by touch, so the hold
+  doesn't stop test runs.
+- **Training's setup** has the lobby's portrait buttons but no colours: no "Color" on its actions bar, and character
+  select for a COM there shows no colour or laser bars (colorui.rs `Screen::Setup`, `training`).
+
+- **Box and bar with their screen** (gfx.rs `Overlay`, lyt.rs `take_drawn`): input.rs works from the buttons of the
+  last *complete* frame, up to 2 game steps (0.1 s) older than the picture being presented. So after the inventory or
+  the pause dialog closed, the box, pointer, badges and actions bar stayed on 2 pictures of the match, and the "?" icon
+  on the inventory's first one. `present` now knows the root layouts drawn into its own picture: the inventory's parts
+  show only with `Sub_lytAC` on it (enabled), a menu's only if the scoreboard isn't there or was already there when
+  they were made (a dialog over the match), gameplay's "?" icon and prompts only with the scoreboard and no inventory.
+  In-between frames go the same way. Between two menus the box can still be 2 steps late.
+- **Back arrow flash**: a press on `BtnBack` turns its pictures on again; a layout already walked this frame was not
+  looked at again, so the hidden arrow showed for one step. `on_draw` now hides it at every draw.
+- **Bluetooth notice** (flow.rs `BLUETOOTH_NOTICE`, -9): the first Local Match of a save. The main menu's
+  `TestCondition` (0x91350) asks `BioVS_UserData::IsSelectedLocalMatch` (+0xd, `savevs7.dat` offset 27), and if not set
+  it sets and saves it, then takes the jump to the notice. The port sends that jump where the notice's OK goes.
+- **Unknown options** are printed at the start ("unknown option, ignored"): zsh passes `$KEYS` as one argument, so a
+  loop-made list of `--key=` options reached the port as one that starts with a space, and was ignored in silence.
+  That was the Mac test's "Enter and clicks do nothing on the results". In zsh use `${=KEYS}`, or an `sh` script.
+
+## 0.4: help window, focus pause, safe answers, menus by mouse and stick (2026-12-17)
+
+The game designer's six small items before 0.4 (`out/plans/design-review-2026-12-16.md`, section A).
+
+- **Computer players' colours** (eight.rs `PL_SET_CH`): `GM_CtrlMain_Player::Set_ChEntry` gets your character in r2
+  (game number: 9 for Wesker); both callers pass r3 = 0, and the port read r3. So every window took its own player for
+  Chris, and players 5-8 avoided Chris's saved colour instead of yours: in the user's playtest P1 Wesker and P5 Jill were
+  both Red. Seen with `REVS_TWINLOG=1` (`colors: your character N`, `twins: ... worn [...]`).
+- **Help windows** (input.rs `help_window`, `auto_help`): the window with "Auto Help Off" (`BtnAH`) toggles one flag,
+  `BioVS_UserData` +0xb (`SetAutoHelp` 0x9d044 from `BioVS_Hdl_Help::OnAction`; byte 28 of `savevs7.dat`: 1 on a new
+  save, 0 after the button), so the old box on it made Enter switch off every later help window. A Help window the game
+  opens by itself (none of ours or the mouse's presses on "?" in the last 2 s) now has no box: A / Enter press its
+  back button (the actions bar says "Close"), any direction puts the box on the button. One opened with F1 / View or "?"
+  works as before.
+- **Focus pause** (input.rs `can_pause`, `pause_step`): the window losing the focus during play (gameplay or the
+  inventory) in Single Player taps the back button (the inventory closes) and then the pause button, every 0.3 s for at
+  most 10 s, until the pause dialog is up. Nothing before "Mission start", from MISSION OVER on, with the dialog up, in
+  split-screen (there it is the pause for everyone, below) or a Local Match. A match that starts while the window has no focus is not paused.
+  Prints `focus lost in play: pausing` / `paused`. Hidden runs count as focused: test with `--key=F1-F2:Focus Lost`.
+- **Safe answer first** (input.rs `safe_start`): the pause dialog ("End the mission...?": `PAUSED` set and play within the
+  last 30 frames; its screen has no scoreboard behind it), "Quit Training?" (Training's setup within the last 30 frames:
+  it isn't drawn under its dialog) and "Delete all saved data?" (the main menu within the last 30 frames) open with the box
+  on Cancel (`BtnNo`). The user's exception to "the first option". Reset Data deletes as soon as Yes is chosen: the game
+  asks nothing else and goes back to the title. So does player 1's "You will leave your current game session. Continue?"
+  (Back in the Local Match lobby): known by its jump (flow.rs `leave_question`, id -288, the dialog opening within 40
+  steps), because the lobby stays the current id under it. Its Yes ends the session for everyone at once. Players 2-4
+  have no Back in the lobby, so they never get their own question. Rematch, pick up and the online questions start as before.
+- **Menus** (input.rs): the right mouse button goes back like Esc (not on the main menu; held since the screen before it
+  does nothing until released, `right_stale`, which also keeps a right click that closed the inventory from aiming). The
+  pointer is drawn only after the mouse moves or clicks (or the right stick moves it) and goes at the next key, button or
+  left-stick tilt (`pointer_shown`). The left stick moves the selection box like the D-pad, with its repeat (`stick_dir`:
+  tilt 0.5, diagonals near 45 degrees); only the right stick moves the pointer.
+- **Launcher** (`tools/release/recomplauncher.json`): Screen (Full screen / Window: `--windowed`), Frames per second (60 /
+  40 / 20: `--fps`), Picture sharpness (Automatic / 1x / 2x / 4x: `--scale`). The first choice of each is today's start.
+  `--fps` reaches split-screen parts already; a `--scale` asked for now caps theirs too (`gfx::SCALE_ASKED`).
+- Test aids: `REVS_CHAR=N[,N2...]` (autonav: Training's setup, or the host's lobby with `--gk-auto=host`: your portrait,
+  Next N times from the character shown, OK; one number per match), `--key=F:Move:X,Y` (the mouse moves there).
+
+## 0.4: full screen that can be recorded
+
+Windows' "desktop" full screen of SDL (a GL window that covers the screen exactly) was shown by the driver directly,
+past Windows' compositor, so recorders got almost no new pictures. Measured on 2026-12-15 (RTX 3060 Ti, 1920x1080,
+Windows 11) with a moving bar drawn over the title and repeated `CopyFromScreen` grabs: 38 grabs in 2.3 s gave 1
+picture; with a borderless window one pixel taller than the screen (its top row above it), 33 grabs in 1.9 s gave 33.
+So on Windows `toggle_fullscreen` (the start too) makes that window; the same cause and fix as the RE4 port. The
+drawable size the rest of the port sees leaves the extra row out, and the mouse's points are moved down by it
+(`picture`). Linux and macOS keep SDL's full screen. Test runs with `--frames` always start in a window.
+
+**Snipping Tool stayed under it (user, 2026-12-20):** "The game seems to be on top so I could not get anything shown"
+(Snipping Tool, full screen). RE4 and RE:D have the same window but are on SDL3, which gives a borderless window the
+style `WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX` (the frame is hidden in `WM_NCCALCSIZE`): its hint
+`SDL_BORDERLESS_WINDOWED_STYLE` is on by default. SDL2 (2.26.4 here) has the same hint off by default and made a bare
+`WS_POPUP`, the kind of window Windows takes for a full screen program. `window.rs` now sets the hint. Read back on a
+hidden window (temporary code, 2026-12-20): full screen without the hint style 0x86020000 / ex 0x10, with it 0x86ca0000 /
+ex 0x110; in both the window is (0,-1)-(1920,1080) and its client area the whole of it (1920 x 1081: no title bar or
+edges drawn); Alt+Enter gives the framed 960 x 640 window back and full screen again the same style. Whether Snipping
+Tool, Game Bar and OBS now show over it was not tried here (no visible runs): the user tries it.
+
+## 8 players (0.4.2)
+
+A match can have 2-8 players (the Players control on Training's setup, kept in `<home>/port_players.txt`;
+`--players=N` for one run; 4 is the game's own). The game
+keeps its per-player data in blocks of 4 with the next field right after, and many messages carry a player in 2 bits.
+The port moves the blocks to room for 8 with code patches made at `recompile`, and does the rest in runtime hooks.
+Matches with 4 players behave as before.
+
+### How it works
+
+- **Code patches** (`tools/revs-analyze/src/patches.rs`, list in `eight.rs` `patches()`): 924, always applied,
+  whatever the player count. Each changes one instruction's C line and must match exactly once, or `recompile`
+  stops. Kinds: `Const` (a constant: offset, size, bound), `Ea` (a number added to the address an instruction reads
+  or writes), `At` (the runner's `rc_at` is called before the instruction and may change registers), `Field` (a
+  2-bit player read, `& 0x3`, goes through the runner's `rc_field`; `wide` makes the mask 0x7), `Players` (a
+  constant that is the player count becomes `rc_players(c) - less`, read when it runs). So one build serves every
+  count: the number is read at run time and can change between matches (`eight::players()`; 4 when the game code has no patches, see
+  `LAYOUT_MARK`). Game code from an older setup has the wrong ABI and refuses to load ("set up the game again").
+- **Protocol records**: `BioVS_Protocol`'s per-player records (0x98 bytes), words and names (16 bytes) move to the end
+  of a larger network delegate (0x45a0 -> 0x4b10 bytes), with room for 8. Players 4-7's event handlers, and the score
+  and menace arrays, live in fixed guest memory at `STATICS` (0x680000, between the game image and libgcc); the
+  runner points the game's pointer slots there and clears 4-7 when the game clears player 3.
+- **Boxes** (`GM_CtrlMain_ObjBox`, `Get_UseBoxId`): players 0-7, Ganados 8-10, one more character 11, fixtures
+  12-55, bullets 56-65 (room for 70; the game had 46). The ObjBox tables start after a guard word set to 0
+  (`OBJBOX_GUARD`), so the game's reads at box -1 find "no object". Box numbers the game keeps as plain numbers
+  ("box 1-3", fixture index + 8, the handlers' +0x24 / bullets' +0x10) are moved by `BOX_RANGES`.
+- **Fixtures and traps**: the fixture table grows from 28 to 44 (`FIXTURES`). The stage keeps 0-11, and each player
+  gets 4 trap places at the end (players 1-4 at 28-43, 5-8 at 12-27). A mine keeps its owner in its state (players
+  1-4 only), so players 5-8's mines run as owner 0 (the host) and the runner answers the true owner by the mine's
+  place (`MINE_*` `At` patches, `GetOwner`).
+- **Melee** (melee8.rs): the prompt on a player who is down tries the other players' handlers 0, 1 and 2 one by one
+  (`GM_CtrlMain_Player::_Check_ObjTouch`). At the test of the last one the runner goes through handlers 3-6 too
+  (down, in sight, in your character's reach: the game's own two tests) and puts the one found in its place, so the
+  prompt, the attack and the hit are the game's. Your melee on a staggered Ganado goes at box Ganado + 8
+  (`BOX_RANGES`).
+- **Creatures** (`_AddMenacePoint` 0x12f0fc): each player's (each team's) menace points bring a Creature at 5000, with
+  +2000 points; the sum took players 1-4 only, so COM 4-7 never got there. The runner adds theirs (`MENACE_SUM`).
+- **Creature places** (enemies.rs): a call reaches the other windows as `GM_CtrlMain_Enemy::SummonBoss(ctrl, i)`, `i` the
+  caller's number among the window's other players. The enemy object has 3 places (state at +0x38 + 0x1c * place),
+  each tied to one of its 3 enemies, so a call by players 5-8 (3-6) was dropped or wrote past them and no Creature
+  came. The runner gives it a free place, else one whose Creature is in the field (it grows stronger), and
+  `GetRPCPlayerNo`, when `_SummonBoss` asks about a place, answers who called.
+- **Plagas** (`Equip::Init(13, 7, 10)`, 0x1535e8): what comes out of an enemy's head is an object per box, and the game
+  makes 7 (4 players, 3 enemies: boxes 4-6). With the enemies at boxes 8-10 the first plaga to come out was past the
+  end of the list: `GM_ObjBase::Entry` called 0 and the game closed, whatever the player count (0.4 only: the original
+  has the right number). 11 are made now (`PLAGAS_OLD`). Chance decides who carries one, so most matches had none.
+- **Who killed you** (the character's +0x4fc): a player (0-7), or a Ganado's box (8-10). When the time of a player who
+  is down runs out, a `PrtDamage` is sent on its own to whoever downed them: the attacker is noted where it is packed
+  (`MSG_DAMAGE_ATTACKER_PACKS`, msg8.rs `own_attacker`), as its 2 bits can't hold players 5-8. The same when
+  a computer player finishes off player 1 while down.
+- **Grenades and other blasts**: whose a grenade is comes from two tables with 4 players (`PeerToOwner` 0xec938,
+  `OwnerToPeer` 0xec920): player 5's were nobody's, 6-8's players 1-3's; eight.rs answers for 5-8. A blast is sent
+  as the window's own player with its owner + 1 in 3 bits (player 8's lost): the owner is noted at `Set_RangeDamage`
+  (msg8.rs `blast_owner`) and used where the Damage it answers with is read; between windows it is the tag's third byte.
+- **Hits between a guest and the host's bots** (Local Match, split-screen): a guest sends its Attack or Damage for a
+  computer player inside a `BioVS_PrtAiData` (type 2: the player in a whole byte, the length, then the message, whose
+  own players still have 2 bits). The tag tells about the message inside (msg8.rs `inside`); before, a guest's hits
+  on players 5-8 named 1-4 and did nothing, and a guest hit by player 7 or 8 also gave the points and the kill to
+  player 3 or 4. A guest already sends the points it counts for a bot (`Frame::Score`), so the host skips the same
+  points when its bot reads that Damage (`reading_guest_damage`).
+- **Bots 5-8's models**: `GM_CtrlMain_Data` has no free slots, so the bots get a second one (`eight.rs`
+  `load_bots`): the game's constructor, then the game's own `Create_ChRPC(bot data, 3..6)` right after its
+  `Create_ChRPC(.., 2)`. It mirrors the game's `Term_Extra` and is ended and made again each match. `Get_ChUseMdl`
+  gives boxes 4-7 the bot data's tables.
+- **The Match screen** (matchscr.rs), on Training's setup: the game's list (`Sub_lytCMPLInfo`) isn't
+  drawn and the port draws its rows right after the game's layout, into the game's picture (gfx.rs `draw_in_game`), so
+  fades and dialogs cover them. The game's buttons stay and work: a press on a row goes to the game's button for it,
+  rows 5-8 to row 4's (`TRA_CHARS` keeps COM 4-7's characters). lyt.rs `buttons` lists them where they are drawn.
+  The number changes at run time: `set_players`, then the setup's own `updateState` enters its COMs again. What is
+  made once (the network handlers, the label and rank pictures) is therefore always made for 8. The game uploads its
+  label sheet when it first draws from it: its list is drawn once with the colour mask off. The faces are the port's
+  own copy of `2d_mychara_00.mct` (textures.rs `want_faces`), loaded on the main menu. Local Match bots get
+  the host's records (the game's random pick in `initJoinRPC`).
+- **The Match screen in the Local Match lobby** (matchscr.rs `in_lobby`): P1-P4's names, characters and OK
+  marks are read from the game's list, P5-P8 from the host's records. The game tells its guests nothing of P5-P8 before
+  the match, so player 1's window sends them, with the number, which places are COMs and each person's device
+  (`Frame::Lobby`, type 12, on a change and every second); guests send their device. A COM is a place whose peer ID is
+  the negative of its number. Only your own row (for player 1 also
+  the stage and the COMs' rows) can be selected; `step_over` takes the box past the rest. Player 1's foot shows OK or "Waiting for P2, P3"; a ready guest's
+  shows the waiting line with the game's `BtnCnclNP`, drawn and pressed there. The game's own check before OK
+  (`IsAllOK`, 0xaa74c) reads player 2's mark only, so the port also asks for everyone else's, and takes clicks on the
+  plate over the game's hidden OK. The title is "Match" instead of the session's name. `initJoinRPC` runs again after the stage screen and on OK and drew new random characters each time: the
+  COMs keep the ones from the Match screen (eight.rs `LOBBY_CHARS`).
+  A COM's row opens character select: the game only opens it for your own portrait (`LocSetUp_H::OnAction` 0xa5f94
+  compares it with `GetMyIdx`), so the press goes to player 1's button, `PRESSED_COM` keeps whose it was, and the three
+  calls of `BioVS_Hdl_SelectChar` that read and set your character (0xc2854, 0xc3294, 0xc32dc) get that COM's in
+  `LOBBY_CHARS` instead (`lobby_com_select`). The colour bar there and LB / RB on the row are the COM's too
+  (colorui.rs `set_lobby_edit`, matchscr.rs `colour_row`); the laser bar isn't shown.
+- **The number in the Local Match lobby** (matchscr.rs `number_in_lobby`, player 1's window, between rounds): the places
+  (`SetGamePlayers`, 4 at most), the places past it emptied (`SetEntryPeerID` with peer ID 0; `RemoveEntry` would make
+  the place a COM again here), `initJoinRPC` again (its 60 s limit, state and the people's flags are kept) and the game's
+  `ChangeEntry` message (type 4: all four places) for the guests. They take the number and P5-P8 from `Frame::Lobby` and
+  set their own places (`guest_places`). Team: always 4. In the lobby the setup's `updateState` is never called.
+  From player 1's start on (a finger, Start, Enter, A or the mouse, going down on its OK while OK can be pressed) the
+  number stays and the bar is read only (`starting`): live again when that finger comes up off OK, when the lobby is gone,
+  or when OK is live again after 1.5 s (the start was cancelled). A change in the same step as Start had the match with
+  the new number but the lobby's last pictures with the old rows.
+- **A page pressed as the split-screen starts** (flow.rs `SETUP_PAGES`): A on the stage or a character in the same moment as Start
+  opened that page under "Starting split-screen...", where the walk into the session finds no way on. Its jump goes to the
+  main menu now, which is on the way.
+- **One Match button** (flow.rs, split.rs, autonav.rs): the main menu's Local Match button (-10) leads to Training's setup
+  (-268), Single Player's to Coin Shoot (-258). Alone, the match is the game's Training. `split::Join` is the joining:
+  `pad_before` sees every controller press there first (`pressed`: A joins, B leaves, player 1's goes on). Player 1's OK
+  with people joined (`begin`): `autonav::Mode::Split` walks Back, Match, Create Session, OK under a kept picture of the
+  screen (gfx.rs `kept`) into the session's lobby, 6 s; `Mode::Unsplit` is the way back (`going_back`; also `cancel`, after
+  30 s, and when everyone else's program closed). flow.rs sends -10 to Create Session (-283) instead while `going_out`.
+  During a walk only the mouse's finger reaches the game (`touch::claimed`), so the walk's slide to Yes uses it
+  (`input::slide_with`; until 2026-12-20 it used the stick's and the picture stayed dark when everyone else's program had
+  closed). Three tries of 2 s, or 12 s for the whole way back; then `split::by_hand`: the window shows the game again and
+  player 1 answers the question.
+  Create Session has no `BtnSel2` in Team. eight.rs `to_session` / `to_alone` carry stage, type, people and characters
+  between COMMON +0x3f0.. (Training) and UserData +0x40e.. (Local Match, read when -10 is pressed). Create Session sets 2
+  people for Team (0xa2e68): `SET_JOIN_PEOPLE` makes it as many as joined. A child takes no presses before its lobby.
+- **Match Type and Team** (matchscr.rs): `set_type` calls `SetTraTeam` (0x8fda0); then `updateState` as for the number.
+  `TEAMS` (A / B of P1-P4, kept while the program runs) is written to COMMON +0x3f5.. or, by player 1's window, to
+  LocalConnect +0xb1.. with +0xb5 = 1 ("teams changed", which the game sends its guests). Two marks swap (`marked`), as in
+  the game. `Grid` is the rows' places and neighbours, free for all or teams. The marks come before the rows in the button
+  list: the first button under a point counts.
+- **Its fade**: before "Go back?" and after Cancel the game fades its list (`Sub_lytCMPLInfo`, alpha +0x4c) out and in over
+  4 steps. Everything drawn here takes that value (`View.solid`): rows, plates, the plate under the stage (`GrpStage`,
+  which the game leaves as it is), the selection box and the actions bar (gfx.rs `Overlay.fades`, read when the picture is
+  shown). The buttons are off meanwhile: the box's place is `held_box`, the bar's
+  words `MatchBar` (input.rs; kept at most 8 steps after the fade, forgotten on the main menu and in a match). Alone
+  there is no fade: Back goes straight to the main menu. On the way out the rows stay as they were (`going_out`): the game
+  clears the ready marks as the match begins, and takes player 1's OK away at once (drawn here, fading). In a guest's part
+  the game fades only `GrpStage`: its value is taken there. "Beginning mission" is titled Match too (flow.rs `beginning`).
+- **Its name** is the game's "Local Match" (text 89, every language): the screen's title (`match_text`) and the main
+  menu's button, which keeps the game's own text. The code still calls it the Match screen.
+- **Colour balls alone** (`training`): each row's ball is what the match will paint (recolor.rs `match_balls`: the rows'
+  characters in place of the lobby's for the moment, `colour_in` as for a match). Training's players 5-8 had no record,
+  so eight.rs took them for Chris (record 0): the results showed Chris's face and twins.rs's colour rule counted Chris
+  for them, so colours could repeat. Now `load_bots` and `own_char` take the setup's rows (`tra_char`) in Training.
+- **End mission alone** (pause8.rs `alone`): the game's own pause dialog's Yes made `Frame_Pause` (0x65ecc) answer 0;
+  `GM_Task_Mis_Main::Frame` then calls `Start_GmCtrl(5)` and jumps to task 39 (from 0x169038), and the title's script
+  opens by itself (no `JumpNext`) at the old Single Player page (`BtnSel1` Training, `BtnSel2` Coin Shoot, `BtnBack`,
+  `BtnOption`), where Back jumps 65536 ("back" in the script) from 61, which runs the same script again: the same page.
+  In Training the port calls `Frame_Pause` itself, and a 0 becomes "End match" (the match's own end, no
+  `OnGameOver`, the results' OK behind "Returning to the Local Match screen...", 65535 = the setup). The question says
+  so (tweaks.rs `own_text`: text 393 with "Local Match", Japanese as the game's). Whatever still opens that old page:
+  flow.rs `from_single_page` (Back: the main menu; Training: the Local Match screen).
+- **Coin Shoot's way back** (flow.rs, 2026-12-20): its results' OK jumps 65536 ("back" in the script) from 61, and
+  Yes on its pause's quit question jumps to task 39 (from 0x169038, as Training did); both ended on the old Single
+  Player page. The OK now jumps to the main menu (after task 26 with VS mode 3, Coin Shoot's). After task 39 the title's
+  script opens that page by itself (no `JumpNext`; VS mode 0-2 written at the jump and the script position at manager
+  +0x56c changed nothing): alone in Coin Shoot or Training, from that jump to the next nothing of the game's screens is
+  drawn (`lyt::DRAW` skipped, no bar, no box: black), and autonav.rs presses the page's Back as soon as it takes
+  presses (~0.5 s), which `from_single_page` turns into the main menu. Both ways the box is on Coin Shoot again. If the
+  page doesn't come in 10 s it is shown as it is. **Found on the way:** Esc on that page still looped: its Back, Help
+  and Option go as the page starts to leave, so at the jump `single_page` didn't know it. The page is now noted every
+  pass (`flow::pass`) and remembered until the next jump.
+- **Page keys and the bars** (input.rs `page_screen`, actions.rs `Act::Page`; mock `out/mocks/bars-results`, approved
+  2026-12-20): on stage select, on character select with the box off its colour bars, and on the results, Q / E press
+  the bumpers' touch points (`MENU`), where the page arrows are, as LB / RB do. The bar ends with "Q / E Page" /
+  "LB RB Page" there (en Page, fr Page, es Página, zh 换页 / 換頁). On a colour bar Q / E stay the colour ("Color").
+  The results' bar is Select and Page only: with Help and OK as well it reached OK (x 160) in Spanish and Chinese,
+  and lyt.rs would have pushed OK into the page counter; F1 / View and Start still work there.
+- **Results with 2-3 players** (rows8.rs `fewer`, `centred_shift`, option B of the same mock): the frame stays and
+  the rows left (and the lines between them) move down so they sit in its middle (y 149.5; Total Results first row's
+  middle 86, step 42; Player Kills 102, step 48, one row fewer than players), moved only while the page is drawn:
+  `before_draw` moves them before lyt.rs notes the page (it notes a root once a frame, and colorui.rs puts the
+  balls where the faces were noted, the last place counting), `after_draw` puts them back. Every part of a
+  split-screen draws its own. 4 and 8 players unchanged.
+- **Coin Shoot's player 2** (flow.rs `CLOSE_CONNECTION`, 2026-12-20): Match screen, Esc, then Coin Shoot started
+  with a player 2. Opening the Match screen opens a Training session (`ConnectTraining`); Esc there is the port's
+  jump to the main menu ("Quit Training?" skipped), so the game's close never ran: `BioVS_LocalConnect` (0x391b88)
+  still had the session at Coin Shoot's match start (+4 made, its places, "VERSUS"; `BioVS_CommonData` identical).
+  `BioVS_LocalConnect::Close()` (0xaac18) is now called where the port leaves the Match screen for the main menu,
+  and again when Coin Shoot opens. The Match screen keeps its number (its own file) and connects again when opened.
+- **OK above the bar from the first picture** (lyt.rs `select_ok`, `coin_stage`, 2026-12-20): lyt.rs moved a button
+  up only once the actions bar reached it (`clear_bar`); a page's first picture still had the last screen's bar, so
+  OK showed at the game's y 280 for a picture and then jumped to 252 (and on the Match screen's stage page it jumped
+  on a scheme change: the English keyboard bar ends at x 156). Stage and character select (both modes) now put OK at
+  252 on their first picture, every language and scheme. The results keep theirs (their bar ends at x 121 at most).
+  `clear_bar` stays as the fallback for other screens.
+- **Coin Shoot's stage select** (layout C, approved 2026-12-20, `build/p45/runs/choice_C.png`): its OK was raised
+  onto the "1 / 3" (y 262-284). OK is centred at 252 like the Match screen's; the number is hidden and drawn by
+  `stage_number` (72 x 14, y 66) between the stage's name and the records, which make room: the name and its plate up
+  10 (plate 37-65, under the title bar), the records up 3 (81-250). The game's own 22-high counter does not fit
+  there. Its bar is the mock's: no Help (F1 / View still open it).
+  `stage_page()` is noted after the `ImgChara` check: character select has the same page parts, and counting it as
+  stage select took Help off its bar.
+- **Match screen help** (`help_ui`): the port's page on F1 / View; the game's own "?" is left out there.
+- **Stage select's page number** (`stage_number`): the game has it on OK; hidden and drawn above it.
+- **COM names**: the game names its COMs `Get_Game(0x156 + i)` in `BioVS_Protocol::EntryAI`, and has no text past
+  "COM 3" (0x159 is "Training"). The `ENTRY_AI` hook gives peers 4-7 the game's form with the number continued
+  (`com_name`: "COM 4", "COM4", "IA 4"), numbered after the people: 2 people P3-P8 = COM 1-6, 4 people P5-P8 = COM 1-4.
+- **Screens with 8 rows** (rows8.rs; lyt.rs `score_row`): the HUD score list, Total Results, Player Kills,
+  and the loading screen (`BioVS_Hdl_LocLoad`: its OnRender never runs, so it is marked from
+  OnFrame). Before the screen is drawn the game's 4 rows move to their places among 8 tighter rows; after it, row 4's
+  parts are drawn again for players 5-8, then put back. With 2-3 players the missing rows are hidden. Team matches
+  and plain 4 are left alone. "P5".."P8", "6th".."8th" and the "5P".."8P" marks over characters are made at texture
+  upload (textures.rs).
+- **Colours**: every computer player wears its character's own colour or the next one in the order that nobody else in
+  the match wears, whatever the character (10 colours, 8 players). People first (their window decides: picked, or for
+  one who never picked, the first the people before them don't wear; of two people in one colour the later goes on to the next free one, and LB / RB pass over colours others wear), then COMs with a colour
+  picked in the lobby (P3-P8; kept per character until the session ends (split.rs `end` forgets them and the people's colours), sent to the other windows with player 1's colours; it
+  moves on if a person comes to wear it), then the other COMs in player order (recolor.rs `colour_in`; bots 5-8 are
+  painted by twins.rs `twin_colour`, which asks `picked_more` first, then goes around `recolor::worn`), painted at upload. The characters come from the lobby's portraits and, from the match's
+  entry, from the game's own calls (eight.rs `note_chars` -> `recolor::set_match`; Training has no lobby portraits,
+  so until 0.4 its COMs 1-3 all wore the default). All of it is data every window has, so they agree. Comparing
+  colour numbers is enough: the characters' own outfits are Green, Blue and Black in `tools/colors.json` and their
+  balls show that. A new session or a match alone drops the last session's colours (`forget_others`). Only if a bot's model failed to load does it borrow a COM's model and get a recoloured
+  copy of its outfit at bind time.
+- **Messages**: a message the game delivers to itself notes its true sender (`MSG_DELIVER*`); the receivers'
+  2-bit reads (`Field` patches) get the true player (msg8.rs). Send masks that leave out "player & 3" are fixed for
+  senders 5-8 (`fix_send_mask`).
+- **Local Match** (5-8 players; 2-3 stay 4, since a guest can't know the count): new GameKit frames (gamekit.rs),
+  which touchHLE skips:
+
+  | Frame | |
+  |---|---|
+  | `Tag` (8) | 3 bytes before a Data frame whose sender, Attack target or Damage attacker is player 5-8 |
+  | `Players8` (9) | the host's records of players 5-8, sent before `LoadData` (unrolled for 4); the guest writes them in |
+  | `Relay` (10) | a guest is connected to the host only: a message for another guest goes through the host |
+  | `Score` (11) | a guest's points for a bot go to the host (`ADD_SCORE`, `add_bot_score`); a bot's score changes in the host's window only |
+  | `Pause` (13) | the pause for everyone (pause8.rs) |
+
+  The game credits a hit in the victim's window and sends whole scores, so without `Score` several windows wrote
+  the same bot's score.
+- **Team** matches are played by 4 whatever `--players` (`TEAM_BATTLE`, `update_team`): the game's teams are pairs
+  (`GetTeamMate` finds one mate among players 1-4). The session's teams (`BioVS_LocalConnect` +0xb1..) go into the
+  records' team bytes in `LocalConnect::StartGame` / `Frame`; players 2-4's through a loop the first patch list had
+  missed (found by a free-for-all watch run): their bytes went to the old records, so COMs kept `EntryAI`'s 2 and 3
+  and team B's total stayed 0 (fixed in 0.4, 5 `Ea` sites).
+- **Languages** (`REVS_LANG` 0-1 English, 2 French, 3 Spanish, 4-5 Chinese). For COM 4+ the game reads text
+  0x156 + i past its 3 COM names and copies it into a 0x40-byte stack buffer before `EntryAI`; Spanish's long texts
+  there smashed the stack (Training with 8 players stopped). `com_text_id` (at `Get_Game`'s entry) has them read
+  COM 1's text; `ENTRY_AI` then names them. The score-label sheet is one texture per language ("P1", "J1", "1人"):
+  textures.rs `LABEL_SHEETS` makes "P5".."P8" / "J5".. / "5人".. on each.
+- **Leaving screens**: the game keeps drawing a screen for ~25 frames as it leaves (a Local Match guest's lobby under
+  "Beginning mission", Training's setup after OK) with its layout root disabled (+0x50 = 0). lyt.rs doesn't list the
+  buttons of a disabled root, so the selection box and the lobby's colour balls go with the screen.
+- **Game Center**: `BioVS_GCLite::AddSendScore` (0x1ce14c, net.rs `GCLITE_ADD_SCORE`) queues nothing. A person who
+  scored otherwise went to the Game Center upload after the results, failed, and got "Wi-Fi Connection Error"
+  (with any player count).
+
+### When the game crashes (crash.rs)
+
+Always on, no switch. A call to an address that is no function (`rc_miss`) is reported where it happens: the game
+functions by name (the r7 / lr chain), the registers, the class of the object in r0, and the last 40 events (`note`:
+match start, enemies that enter, Creatures, plagas, traps, mines, blasts, grenades, melee hits, kills, screens, focus).
+The `lr 0x13c14` in older logs is `main`'s: each host call on the way out puts lr back, so it was never the caller. A
+Rust panic and, on Windows, a fault nobody handled print the same events. All of it is in the console log (lines
+"crash:") and in `port_crash.txt` in the save folder (the last one only).
+
+### The game's paused flag in a split-screen match (checked 2026-12-19/20, for the pause for everyone)
+
+`GM_CtrlParam::Pause(bool)` (0x1551dc, static object 0x392288) set in every part, for up to 30 minutes:
+
+- **Stands still**: every object (players, COMs, enemies, traps, barrels, grenades in the air), health, the time of a
+  player who is down, the score. A thrown grenade flies on with the next step. The three match clocks (+0x1ec, +0x1f4,
+  +0x1fc) are shifted by `SetPausingTime` each step, all by the same amount.
+- **Runs on**: the network (`_BioVS_ProtocolBase::Update`, its step counter +0x1d4, about 20 heartbeats a second, so nobody
+  is dropped), touches (`LYT_MessageQueue`, `CT_Input`), the cursor's timer, the app's tick, the music.
+- **Messages are read while stopped**, at once. One sent just before the stop still counts: Life (type 15) writes the
+  other player's health straight into the object, PlayerDied (22) ends it, Position (14) only changes where the other
+  player is heading (`GM_Hdl_RpcBase::SetPosition`). Seen about 50 ms after the stop. So a part must not go on earlier than the
+  others: its hits would land in parts that still stand. Type 18 (a throw) puts the thrower's grenade at its first place:
+  seen to move a grenade once while stopped, to exactly the place in the message. Both are hits and throws already on their way.
+
+### The pause for everyone (split-screen, 2026-12-20)
+
+`pause8.rs` (the state, without pictures) and `pauseui.rs` (what each part shows). Alone, nothing of it runs: the game's own pause.
+
+- **Player 1's part decides** (`Core`: playing, stopped by somebody, countdown, ending). Guests ask (`Ask`) and do what it
+  says: GameKit frame `Pause` (13), from player 1 `[0, phase, who, controllers gone, went on without, question open, ms left]`,
+  from a guest `[1, player, 0 pause / 1 go on]`. Sent when something changes, over TCP, so nothing repeats it.
+- **Together:** the parts' step numbers differ (a guest starts about 0.3 s later), so the countdown is sent as the time that is
+  left. Measured over 20 and over 60 pauses: the parts stop and go on within 40 ms of each other, under one step. A part that goes on a little later
+  gets the other's first hits while it still stands (4 in 60 pauses, 14-24 ms): the message carries the new health, not the
+  damage, so it counts once and both parts agree afterwards.
+- **Health copies differ between parts, in the game's own code (not the pause):** `NotifyHPChanged` (0xf0c44) sends the own
+  player's health (Life) without setting the sender; `BioVS_PrtLife::Send` takes whoever is acting (protocol +0x11ec). When a COM
+  hits player 1, the others write player 1's health into that COM's copy, and player 1's copy stays old. The owner's value
+  counts; "down" (+0x97) comes by itself and was the same in both parts in all 640 comparisons (2 matches, 80 stops).
+- **Stopping:** at `GM_Task_Mis_Main::Frame` the game's paused flag is set; `Frame_Pause` / `DrawPause` (the game's own dialog) are
+  skipped. For `Render` (0x167f80) the flag is lifted: paused, the game draws only its dialog on black.
+- **End match:** `_Frame_MissionEnd` (0x1681b0) counts `GM_Task_Mis_Main` +8 down; from 12 on the picture fades, at 0 the match is over.
+  The port starts it there in every part and skips `OnGameOver` (0x130ffc: results, profile, high scores, save). The results' OK is
+  pressed behind "Returning to the Match screen..." and its jump goes to the lobby (flow.rs).
+  Not out of the match after 5 s: `pause: ERROR` in the log, the links end (`gamekit::drop_links`) as after a lost link: a
+  guest gets "Session Error", player 1's match plays on with the COMs (the game's way for a host).
+- **The cover's end:** "Returning..." goes with the jump to the lobby, with a jump to any other menu (`jumped`), at once when
+  this part's last link is gone, and 10 s after "Yes" at the latest (`watch`; "pause: ERROR: no lobby" in the log). The game's
+  screen (results, "Session Error") is then seen and answered by hand. Only the results' own jumps become the lobby.
+- **Keys** go to `input.rs` `paused` while `pauseui::covers()`; the game's buttons are not listed then and the mouse is claimed
+  (touch.rs). Keys and buttons held when the pause opens or ends count only after they were released: `stale_keys` / `stale_pad`,
+  and `held_over` for the triggers, the mouse buttons and the D-pad gestures (fire held through the countdown emptied the gun until
+  2026-12-20). Wheel notches turned during it are dropped. Walking (stick, W A S D) goes on at once. The mouse doesn't turn the view
+  in this port, so there is no movement to catch up on.
+- A lost controller (`split::lost_pads`) and the window's focus are noticed in player 1's part.
+- Test: `pause: the match stands / goes on` in every part's log.
+
+### Limits and open items
+
+- Players 5-8 left out by the game's code, read and not changed: `_RecoverPlayer` 0x187024 heals players 1-4 only, `GetDropItemID` looks at 3
+  others.
+- A Local Match with 5-8 players against touchHLE (or the original game) is not supported: they know 4 players
+  and skip the port's frames. The host lets such a window in, and after 5 s without any of the port's frames
+  (`Names`/`Colors` come every second from a port window) sends it away with a console message
+  (`gamekit.rs`, `LEGACY_AFTER`); that window shows the game's "Communication Error". With 4 players it plays.
+  (Since 0.3.2 the port itself can't join touchHLE's sessions, see Local Match above.)
+  Tested with `REVS_GK_LEGACY` (a split window acting like touchHLE), not with touchHLE itself.
+- The game's heap grows each match (the loaded model files are never freed): ~25 MB a Training match with 8 players,
+  ~17 MB with 4. The 2.25 GB guest heap fills after ~92 matches with 8 (~135 with 4). Not fixed. Of that, players
+  5-8's loads leave 60 blocks (~2.5 MB) when their data ends; a conservative mark (statics, libraries, stack, live
+  heap) found the 13 large ones (2572 KB: the model files) still pointed into from the game's data, so they are
+  kept (freeing what is provably unreferenced gives back 2 KB).
+- Ranks 6th-8th on Total Results are the port's art, one strip per language's rank sheet (2d_cmn_07_<lang>, same
+  layout; put in its empty strip at (260,200), textures.rs `RANK_SHEETS` by the sheet's hash): English "6th"..
+  (`rank_6_8.png`, `tools/make-rank-art.ps1`), French "6e".., Spanish "6º".., Chinese "第6名".. (simplified and
+  traditional share one; `rank_6_8_fr.png` / `_es` / `_zh`, `tools/make-rank-art-lang.ps1 -Lang fr|es|zh`).
+- Only stage 2 (the village) has barrels (2 a match). A barrel belongs to the window that processed the hit, never
+  to a bot, and credits nobody.
+- The host waits ~10 s (wall clock) for each guest to load and then drops it; only an overloaded PC reaches it.
+
+### Test switches (8 players)
+
+`REVS_EIGHT_SCORES`, `REVS_TEAM`, `REVS_FAKE_PADS`, `REVS_AUTOREADY`, `REVS_COLORLOG` and `REVS_WATCH` are listed
+above.
+
+| Switch | |
+|---|---|
+| `REVS_EXP_PLAYERS=N` | the same as `--players=N` (2-8; `--players` wins) |
+| `REVS_EIGHT_POS=1` | every 20 frames each player's position (+0x88; +0x11c is where an object wants to go this step, position + speed before walls, and far off the map for your own player while aiming: never read it as a place), team bytes and flags; once per results the scores and rows' players |
+| `REVS_EIGHT_JOIN=1` | the place each Local Match COM gets |
+| `REVS_EIGHT_TRAPS=1` | traps set (place, player, caller), bots' mine owners, mine and barrel explosions, barrel states, everyone caught, shots and blasts that hit a barrel (with the attacker) |
+| `REVS_EIGHT_HEAP=1` / `2` | the heap at each match's load and what the bots' loads left; `2` also what each match left, by the game code that asked |
+| `REVS_EIGHT_HITS=1` | `_Hit_GunAttack` hit entries whose box has no object |
+| `REVS_EIGHT_KILLS=1` | `OnKillPlayer` calls, kills of players 5-8, bots' new targets |
+| `REVS_EIGHT_CALLERS=1` | callers of the box -> player and event handler answers for players 5-8 |
+| `REVS_EIGHT_NO_B2P=1` | the box -> player answer for 5-8 is off (research) |
+| `REVS_EIGHT_TRA=1` | presses on Training's rows 5-8 and the characters picked |
+| `REVS_EIGHT_LOAD=1` | the loading screen's players 5-8 (character, name) when it shows or changes |
+| `REVS_EIGHT_NAMES=1` | each `EntryAI` of players 5-8 with the game's text, callers asking their names, every announcement |
+| `REVS_LANG=N` | the game's language is N from the start (the Options' Language; not saved) |
+| `REVS_GK_LEGACY=W` | window W (1 the host, 2-4 split players) acts like touchHLE: sends none of the port's frames and skips them |
+| `REVS_EIGHT_SHOTS=1` | with `--screenshot`: a shot every 12 frames (20 at most) while a screen with 8 rows is drawn |
+| `REVS_MSG8=1` | true senders and targets noted and given to the 2-bit reads, tags sent and received |
+| `REVS_TRAP_AT=B` | players 5-8's traps are put where box B stands (1 = the second player) |
+| `REVS_DOWN_AT=P[:T[:A[:S[:W]]]]` | player P goes down in front of player W (default 1, the host; others in split-screen), S player steps into the match (default 100; 0: when real hits down it), with T left before dying, downed by player A; P = 0: the first of players 5-8 that real hits down; P = 9-11: the Ganado of box P - 1 staggers in front of you. With 4 players too |
+| `REVS_DOWN_HIT=N` | with it: the action button is pressed N steps after the prompt; with `--screenshot`, pictures of the melee |
+| `REVS_HOLD_AT=P[:W[:D[:H]]]` | player P (2-8) is kept D (default 3000) in front of player W (default 1; others in split-screen), its health at H at most and printed (a COM: host's window and log; a person: their own); with `REVS_PADS`, for shots |
+| `REVS_MELEE_LOG=1` | prompts that change, and every melee hit (attacker's and target's box, the target's health) |
+| `REVS_EIGHT_NO_MELEE=1` | the melee prompt on players 5-8 is off (to compare) |
+| `REVS_BARREL_AT=P[,P2]` | barrel i is kept at player list[i % len]'s place, in every window |
+| `REVS_STAGE=N` | the stage is N (0-2) in every window, whatever the menus pick |
+| `REVS_STEPLOG=MS` | every game step that took longer, or started later, than MS ms |
+| `REVS_STALL=W:S:SEC` | window W (1 host, 2-4 the split children) stops once for SEC s after step S |
+| `REVS_TWINLOG=1` | each bot's colour and each recoloured copy |
+| `REVS_TWINTRACE=F` | frame F's character draws and outfit binds, in order |
+| `REVS_HOLD_RESULTS=N` | `--gk-auto=single`: autonav stays on the results' page N; Local Match with `REVS_AUTOREADY=1`: it doesn't press the results' OK (any N), nor the lobby's after it: script both |
+| `--key=R30-R32:NAME`, `REVS_PADS=R30:N:EVENT` | times counted from the opening of the first results (a match's length differs from run to run); `--key` ones come after all plain ones |
+| `--key=F1-F2:Click:X,Y` | a left click on a menu at a landscape point, through the real events' path |
+| `--key=F1-F2:Move:X,Y` | the mouse moves to a landscape point at F1 (shows the menu pointer) |
+| `REVS_CHAR=N[,N2...]` | autonav chooses your character before each match: Training's setup (`--gk-auto=single`) or the host's lobby (`--gk-auto=host`): your portrait, Next N times from the one shown, OK |
+| `REVS_HOLD_TAPS=N` | `--gk-auto=single`: autonav stops after N taps (5: on Training's setup) |
+| `REVS_COM_DRAW=2,0,..` | Local Match: the characters drawn for COM 1, 2, ... (0 Chris, 1 Jill, 2 Wesker) |
+| `REVS_EXP_PLACES=N` | the lobby's places when not split-screen (default 4; research) |
+| `REVS_CRASH_LOG=1` | Windows: every access violation, also one that something handles (a real crash is always reported) |
+| `REVS_CRASH_TEST=F[:panic\|:fault]` | crashes on purpose at frame F: a call to 0 in the game's code, a panic or a bad write. `REVS_CRASH_TEST=plaga` with `REVS_PLAGA=N`: the first plaga out is past the end of the list (the crash fixed in 0.4) |
+| `REVS_PLAGA=N` | every enemy that can carry a plaga does; N > 0: it comes out N steps after the enemy enters |
+| `REVS_SUMMON=S:I[,S:I...]` | S steps into the match other player I (0 = the 2nd player .. 6 = the 8th) calls a Creature |
+| `REVS_MATCH_SECONDS=N` | a match starts with N seconds on the clock (short runs to the results and the rematch) |
+| `REVS_ENEMY_NEAR=N` | every N steps enemies far from you are put where you were 30 steps before |
+| `REVS_GRENADES=N` | every N steps grenades come to your hand (5 of them when they run out), if you carry any |
+| `REVS_ENEMY_LOG=1` | enemies that enter, plagas, Creature calls, grenades thrown |
+| `REVS_WATCH_PROTOCOL=1`, `_CHDATA=1`, `_OBJBOX=1` | research build only (`REVS_WATCH_BUILD=1` at `cargo build`): every game function that reads or writes the protocol's per-player parts, `GM_CtrlMain_Data` or the ObjBox tables; there `REVS_WATCH=ADDR:LEN[:NAME]` watches fixed ranges instead |
+
+Split-screen test (one run at a time; delete `build/home_lm_p2`..`p4` first for fresh homes; player 2-N's logs are
+`build/split_pN.log`):
+
+```
+REVS_FAKE_PADS=N REVS_AUTOREADY=1 target/release/revs-run build --hidden --mute --controller=9 --players=8 \
+  --home=build/home_lm --split=N --gk-auto=host --frames=7600
+```
+
+`--controller=9` keeps a plugged-in pad from driving the test windows. Single Player: `--gk-auto=single` instead of
+`--split=N --gk-auto=host`, no `REVS_FAKE_PADS` (`REVS_HOLD_TAPS=5` stops on Training's setup).

@@ -12,6 +12,8 @@ use crate::window::Window;
 use crate::{Cpu, Host};
 use std::collections::HashMap;
 
+/// Textures the game made and hasn't deleted (REVS_EIGHT_HEAP lines).
+pub static TEXTURES_LIVE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 /// The iPhone screen in points (portrait), and the window scale.
 pub const SCREEN_W: u32 = 320;
 pub const SCREEN_H: u32 = 480;
@@ -22,6 +24,9 @@ pub const SCALE: u32 = 2;
 /// window. `--scale=N` (or REVS_RENDER_SCALE=N) sets it; by default it is
 /// picked from the desktop size in Gfx::new (see auto_scale).
 pub static RENDER_SCALE: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+/// The scale `--scale=N` asked for (the launcher's "Picture sharpness"), if
+/// any: split-screen parts use it too, at most what their size needs.
+pub static SCALE_ASKED: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
 
 pub fn render_scale() -> i32 {
     RENDER_SCALE.get().copied().unwrap_or(1)
@@ -58,6 +63,9 @@ pub struct Gfx {
     pub badges: Vec<Badge>,
     /// The port's own menu parts (colour bar, lobby chips), from colorui.rs.
     pub ui: Vec<Ui>,
+    /// Which screen input.rs made all that for: `present` leaves out what
+    /// doesn't belong on the picture (`Overlay::shows`).
+    pub overlay: Overlay,
     /// Set by uikit.rs when the next presented frame is saved as a screenshot:
     /// `present` then reads the finished picture before the buffer swap.
     pub capture_next: bool,
@@ -69,6 +77,48 @@ pub struct Gfx {
     /// Split-screen player 1: each other player's frame as a texture (GL
     /// name, frames finished when uploaded, width, height), players 2..N.
     split_tex: Vec<(u32, u32, u32, u32)>,
+    /// The last picture stays (split.rs `busy`): the game draws on unseen,
+    /// and the window is shown whole.
+    pub kept: bool,
+}
+
+/// What the port draws over the game was made for (input.rs). The game's
+/// buttons are known from its last complete frame, so when the inventory or
+/// the pause dialog closes, the picture can already be the match again while
+/// the box, pointer, badges and actions bar are still the closed screen's.
+#[derive(Clone, Default, Debug)]
+pub struct Overlay {
+    /// The root layout it goes with (the inventory's), if only that one.
+    pub root: Option<&'static str>,
+    /// The match picture was up too (a dialog over it).
+    pub over_match: bool,
+    /// The game's button the selection box is on (its layout and name): the
+    /// box isn't drawn on a picture without it (the next screen is up
+    /// already). Empty: not one of the game's.
+    pub box_on: Vec<(u32, String)>,
+    /// The box and the bar fade with the Match screen, as solid as it is on
+    /// this very picture (matchscr.rs `fading`; gone with it).
+    pub fades: bool,
+    /// Parts of `ui`: the actions bar, and gameplay's own ("?" icon, prompts).
+    pub bar: std::ops::Range<usize>,
+    pub play: [std::ops::Range<usize>; 2],
+}
+
+/// The match picture's scoreboard rows (root layouts).
+pub const SCOREBOARD: &str = "Sub_lytScore";
+
+impl Overlay {
+    /// What belongs on a picture with these root layouts (name, enabled):
+    /// (the menu parts: box, pointer, badges and bar; gameplay's parts).
+    pub fn shows(&self, drawn: &[(String, bool)]) -> (bool, bool) {
+        let in_match = drawn.iter().any(|r| r.0.starts_with(SCOREBOARD));
+        let menu = match self.root {
+            Some(n) => drawn.iter().any(|r| r.1 && r.0 == n),
+            None => self.over_match || !in_match,
+        };
+        let covered = drawn.iter().any(|r| r.0 == crate::input::INVENTORY_ROOT);
+        (menu, in_match && !covered)
+    }
 }
 
 /// One controller overlay badge: a coloured disc with the button's name.
@@ -109,6 +159,10 @@ pub enum Ui {
     /// nothing if it isn't uploaded): where (x, y, w, h), the sheet's part
     /// (texels: x, y, w, h), opacity.
     Icon([f32; 4], [f32; 4], f32),
+    /// A picture from another of the game's sheets (textures.rs `sheet`;
+    /// nothing if it isn't there): the part of it (the game's texels) drawn
+    /// at `at`, times `colour` (RGBA), plus `add` where it isn't see-through.
+    Pic { sheet: crate::textures::Sheet, src: [f32; 4], at: [f32; 4], colour: [f32; 4], add: [f32; 3] },
 }
 
 impl Ui {
@@ -129,6 +183,7 @@ impl Ui {
             Ui::Label(o, t, h, c) => Ui::Label(o, t, h, f(c)),
             Ui::Poly(v, top, bottom) => Ui::Poly(v, f(top), f(bottom)),
             Ui::Icon(r, src, o) => Ui::Icon(r, src, o * a),
+            Ui::Pic { sheet, src, at, colour, add } => Ui::Pic { sheet, src, at, colour: f(colour), add },
         }
     }
 
@@ -148,6 +203,7 @@ impl Ui {
             Ui::Label(o, t, hgt, c) => Ui::Label(p(o), t, hgt * k, c),
             Ui::Poly(v, a, b) => Ui::Poly(v.into_iter().map(p).collect(), a, b),
             Ui::Icon(q, src, o) => Ui::Icon(r(q), src, o),
+            Ui::Pic { sheet, src, at, colour, add } => Ui::Pic { sheet, src, at: r(at), colour, add },
         }
     }
 }
@@ -261,9 +317,9 @@ fn glyph5(ch: char) -> [u8; 7] {
 
 /// Width of a `Ui::Label` of `text` with cells `size` points high.
 pub fn label_width(text: &str, size: f32) -> f32 {
-    match (crate::font::get(), crate::textures::font_tex()) {
-        (Some(f), Some(_)) => f.width(text, size),
-        _ => text_width(text, fallback_px(size)),
+    match crate::font::get().filter(|f| f.pages().is_some()) {
+        Some(f) => f.width(text, size),
+        None => text_width(text, fallback_px(size)),
     }
 }
 
@@ -365,14 +421,15 @@ unsafe fn draw_ui(items: &[Ui]) {
                 gl::Disable(gl::BLEND);
             }
             Ui::Label((x0, cy), text, size, c) => {
-                let (Some(font), Some(tex)) = (crate::font::get(), crate::textures::font_tex()) else {
+                let font = crate::font::get();
+                let Some((font, pages)) = font.and_then(|f| f.pages().map(|p| (f, p))) else {
                     draw_ui(&[Ui::Text((*x0, *cy), text.clone(), fallback_px(*size), *c)]);
                     continue;
                 };
+                let size = font.height(*size);
                 let k = size / font.cell_h;
                 let top = cy - size / 2.0;
                 gl::Enable(gl::TEXTURE_2D);
-                gl::BindTexture(gl::TEXTURE_2D, tex);
                 gl::TexEnvi(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, gl::MODULATE as _);
                 gl::Enable(gl::BLEND);
                 gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
@@ -380,20 +437,25 @@ unsafe fn draw_ui(items: &[Ui]) {
                 let shadow = size * 0.06;
                 for (dx, col) in [(shadow, [0.0, 0.03, 0.03, c[3] * 0.7]), (0.0, *c)] {
                     gl::Color4f(col[0], col[1], col[2], col[3]);
-                    gl::Begin(gl::QUADS);
-                    let mut x = *x0 + dx;
-                    for ch in text.chars() {
-                        let Some(g) = font.glyph(ch) else { continue };
-                        let (w, h) = (g.w * k, font.cell_h * k);
-                        let (u0, v0, u1, v1) = (g.x / font.tex_w, g.y / font.tex_h, (g.x + g.w) / font.tex_w, (g.y + font.cell_h) / font.tex_h);
-                        for (px, py, u, v) in [(x, top + dx, u0, v0), (x + w, top + dx, u1, v0), (x + w, top + dx + h, u1, v1), (x, top + dx + h, u0, v1)] {
-                            gl::TexCoord2f(u, v);
-                            let (vx, vy) = ndc(px, py);
-                            gl::Vertex2f(vx, vy);
+                    for (page, &(tex, from)) in pages.iter().enumerate() {
+                        gl::BindTexture(gl::TEXTURE_2D, tex);
+                        gl::Begin(gl::QUADS);
+                        let mut x = *x0 + dx;
+                        for g in text.chars().filter_map(|ch| font.glyph(ch)) {
+                            let (w, h) = (g.w * k, font.cell_h * k);
+                            if font.page(g) == page {
+                                let y = g.y - from;
+                                let (u0, v0, u1, v1) = (g.x / font.tex_w, y / font.tex_h, (g.x + g.w) / font.tex_w, (y + font.cell_h) / font.tex_h);
+                                for (px, py, u, v) in [(x, top + dx, u0, v0), (x + w, top + dx, u1, v0), (x + w, top + dx + h, u1, v1), (x, top + dx + h, u0, v1)] {
+                                    gl::TexCoord2f(u, v);
+                                    let (vx, vy) = ndc(px, py);
+                                    gl::Vertex2f(vx, vy);
+                                }
+                            }
+                            x += w;
                         }
-                        x += w;
+                        gl::End();
                     }
-                    gl::End();
                 }
                 gl::Disable(gl::BLEND);
                 gl::Disable(gl::TEXTURE_2D);
@@ -415,6 +477,44 @@ unsafe fn draw_ui(items: &[Ui]) {
                     gl::Vertex2f(vx, vy);
                 }
                 gl::End();
+                gl::Disable(gl::BLEND);
+                gl::Disable(gl::TEXTURE_2D);
+            }
+            Ui::Pic { sheet, src: [sx, sy, sw, sh], at: [x, y, w, h], colour, add } => {
+                let Some((tex, tw, th)) = crate::textures::sheet(*sheet) else { continue };
+                let (u0, v0, u1, v1) = (sx / tw, sy / th, (sx + sw) / tw, (sy + sh) / th);
+                let picture = || {
+                    gl::Begin(gl::QUADS);
+                    for (px, py, u, v) in [(*x, *y, u0, v0), (x + w, *y, u1, v0), (x + w, y + h, u1, v1), (*x, y + h, u0, v1)] {
+                        gl::TexCoord2f(u, v);
+                        let (vx, vy) = ndc(px, py);
+                        gl::Vertex2f(vx, vy);
+                    }
+                    gl::End();
+                };
+                gl::Enable(gl::TEXTURE_2D);
+                gl::BindTexture(gl::TEXTURE_2D, tex);
+                gl::TexEnvi(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, gl::MODULATE as _);
+                gl::Enable(gl::BLEND);
+                gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+                gl::Color4f(colour[0], colour[1], colour[2], colour[3]);
+                picture();
+                if *add != [0.0; 3] {
+                    // Only the sheet's opacity counts, the colour is `add`.
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, gl::COMBINE as _);
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::COMBINE_RGB, gl::REPLACE as _);
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::SRC0_RGB, gl::PRIMARY_COLOR as _);
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::OPERAND0_RGB, gl::SRC_COLOR as _);
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::COMBINE_ALPHA, gl::MODULATE as _);
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::SRC0_ALPHA, gl::PRIMARY_COLOR as _);
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::OPERAND0_ALPHA, gl::SRC_ALPHA as _);
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::SRC1_ALPHA, gl::TEXTURE as _);
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::OPERAND1_ALPHA, gl::SRC_ALPHA as _);
+                    gl::BlendFunc(gl::SRC_ALPHA, gl::ONE);
+                    gl::Color4f(add[0], add[1], add[2], colour[3]);
+                    picture();
+                    gl::TexEnvi(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, gl::MODULATE as _);
+                }
                 gl::Disable(gl::BLEND);
                 gl::Disable(gl::TEXTURE_2D);
             }
@@ -515,20 +615,21 @@ unsafe fn frame_quads([x, y, w, h]: [f32; 4], t: f32, c: [f32; 4]) {
 
 /// The selection box: the teal edge of the game's menu buttons, with a soft
 /// glow outside it and brighter corners.
-unsafe fn draw_selection([x, y, w, h]: [f32; 4]) {
+/// `a`: how solid (a screen that fades takes the box along).
+unsafe fn draw_selection([x, y, w, h]: [f32; 4], a: f32) {
     use gl21 as gl;
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
     // A dark line keeps it readable on light pictures, then the glow.
-    frame_quads([x - 2.5, y - 2.5, w + 5.0, h + 5.0], 1.0, [PLATE[0], PLATE[1], PLATE[2], 0.55]);
-    for (grow, a) in [(4.5, 0.10), (3.5, 0.18), (2.5, 0.30)] {
-        frame_quads([x - grow, y - grow, w + 2.0 * grow, h + 2.0 * grow], 1.0, [TEAL[0], TEAL[1], TEAL[2], a]);
+    frame_quads([x - 2.5, y - 2.5, w + 5.0, h + 5.0], 1.0, [PLATE[0], PLATE[1], PLATE[2], 0.55 * a]);
+    for (grow, glow) in [(4.5, 0.10), (3.5, 0.18), (2.5, 0.30)] {
+        frame_quads([x - grow, y - grow, w + 2.0 * grow, h + 2.0 * grow], 1.0, [TEAL[0], TEAL[1], TEAL[2], glow * a]);
     }
-    frame_quads([x - 1.5, y - 1.5, w + 3.0, h + 3.0], 1.2, [TEAL_HI[0], TEAL_HI[1], TEAL_HI[2], 0.95]);
+    frame_quads([x - 1.5, y - 1.5, w + 3.0, h + 3.0], 1.2, [TEAL_HI[0], TEAL_HI[1], TEAL_HI[2], 0.95 * a]);
     // Corners: short brackets, a little thicker.
     let (l, t) = (7.0_f32.min(w / 3.0), 2.0);
     let (x0, y0, x1, y1) = (x - 2.3, y - 2.3, x + w + 2.3, y + h + 2.3);
-    gl::Color4f(0.85, 1.0, 0.95, 1.0);
+    gl::Color4f(0.85, 1.0, 0.95, a);
     gl::Begin(gl::QUADS);
     for [qx, qy, qw, qh] in [
         [x0, y0, l, t], [x0, y0, t, l],
@@ -594,10 +695,10 @@ unsafe fn draw_pointer(at: (f32, f32), px: f32) {
 
 /// Draws the focus rectangle and the badges (GL state already set up for
 /// untextured 2D in window space by `present`).
-unsafe fn draw_overlay(focus: Option<[f32; 4]>, badges: &[Badge]) {
+unsafe fn draw_overlay(focus: Option<[f32; 4]>, solid: f32, badges: &[Badge]) {
     use gl21 as gl;
     if let Some(r) = focus {
-        draw_selection(r);
+        draw_selection(r, solid);
     }
     for bd in badges {
         let (cx, cy) = bd.at;
@@ -702,6 +803,75 @@ unsafe fn draw_split(tex: &mut Vec<(u32, u32, u32, u32)>, ww: u32, wh: u32) {
     gl::Disable(gl::SCISSOR_TEST);
 }
 
+/// Draws port parts into the game's own picture, in the middle of its
+/// drawing (between two layouts: matchscr.rs), so what the game draws later
+/// (dialogs, fades) covers them. The game's GL state is as before after it.
+///
+/// # Safety
+/// The game's thread, its GL context current and its framebuffer bound.
+pub unsafe fn draw_in_game(items: &[Ui]) {
+    use gl21 as gl;
+    let Some(g) = crate::host().gfx.as_mut() else { return };
+    let rotation = g.rotation;
+    let _g = g.gl();
+    // (An error the game left for its own glGetError is kept, as in `present`.)
+    let game_err = gl::GetError();
+    let geti = |p: u32| {
+        let mut v = 0;
+        gl::GetIntegerv(p, &mut v);
+        v as u32
+    };
+    let (active, client, array) = (geti(gl::ACTIVE_TEXTURE), geti(gl::CLIENT_ACTIVE_TEXTURE), geti(gl::ARRAY_BUFFER_BINDING));
+    gl::PushAttrib(gl::ALL_ATTRIB_BITS);
+    gl::PushClientAttrib(gl::CLIENT_ALL_ATTRIB_BITS);
+    gl::ActiveTexture(gl::TEXTURE1);
+    gl::Disable(gl::TEXTURE_2D);
+    gl::ActiveTexture(gl::TEXTURE0);
+    let tex = geti(gl::TEXTURE_BINDING_2D);
+    for cap in [
+        gl::LIGHTING, gl::DEPTH_TEST, gl::BLEND, gl::CULL_FACE, gl::FOG, gl::ALPHA_TEST, gl::SCISSOR_TEST, gl::STENCIL_TEST,
+        gl::COLOR_MATERIAL, gl::MATRIX_PALETTE_ARB, gl::TEXTURE_2D,
+    ] {
+        gl::Disable(cap);
+    }
+    gl::ColorMask(1, 1, 1, 1);
+    gl::ShadeModel(gl::SMOOTH);
+    gl::BindBuffer(gl::ARRAY_BUFFER, 0);
+    let mut env = 0;
+    gl::GetTexEnviv(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, &mut env);
+    gl::Viewport(0, 0, (SCREEN_W as i32 * render_scale()) as _, (SCREEN_H as i32 * render_scale()) as _);
+    for mode in [gl::TEXTURE, gl::PROJECTION, gl::MODELVIEW] {
+        gl::MatrixMode(mode);
+        gl::PushMatrix();
+        gl::LoadIdentity();
+    }
+    // The game draws its landscape screen turned; `present` turns it back.
+    gl::Rotatef(-rotation, 0.0, 0.0, 1.0);
+    draw_ui(items);
+    for mode in [gl::TEXTURE, gl::PROJECTION, gl::MODELVIEW] {
+        gl::MatrixMode(mode);
+        gl::PopMatrix();
+    }
+    gl::TexEnvi(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, env);
+    gl::BindTexture(gl::TEXTURE_2D, tex);
+    gl::BindBuffer(gl::ARRAY_BUFFER, array);
+    gl::PopClientAttrib();
+    gl::PopAttrib();
+    gl::ActiveTexture(active);
+    gl::ClientActiveTexture(client);
+    for _ in 0..16 {
+        if gl::GetError() == 0 {
+            break;
+        }
+    }
+    if game_err != 0 {
+        let mut pending = GL_ERR_PENDING.lock().unwrap();
+        if *pending == 0 {
+            *pending = game_err;
+        }
+    }
+}
+
 impl Gfx {
     /// Opens the window (landscape: the game's 480 x 320 screen, scaled).
     pub fn new(rotation: f32) -> Result<Gfx, String> {
@@ -724,7 +894,7 @@ impl Gfx {
         let _ = RENDER_SCALE.set(scale.clamp(1, 8));
         println!("render scale: {}", render_scale());
         let ctx = GLES1OnGL2Context::new(&mut window)?;
-        let mut g = Gfx { window, ctx, strings: HashMap::new(), present_fbo: 0, present_tex: 0, rotation, frames: 0, extra: false, extra_frames: 0, pointer: None, focus: None, badges: Vec::new(), ui: Vec::new(), capture_next: false, captured: None, child_fbo: (0, 0), split_tex: Vec::new() };
+        let mut g = Gfx { window, ctx, strings: HashMap::new(), present_fbo: 0, present_tex: 0, rotation, frames: 0, extra: false, extra_frames: 0, pointer: None, focus: None, badges: Vec::new(), ui: Vec::new(), overlay: Overlay::default(), capture_next: false, captured: None, child_fbo: (0, 0), split_tex: Vec::new(), kept: false };
         let desc = unsafe { g.gl().driver_description() };
         println!("OpenGL: {}", desc.replace('\n', ", "));
         Ok(g)
@@ -743,11 +913,17 @@ impl Gfx {
         let mut child_fbo = self.child_fbo;
         let mut split_tex = std::mem::take(&mut self.split_tex);
         let rotation = self.rotation;
-        let pointer = self.pointer;
-        let focus = self.focus;
-        let badges = self.badges.clone();
-        let ui = self.ui.clone();
+        let (menu, play) = self.overlay.shows(&crate::lyt::take_drawn());
+        let pointer = self.pointer.filter(|_| menu);
+        let at = crate::lyt::take_drawn_at();
+        let focus = self.focus.filter(|_| menu && (self.overlay.box_on.is_empty() || self.overlay.box_on.iter().any(|r| at.contains(r))));
+        let badges = if menu { self.badges.clone() } else { Vec::new() };
+        let o = &self.overlay;
+        let solid = if o.fades { crate::matchscr::solid() } else { 1.0 };
+        let left_out = |i: usize| (!menu && o.bar.contains(&i)) || (!play && o.play.iter().any(|r| r.contains(&i)));
+        let ui: Vec<Ui> = self.ui.iter().enumerate().filter(|(i, _)| !left_out(*i)).map(|(i, u)| if o.bar.contains(&i) { u.clone().faded(solid) } else { u.clone() }).collect();
         let (mut fbo, mut tex) = (self.present_fbo, self.present_tex);
+        let kept = self.kept && tex != 0;
         {
             let _g = self.gl(); // makes the context current; gl21 calls below use it
             use gl21 as gl;
@@ -785,7 +961,9 @@ impl Gfx {
             gl::BindFramebufferEXT(gl::FRAMEBUFFER_EXT, fbo);
             gl::FramebufferRenderbufferEXT(gl::FRAMEBUFFER_EXT, gl::COLOR_ATTACHMENT0_EXT, gl::RENDERBUFFER_EXT, rb);
             gl::BindTexture(gl::TEXTURE_2D, tex);
-            gl::CopyTexImage2D(gl::TEXTURE_2D, 0, gl::RGB, 0, 0, w, h, 0);
+            if !kept {
+                gl::CopyTexImage2D(gl::TEXTURE_2D, 0, gl::RGB, 0, 0, w, h, 0);
+            }
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as _);
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as _);
             gl::BindFramebufferEXT(gl::FRAMEBUFFER_EXT, 0);
@@ -805,7 +983,8 @@ impl Gfx {
             // below (Clear fills the whole window, not just the viewport).
             // Split-screen player 1: centred in its own part of the window
             // (GL counts rows from the bottom).
-            let (vx, vy, vw, vh) = if child.is_none() && crate::split::players() > 1 {
+            let split = child.is_none() && crate::split::players() > 1 && !kept;
+            let (vx, vy, vw, vh) = if split {
                 let (x, y, w, h) = crate::split::picture_of(1, ww as f32, wh as f32);
                 (x, wh as f32 - y - h, w, h)
             } else {
@@ -844,7 +1023,7 @@ impl Gfx {
             if focus.is_some() || !badges.is_empty() {
                 gl::LoadIdentity();
                 gl::Disable(gl::TEXTURE_2D);
-                draw_overlay(focus, &badges);
+                draw_overlay(focus, solid, &badges);
             }
             // The menu pointer, over everything.
             if let Some(at) = pointer {
@@ -852,7 +1031,7 @@ impl Gfx {
                 gl::Disable(gl::TEXTURE_2D);
                 draw_pointer(at, vw / 480.0);
             }
-            if child.is_none() && crate::split::players() > 1 {
+            if split {
                 draw_split(&mut split_tex, ww, wh);
             }
             if child.is_some() {
@@ -1060,6 +1239,7 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
     }
     let gfx = h.gfx.as_mut().unwrap();
     let frame = gfx.frames;
+    crate::twins::set_frame(frame);
     let mut gb = gfx.gl();
     let g: &mut dyn GLES = gb.as_mut();
     // Argument `i` as a pointer, or as an offset into the buffer bound at `binding`.
@@ -1287,6 +1467,10 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             }
             "glClear" => {
                 g.Clear(a[0]);
+                // What was drawn before it isn't in the picture.
+                if a[0] & gles11::COLOR_BUFFER_BIT != 0 {
+                    crate::lyt::take_drawn_at();
+                }
                 0
             }
             "glClearColor" => {
@@ -1300,17 +1484,21 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             }
             "glGenTextures" => {
                 g.GenTextures(int(0), p(1) as *mut u32);
+                TEXTURES_LIVE.fetch_add(int(0).max(0) as i64, std::sync::atomic::Ordering::Relaxed);
                 0
             }
             "glDeleteTextures" => {
+                TEXTURES_LIVE.fetch_sub(int(0).max(0) as i64, std::sync::atomic::Ordering::Relaxed);
                 crate::textures::on_delete(std::slice::from_raw_parts(p(1) as *const u32, int(0).max(0) as usize));
                 crate::laser::on_delete(std::slice::from_raw_parts(p(1) as *const u32, int(0).max(0) as usize));
+                crate::twins::on_delete(std::slice::from_raw_parts(p(1) as *const u32, int(0).max(0) as usize));
                 g.DeleteTextures(int(0), p(1) as *const u32);
                 0
             }
             "glBindTexture" => {
                 // The laser dot in the player's colour (laser.rs).
-                let tex = if a[0] == gl21::TEXTURE_2D { crate::laser::bind(a[1]) } else { a[1] };
+                // P5-P8's own outfit colours (twins.rs).
+                let tex = if a[0] == gl21::TEXTURE_2D { crate::twins::bind(crate::laser::bind(a[1])) } else { a[1] };
                 g.BindTexture(a[0], tex);
                 0
             }
@@ -1513,6 +1701,28 @@ fn log_draw(base: *mut u8, count: u32, ty: u32, idx: u32, idx_in_buffer: bool, m
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overlay_goes_with_its_screen() {
+        use super::Overlay;
+        let drawn = |names: &[(&str, bool)]| names.iter().map(|n| (n.0.to_string(), n.1)).collect::<Vec<_>>();
+        let hud = drawn(&[("Sub_lytScore1", true), ("Sub_lytHealthBar", true)]);
+        let case = drawn(&[("Sub_lytScore1", true), ("Sub_lytAC", true)]);
+        let menu = drawn(&[("", true)]);
+        // The inventory: gone or leaving, its box and bar go at once and the
+        // "?" icon is back; opening, the icon goes.
+        let inv = Overlay { root: Some("Sub_lytAC"), over_match: true, ..Overlay::default() };
+        assert_eq!(inv.shows(&case), (true, false));
+        assert_eq!(inv.shows(&hud), (false, true));
+        assert!(!inv.shows(&drawn(&[("Sub_lytAC", false)])).0);
+        // The pause dialog (the match isn't drawn under it), then the match.
+        let pause = Overlay::default();
+        assert_eq!(pause.shows(&menu), (true, false));
+        assert_eq!(pause.shows(&hud), (false, true));
+        // A dialog over the match picture; a screen with no layouts (loading).
+        assert!(Overlay { over_match: true, ..Overlay::default() }.shows(&hud).0);
+        assert!(pause.shows(&[]).0);
+    }
+
     #[test]
     fn triangulate_concave() {
         // An L shape (area 3): 4 triangles covering it, in either winding.

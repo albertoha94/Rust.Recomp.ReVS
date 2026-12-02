@@ -4,7 +4,7 @@
 //! (feature `dll`) contain none of it: the launcher's setup step compiles it on
 //! the player's PC into `rc_game.dll` (`librc_game.so` on Linux) in the build
 //! folder, and `load` opens it at start. The interface is the same either way:
-//! the C calls rc_import / rc_miss / rc_trace (main.rs), the runner calls
+//! the C calls rc_import / rc_miss / rc_trace / rc_at / rc_field / rc_players (main.rs), the runner calls
 //! rc_lookup / rc_trap and reads rc_cov (rc_runtime.c).
 
 #[cfg(not(feature = "dll"))]
@@ -43,8 +43,11 @@ mod imp {
         import: unsafe extern "C" fn(*mut Cpu, u32, u32),
         miss: unsafe extern "C" fn(*mut Cpu, u32),
         trace: unsafe extern "C" fn(*mut Cpu, u32) -> i32,
+        at: unsafe extern "C" fn(*mut Cpu, u32),
+        field: unsafe extern "C" fn(*mut Cpu, u32, u32, u32) -> u32,
+        players: unsafe extern "C" fn(*mut Cpu) -> u32,
     }
-    const ABI: u32 = 1;
+    const ABI: u32 = 3;
 
     struct Api {
         lookup: unsafe extern "C" fn(u32) -> Option<RcFn>,
@@ -76,7 +79,7 @@ mod imp {
                 return Err(format!("{}: made for another version of revs-run (set up the game again)", path.display()));
             }
             let init: unsafe extern "C" fn(*const Host) -> u32 = std::mem::transmute(sym(b"rc_dll_init")?);
-            let host = Host { size: std::mem::size_of::<Host>() as u32, import: crate::rc_import, miss: crate::rc_miss, trace: crate::rc_trace };
+            let host = Host { size: std::mem::size_of::<Host>() as u32, import: crate::rc_import, miss: crate::rc_miss, trace: crate::rc_trace, at: crate::rc_at, field: crate::rc_field, players: crate::rc_players };
             if init(&host) != ABI {
                 return Err(format!("{}: made for another version of revs-run (set up the game again)", path.display()));
             }

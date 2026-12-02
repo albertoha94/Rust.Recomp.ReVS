@@ -30,12 +30,50 @@ typedef void (*RcFn)(Cpu *);
 #define RC_HALT_TRAP 2u     /* call to a function that is not translated */
 #define RC_HALT_IMPORT 3u   /* call to an OS function (no native layer yet) */
 
-static inline uint32_t rc_rd32(Cpu *c, uint32_t a) { uint32_t v; memcpy(&v, c->m + a, 4); return v; }
-static inline uint32_t rc_rd16(Cpu *c, uint32_t a) { uint16_t v; memcpy(&v, c->m + a, 2); return v; }
-static inline uint32_t rc_rd8(Cpu *c, uint32_t a) { return c->m[a]; }
-static inline void rc_wr32(Cpu *c, uint32_t a, uint32_t v) { memcpy(c->m + a, &v, 4); }
-static inline void rc_wr16(Cpu *c, uint32_t a, uint32_t v) { uint16_t h = (uint16_t)v; memcpy(c->m + a, &h, 2); }
-static inline void rc_wr8(Cpu *c, uint32_t a, uint32_t v) { c->m[a] = (uint8_t)v; }
+#ifdef RC_WATCH
+/* Research builds only (runner built with REVS_WATCH_BUILD=1): every game
+ * memory access is checked against up to RC_WATCH_MAX address ranges the
+ * host sets (rc_watch_set); a hit calls the host's rc_watch_hit with the game
+ * function it happened in (rc_fstack: a shadow call stack, pushed at each
+ * function's entry and cut back to the caller's depth after each call). */
+#define RC_WATCH_MAX 8
+#define RC_FSTACK 512
+extern uint32_t rc_wlo[RC_WATCH_MAX], rc_whi[RC_WATCH_MAX], rc_wn;
+extern uint32_t rc_fstack[RC_FSTACK];
+extern int rc_fsp;
+/* The instruction running, when the C was tagged (out/research8/tag_pc.py
+ * writes `rc_pc = 0x...u;` after each label); else 0. */
+extern uint32_t rc_pc;
+void rc_watch_hit(uint32_t fn, uint32_t addr, uint32_t size, int write);
+static inline void rc_wcheck(uint32_t a, uint32_t size, int write) {
+    for (uint32_t i = 0; i < rc_wn; i++)
+        if (a >= rc_wlo[i] && a < rc_whi[i]) {
+            rc_watch_hit(rc_fsp > 0 && rc_fsp <= RC_FSTACK ? rc_fstack[rc_fsp - 1] : 0, a, size, write);
+            return;
+        }
+}
+static inline int rc_wpush(uint32_t a) {
+    int d = rc_fsp;
+    if (rc_fsp < RC_FSTACK) rc_fstack[rc_fsp] = a;
+    rc_fsp++;
+    return d;
+}
+#define RC_W(a, n, w) rc_wcheck((a), (n), (w))
+/* An access moved by a code patch (revs-analyze patches.rs): the host checks
+ * that it lands where the patch moved it to. */
+void rc_patched(uint32_t ea);
+#define RC_PATCHED(e) rc_patched(e)
+#else
+#define RC_W(a, n, w) ((void)0)
+#define RC_PATCHED(e) ((void)0)
+#endif
+
+static inline uint32_t rc_rd32(Cpu *c, uint32_t a) { uint32_t v; RC_W(a, 4, 0); memcpy(&v, c->m + a, 4); return v; }
+static inline uint32_t rc_rd16(Cpu *c, uint32_t a) { uint16_t v; RC_W(a, 2, 0); memcpy(&v, c->m + a, 2); return v; }
+static inline uint32_t rc_rd8(Cpu *c, uint32_t a) { RC_W(a, 1, 0); return c->m[a]; }
+static inline void rc_wr32(Cpu *c, uint32_t a, uint32_t v) { RC_W(a, 4, 1); memcpy(c->m + a, &v, 4); }
+static inline void rc_wr16(Cpu *c, uint32_t a, uint32_t v) { uint16_t h = (uint16_t)v; RC_W(a, 2, 1); memcpy(c->m + a, &h, 2); }
+static inline void rc_wr8(Cpu *c, uint32_t a, uint32_t v) { RC_W(a, 1, 1); c->m[a] = (uint8_t)v; }
 
 static inline uint32_t rc_ror(uint32_t x, uint32_t n) {
     n &= 31;
@@ -219,6 +257,13 @@ RC_API void rc_trap(Cpu *c, uint32_t addr, uint32_t why); /* stop: untranslated 
  * call to a non-game address such as a host thunk). */
 void rc_import(Cpu *c, uint32_t stub, uint32_t index);
 void rc_miss(Cpu *c, uint32_t target);
+/* Code patches (revs-analyze patches.rs At / Field): called before the
+ * instruction at `at`; rc_field gives the value a 2-bit field is cut from
+ * (wide: the field read with mask 0x7). */
+void rc_at(Cpu *c, uint32_t at);
+uint32_t rc_field(Cpu *c, uint32_t at, uint32_t v, uint32_t wide);
+/* The match's player count (code patch `Players`). */
+uint32_t rc_players(Cpu *c);
 
 #ifdef RC_NATIVE
 #define RC_LOOP_GUARD() do { } while (0)
@@ -229,11 +274,21 @@ void rc_miss(Cpu *c, uint32_t target);
  * before it has touched anything (every translated function returns void). */
 extern uint8_t rc_cov[0x200000];
 int rc_trace(Cpu *c, uint32_t addr);
+#ifdef RC_WATCH
+/* Not wrapped in do/while: rc_d_ (this function's depth) must stay in scope
+ * for RC_AFTER_CALL. A skipped function never pushed. */
+#define RC_ENTER(a) if ((a) < 0x400000u) { uint8_t *cov_ = &rc_cov[(a) >> 1]; *cov_ |= 1; if ((*cov_ & 2) && rc_trace(c, (a))) return; } int rc_d_ = rc_wpush(a); (void)rc_d_
+#else
 #define RC_ENTER(a) do { if ((a) < 0x400000u) { uint8_t *cov_ = &rc_cov[(a) >> 1]; *cov_ |= 1; if ((*cov_ & 2) && rc_trace(c, (a))) return; } } while (0)
+#endif
 #else
 #define RC_ENTER(a) do { } while (0)
 #define RC_LOOP_GUARD() do { if (--c->budget <= 0) { c->halt = RC_HALT_TIMEOUT; return; } } while (0)
 #endif
+#if defined(RC_NATIVE) && defined(RC_WATCH)
+#define RC_AFTER_CALL() do { rc_fsp = rc_d_ + 1; if (c->halt) return; } while (0)
+#else
 #define RC_AFTER_CALL() do { if (c->halt) return; } while (0)
+#endif
 
 #endif

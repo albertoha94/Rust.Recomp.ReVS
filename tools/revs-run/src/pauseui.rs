@@ -1,0 +1,434 @@
+//! What each part of a split-screen shows while the match is paused for
+//! everyone (pause8.rs; mocks m17b-r): the match dimmed, and over it the menu
+//! (the person who paused, and player 1), "Paused by P2" (everybody else),
+//! player 1's question before ending the match, or the countdown.
+//!
+//! input.rs gives it the keys and the pointer while it is up (`covers`); the
+//! game's buttons under it can't be pressed.
+
+use crate::gfx::{label_width, Ui};
+use crate::lang::{pick, Word};
+use crate::matchscr::{back, pic};
+use crate::pause8::{self, Answer, Phase};
+use crate::textures::Sheet;
+use std::sync::Mutex;
+
+type R = [f32; 4];
+
+const PAUSED: Word = ["Paused", "Pause", "Pausa", "\u{6e38}\u{620f}\u{505c}\u{6b62}\u{4e2d}", "\u{904a}\u{6232}\u{505c}\u{6b62}\u{4e2d}"];
+/// (#: the player's number, in all of these.)
+const BY: Word = ["Paused by P#", "Pause de J#", "Pausa de J#", "\u{73a9}\u{5bb6} # \u{5df2}\u{505c}\u{6b62}\u{6e38}\u{620f}", "\u{73a9}\u{5bb6} # \u{5df2}\u{505c}\u{6b62}\u{904a}\u{6232}"];
+pub const GO_ON: Word = ["Continue", "Continuer", "Continuar", "\u{6062}\u{590d}\u{5bf9}\u{6218}", "\u{6062}\u{5fa9}\u{5c0d}\u{6230}"];
+/// ("Don't wait for player 2": the game's font has no word for "continue".)
+const WITHOUT: Word = ["Continue without P#", "Continuer sans J#", "Continuar sin J#", "\u{4e0d}\u{7b49}\u{73a9}\u{5bb6} #", "\u{4e0d}\u{7b49}\u{73a9}\u{5bb6} #"];
+const CONTROLS: Word = ["Controls", "Commandes", "Controles", "\u{64cd}\u{4f5c}\u{8bf4}\u{660e}", "\u{64cd}\u{4f5c}\u{8aaa}\u{660e}"];
+const END: Word = ["End match", "Terminer le match", "Terminar partida", "\u{7ed3}\u{675f}\u{5bf9}\u{6218}", "\u{7d50}\u{675f}\u{5c0d}\u{6230}"];
+const ASK: Word = [
+    "End the match for everyone?",
+    "Terminer le match pour tous ?",
+    "\u{bf}Terminar la partida para todos?",
+    "\u{4e3a}\u{6240}\u{6709}\u{4eba}\u{7ed3}\u{675f}\u{5bf9}\u{6218}\u{ff1f}",
+    "\u{70ba}\u{6240}\u{6709}\u{4eba}\u{7d50}\u{675f}\u{5c0d}\u{6230}\u{ff1f}",
+];
+const YES: Word = ["Yes", "Oui", "S\u{ed}", "\u{662f}", "\u{662f}"];
+/// (The screen's name is the game's "Local Match".)
+const RETURNING: Word = [
+    "Returning to the Local Match screen...",
+    "Retour \u{e0} l'\u{e9}cran Partie locale...",
+    "Volviendo a la pantalla Partida local...",
+    "\u{6b63}\u{5728}\u{8fd4}\u{56de}\u{672c}\u{5730}\u{5bf9}\u{6218}\u{753b}\u{9762}...",
+    "\u{6b63}\u{5728}\u{8fd4}\u{56de}\u{672c}\u{5730}\u{5c0d}\u{6230}\u{756b}\u{9762}...",
+];
+const PAD_GONE: Word = [
+    "P#: controller disconnected",
+    "J# : manette d\u{e9}connect\u{e9}e",
+    "J#: mando desconectado",
+    "\u{73a9}\u{5bb6} #\u{ff1a}\u{8fde}\u{63a5}\u{5df2}\u{65ad}\u{5f00}",
+    "\u{73a9}\u{5bb6} #\u{ff1a}\u{624b}\u{628a}\u{5df2}\u{4e2d}\u{65b7}\u{9023}\u{7dda}",
+];
+const YOURS_GONE: [Word; 2] = [
+    ["Controller disconnected.", "Manette d\u{e9}connect\u{e9}e.", "Mando desconectado.", "\u{8fde}\u{63a5}\u{5df2}\u{65ad}\u{5f00}", "\u{624b}\u{628a}\u{5df2}\u{4e2d}\u{65b7}\u{9023}\u{7dda}"],
+    ["Press A to continue", "Appuyez sur A", "Pulsa A", "\u{8bf7}\u{6309} A", "\u{8acb}\u{6309} A"],
+];
+
+const TITLE: [f32; 4] = [0.933, 0.808, 0.718, 1.0];
+const GREEN: [f32; 4] = [0.624, 0.906, 0.812, 1.0];
+const WHITE: [f32; 4] = [0.93, 0.93, 0.89, 1.0];
+const FADE: f64 = 0.15;
+
+/// The entries' plates; the question's Yes bar and Cancel.
+fn entry(i: usize) -> R {
+    [162.5, 106.0 + 38.0 * i as f32, 155.0, 28.0]
+}
+const YES_BAR: R = [110.0, 190.0, 260.0, 31.0];
+const CANCEL: R = [162.5, 237.0, 155.0, 28.0];
+/// The knob on the Yes bar: its width, and how far it goes.
+const KNOB: f32 = 71.0;
+const KNOB_WAY: f32 = 186.0;
+
+#[derive(Clone, PartialEq, Debug)]
+enum Look {
+    Menu { title: String, go: String, end: bool },
+    Told(Vec<String>),
+    Ask,
+    Count(u32),
+}
+
+struct State {
+    look: Option<Look>,
+    /// The last one shown (fading out).
+    last: Option<Look>,
+    alpha: f32,
+    now: f64,
+    /// The entry the box is on; the question's: 0 Yes, 1 Cancel.
+    at: usize,
+    asking: bool,
+    /// The Yes knob: how far it is (0-1), and where the mouse took it.
+    knob: f32,
+    drag: Option<f32>,
+    /// Yes by key: the knob goes over by itself from then on.
+    yes_at: Option<f64>,
+}
+
+static STATE: Mutex<State> =
+    Mutex::new(State { look: None, last: None, alpha: 0.0, now: 0.0, at: 0, asking: false, knob: 0.0, drag: None, yes_at: None });
+
+fn with_number(w: &Word, p: u32) -> String {
+    pick(w).replace('#', &(p + 1).to_string())
+}
+
+/// "P2, P3": the players in `bits` as `w` names one.
+fn numbers(w: &Word, bits: u8) -> String {
+    let who: Vec<String> = (0..4).filter(|p| bits >> p & 1 != 0).map(|p| (p + 1).to_string()).collect();
+    pick(w).replace('#', &who.join(", "))
+}
+
+/// What player `me`'s part shows.
+fn look(me: u32, phase: Phase, lost: u8, left: f64, asking: bool) -> Option<Look> {
+    Some(match phase {
+        Phase::Play => return None,
+        Phase::Ending => Look::Told(vec![pick(&RETURNING).into()]),
+        Phase::Count => Look::Count((left.ceil() as u32).clamp(1, 3)),
+        Phase::Stopped { .. } if lost >> me & 1 != 0 => Look::Told(YOURS_GONE.iter().map(|w| pick(w).into()).collect()),
+        Phase::Stopped { .. } if me == 0 && asking => Look::Ask,
+        Phase::Stopped { who } => {
+            // (Also if a controller drops out in somebody's pause: going on is
+            // without that player then.)
+            let gone = lost != 0;
+            let title = match who {
+                _ if gone => numbers(&PAD_GONE, lost),
+                None => pick(&PAUSED).into(),
+                Some(p) if p == me => pick(&PAUSED).into(),
+                Some(p) => with_number(&BY, p),
+            };
+            if me == 0 || who == Some(me) {
+                let go = if gone { numbers(&WITHOUT, lost) } else { pick(&GO_ON).into() };
+                Look::Menu { title, go, end: me == 0 }
+            } else {
+                Look::Told(vec![title])
+            }
+        }
+    })
+}
+
+/// Each pass, before the keys.
+pub fn update(now: f64) {
+    let seen = pause8::seen();
+    let mut s = STATE.lock().unwrap();
+    let dt = (now - s.now).clamp(0.0, 0.1);
+    s.now = now;
+    let new = seen.and_then(|(me, phase, lost, left)| look(me, phase, lost, left, s.asking));
+    let menu = |l: &Option<Look>| matches!(l, Some(Look::Menu { .. }));
+    if menu(&new) && !menu(&s.look) && !s.asking && !matches!(s.look, Some(Look::Ask)) {
+        s.at = 0;
+    }
+    if !matches!(new, Some(Look::Ask)) {
+        (s.asking, s.yes_at, s.drag, s.knob) = (false, None, None, 0.0);
+    }
+    if seen.is_some_and(|v| v.0 == 0) {
+        // One tick for the whole room: player 1's part.
+        if let (Some(Look::Count(n)), o) = (&new, &s.look) {
+            if o.as_ref() != Some(&Look::Count(*n)) {
+                crate::split::sound(MOVE);
+            }
+        }
+    }
+    if let Some(l) = &new {
+        s.last = Some(l.clone());
+    }
+    s.look = new;
+    let step = (dt / FADE) as f32;
+    s.alpha = if s.look.is_some() { (s.alpha + step).min(1.0) } else { (s.alpha - step).max(0.0) };
+    // (The picture after "Returning..." is the lobby's: gone at once.)
+    if s.look.is_none() && seen.is_none() {
+        s.alpha = 0.0;
+    }
+    if let Some(t) = s.yes_at {
+        s.knob = ((now - t) / 0.25).clamp(0.0, 1.0) as f32;
+    }
+    if s.yes_at.is_some() && s.knob >= 1.0 {
+        s.yes_at = None;
+        drop(s);
+        pause8::end();
+    }
+}
+
+/// `SND_VS_SE_SWITCH`, `SND_VS_SE_CAUTION`, `SND_VS_SE_KETTEI`.
+const MOVE: u32 = 9;
+const ERROR: u32 = 6;
+const CHOSE: u32 = 3;
+
+/// It is up: the keys and the pointer are its own.
+pub fn covers() -> bool {
+    STATE.lock().unwrap().look.is_some()
+}
+
+/// The person has something to choose (a pointer, hints).
+pub fn menu() -> bool {
+    matches!(STATE.lock().unwrap().look, Some(Look::Menu { .. } | Look::Ask))
+}
+
+fn places(l: &Option<Look>) -> Vec<R> {
+    match l {
+        Some(Look::Menu { end, .. }) => (0..2 + *end as usize).map(entry).collect(),
+        Some(Look::Ask) => vec![YES_BAR, CANCEL],
+        _ => Vec::new(),
+    }
+}
+
+/// Where the selection box is.
+pub fn focus() -> Option<R> {
+    let s = STATE.lock().unwrap();
+    places(&s.look).get(s.at).copied()
+}
+
+/// The box up (-1) or down.
+pub fn step(d: i32) {
+    let mut s = STATE.lock().unwrap();
+    let n = places(&s.look).len() as i32;
+    let to = (s.at as i32 + d).clamp(0, (n - 1).max(0)) as usize;
+    if n > 0 && to != s.at && s.yes_at.is_none() {
+        s.at = to;
+        crate::split::sound(MOVE);
+    }
+}
+
+/// The pointer moved: the box goes to what is under it.
+pub fn hover(at: (f32, f32)) {
+    let mut s = STATE.lock().unwrap();
+    if let Some(i) = places(&s.look).iter().position(|r| contains(*r, at)).filter(|_| s.yes_at.is_none()) {
+        s.at = i;
+    }
+}
+
+fn contains([x, y, w, h]: R, (px, py): (f32, f32)) -> bool {
+    (x..x + w).contains(&px) && (y..y + h).contains(&py)
+}
+
+/// What the chosen place does.
+enum Does {
+    GoOn,
+    Controls,
+    Ask,
+    Yes,
+    Cancel,
+}
+
+/// A / Enter: the place the box is on.
+pub fn choose() {
+    let does = {
+        let s = STATE.lock().unwrap();
+        match (&s.look, s.at) {
+            (Some(Look::Menu { .. }), 0) => Does::GoOn,
+            (Some(Look::Menu { .. }), 1) => Does::Controls,
+            (Some(Look::Menu { .. }), _) => Does::Ask,
+            (Some(Look::Ask), 0) => Does::Yes,
+            (Some(Look::Ask), _) => Does::Cancel,
+            // Not this person's to decide.
+            (Some(Look::Told(_)), _) if matches!(pause8::seen(), Some((_, Phase::Stopped { .. }, ..))) => Does::GoOn,
+            _ => return,
+        }
+    };
+    run(does);
+}
+
+/// B / Esc / Backspace / right click / Menu.
+pub fn go_back() {
+    run(if matches!(STATE.lock().unwrap().look, Some(Look::Ask)) { Does::Cancel } else { Does::GoOn });
+}
+
+fn run(d: Does) {
+    if let Does::GoOn = d {
+        match pause8::go_on() {
+            Answer::Done => crate::split::sound(CHOSE),
+            Answer::Error => crate::split::sound(ERROR),
+            Answer::Nothing => {}
+        }
+        return;
+    }
+    if pause8::deaf() {
+        return;
+    }
+    crate::split::sound(CHOSE);
+    let mut s = STATE.lock().unwrap();
+    match d {
+        Does::Controls => crate::controls::toggle(),
+        Does::Ask => (s.asking, s.at) = (true, 1),
+        Does::Cancel => (s.asking, s.at, s.yes_at, s.knob) = (false, 2, None, 0.0),
+        Does::Yes if s.yes_at.is_none() => s.yes_at = Some(s.now),
+        _ => {}
+    }
+    let asking = s.asking;
+    drop(s);
+    pause8::set_asking(asking);
+}
+
+/// The mouse (`phase` 0 down, 1 moves, 3 up) while it is up; the Yes knob is
+/// taken to the right end, as on the game's questions.
+pub fn mouse(phase: u32, at: (f32, f32)) {
+    let mut s = STATE.lock().unwrap();
+    if matches!(s.look, Some(Look::Ask)) {
+        let way = |x: f32, from: f32| ((x - from) / KNOB_WAY).clamp(0.0, 1.0);
+        match (phase, s.drag) {
+            (0, _) if contains([YES_BAR[0], YES_BAR[1], KNOB + 2.0, YES_BAR[3]], at) => {
+                (s.drag, s.at) = (Some(at.0), 0);
+                return;
+            }
+            (1, Some(from)) => {
+                s.knob = way(at.0, from);
+                return;
+            }
+            (3, Some(_)) => {
+                let yes = s.knob > 0.9;
+                (s.drag, s.knob) = (None, if yes { 1.0 } else { 0.0 });
+                drop(s);
+                if yes && !pause8::deaf() {
+                    crate::split::sound(CHOSE);
+                    pause8::end();
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    let hit = places(&s.look).iter().position(|r| contains(*r, at));
+    if let Some(i) = hit.filter(|&i| phase == 0 && !(i == 0 && matches!(s.look, Some(Look::Ask)))) {
+        s.at = i;
+        drop(s);
+        choose();
+    }
+}
+
+/// A line around `c`, smaller if it is wider than `room`. (The Chinese font
+/// is set smaller, as in the rest of the port.)
+fn line(text: &str, c: (f32, f32), room: f32, colour: [f32; 4]) -> Ui {
+    let mut size = if crate::lang::chinese() { 19.0 } else { 25.0 };
+    while label_width(text, size) > room && size > 10.0 {
+        size -= 0.5;
+    }
+    Ui::Label((c.0 - label_width(text, size) / 2.0, c.1 - 0.2), text.into(), size, colour)
+}
+
+fn plate(r: R, text: &str) -> [Ui; 2] {
+    [pic(Sheet::Plates, [1.0, 3.0, 154.0, 30.0], r, [1.0; 4]), line(text, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), 143.0, GREEN)]
+}
+
+/// The timer's digits (on the OK marks' sheet), large: x and width of 1, 2, 3.
+const DIGITS: [(f32, f32); 3] = [(173.5, 9.5), (186.7, 15.3), (203.3, 14.0)];
+
+pub fn ui() -> Vec<Ui> {
+    let s = STATE.lock().unwrap();
+    let Some(look) = s.last.as_ref().filter(|_| s.alpha > 0.0) else { return Vec::new() };
+    let dim = if matches!(look, Look::Count(_)) { 0.22 } else { 0.5 };
+    let mut ui = vec![Ui::Rect([0.0, 0.0, 480.0, 320.0], [0.0, 0.01, 0.02, dim])];
+    let mut window = |[x, y, w, h]: R, a: f32| ui.extend(back(x, y, w, h, [1.0, 1.0, 1.0, a], [0.0; 3]));
+    match look {
+        Look::Menu { title, go, end } => {
+            window([99.0, 66.0, 282.0, if *end { 158.0 } else { 120.0 }], 0.93);
+            ui.push(line(title, (240.0, 85.0), 250.0, TITLE));
+            ui.extend(plate(entry(0), go));
+            ui.extend(plate(entry(1), pick(&CONTROLS)));
+            if *end {
+                ui.extend(plate(entry(2), pick(&END)));
+            }
+        }
+        Look::Told(lines) => {
+            let h = if lines.len() == 1 { 46.0 } else { 66.0 };
+            window([99.0, 92.0, 282.0, h], 0.93);
+            for (i, t) in lines.iter().enumerate() {
+                let y = 92.0 + h / 2.0 + (i as f32 - (lines.len() as f32 - 1.0) / 2.0) * 22.0;
+                ui.push(line(t, (240.0, y), 250.0, if i == 0 { TITLE } else { WHITE }));
+            }
+        }
+        Look::Ask => {
+            window([99.0, 66.0, 282.0, 112.0], 0.93);
+            ui.push(line(pick(&ASK), (240.0, 122.0), 250.0, WHITE));
+            ui.push(Ui::Rect(YES_BAR, [0.0, 0.0, 0.0, 0.8]));
+            ui.push(pic(Sheet::Windows, [212.0, 191.0, 253.0, 28.0], [113.0, 191.5, 253.0, 28.0], [1.0, 1.0, 1.0, 0.9]));
+            ui.push(line(pick(&YES), (240.0, 205.5), 100.0, WHITE));
+            ui.push(pic(Sheet::Plates, [290.0, 268.0, 71.0, 27.0], [111.0 + s.knob * KNOB_WAY, 191.0, KNOB, 29.0], [1.0; 4]));
+            ui.extend(plate(CANCEL, crate::actions::Act::Cancel.label()));
+        }
+        Look::Count(n) => {
+            window([185.0, 62.0, 110.0, 62.0], 0.85);
+            let (x, w) = DIGITS[(*n as usize).clamp(1, 3) - 1];
+            ui.push(pic(Sheet::Marks, [x, 50.5, w, 27.5], [240.0 - w * 0.875, 69.0, w * 1.75, 48.0], [1.0; 4]));
+        }
+    }
+    ui.into_iter().map(|u| u.faded(s.alpha)).collect()
+}
+
+/// The pause button's picture in play (the game shows its own alone only).
+pub fn disc() -> Ui {
+    pic(Sheet::Plates, [6.0, 36.0, 38.0, 38.0], [137.5, 0.0, 37.0, 37.0], [1.0, 1.0, 1.0, 0.8])
+}
+
+/// The hints of the bar.
+pub fn hints() -> Vec<crate::actions::Act> {
+    use crate::actions::Act;
+    match STATE.lock().unwrap().look {
+        Some(Look::Menu { .. }) => vec![Act::Select, Act::Continue],
+        Some(Look::Ask) => vec![Act::Select, Act::Back],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_is_the_pausers_and_player_1s() {
+        let by = |me, who| look(me, Phase::Stopped { who: Some(who) }, 0, 0.0, false).unwrap();
+        assert!(matches!(by(0, 0), Look::Menu { end: true, .. }));
+        assert!(matches!(by(1, 1), Look::Menu { end: false, .. }));
+        assert_eq!(by(0, 1), Look::Menu { title: "Paused by P2".into(), go: "Continue".into(), end: true });
+        assert_eq!(by(2, 1), Look::Told(vec!["Paused by P2".into()]));
+    }
+
+    #[test]
+    fn a_lost_controller() {
+        let at = |me, lost| look(me, Phase::Stopped { who: None }, lost, 0.0, false).unwrap();
+        assert_eq!(at(0, 0b10), Look::Menu { title: "P2: controller disconnected".into(), go: "Continue without P2".into(), end: true });
+        assert_eq!(at(1, 0b10), Look::Told(vec!["Controller disconnected.".into(), "Press A to continue".into()]));
+        assert_eq!(at(2, 0b10), Look::Told(vec!["P2: controller disconnected".into()]));
+        // In P3's pause: the same, and P3's words again once it is back.
+        let in_3s = |me, lost| look(me, Phase::Stopped { who: Some(2) }, lost, 0.0, false).unwrap();
+        assert_eq!(in_3s(0, 0b110), Look::Menu { title: "P2, 3: controller disconnected".into(), go: "Continue without P2, 3".into(), end: true });
+        assert_eq!(in_3s(2, 0b10), Look::Menu { title: "P2: controller disconnected".into(), go: "Continue without P2".into(), end: false });
+        assert_eq!(in_3s(0, 0), Look::Menu { title: "Paused by P3".into(), go: "Continue".into(), end: true });
+    }
+
+    #[test]
+    fn the_countdown_shows_3_2_1() {
+        let n = |left| look(1, Phase::Count, 0, left, false).unwrap();
+        assert_eq!([n(3.0), n(2.01), n(2.0), n(0.99), n(0.0)], [3, 3, 2, 1, 1].map(Look::Count));
+    }
+
+    #[test]
+    fn words_are_there_in_every_language() {
+        for w in [&PAUSED, &BY, &GO_ON, &WITHOUT, &CONTROLS, &END, &ASK, &YES, &RETURNING, &PAD_GONE, &YOURS_GONE[0], &YOURS_GONE[1]] {
+            crate::lang::tests::check(w);
+        }
+    }
+}

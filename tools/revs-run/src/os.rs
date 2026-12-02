@@ -12,11 +12,17 @@ pub struct Heap {
     end: u32,
     free: Vec<Vec<u32>>,
     used: u64,
+    /// Blocks handed out while `watching` and not freed since, with the
+    /// game code that asked (`caller`: set by malloc and the others) (eight.rs
+    /// REVS_EIGHT_HEAP: what players 5-8's models loaded, what a match left).
+    pub watched: std::collections::HashMap<u32, u32>,
+    pub watching: bool,
+    pub caller: u32,
 }
 
 impl Heap {
     pub fn new(start: u32, end: u32) -> Heap {
-        Heap { next: start, end, free: vec![Vec::new(); 32], used: 0 }
+        Heap { next: start, end, free: vec![Vec::new(); 32], used: 0, watched: Default::default(), watching: false, caller: 0 }
     }
     pub fn used(&self) -> u64 {
         self.used
@@ -43,12 +49,16 @@ impl Heap {
         h.wr32(p, k);
         h.wr32(p + 4, size);
         self.used += 1 << k;
+        if self.watching {
+            self.watched.insert(p + 8, self.caller);
+        }
         p + 8
     }
     pub fn free(&mut self, h: &Host, a: u32) {
         if a == 0 {
             return;
         }
+        self.watched.remove(&a);
         let k = h.rd32(a - 8);
         self.used -= 1 << k;
         self.free[k as usize].push(a - 8);
@@ -56,6 +66,21 @@ impl Heap {
     pub fn size(&self, h: &Host, a: u32) -> u32 {
         h.rd32(a - 4)
     }
+    /// The blocks on the free lists (start of the block, its class size).
+    pub fn free_blocks(&self) -> Vec<(u32, u32)> {
+        self.free.iter().enumerate().flat_map(|(k, v)| v.iter().map(move |&p| (p, 1u32 << k))).collect()
+    }
+}
+
+/// The game code an allocation is for (REVS_EIGHT_HEAP=2): the return
+/// address, or, from operator new (libstdc++) and the game's `_hiMalloc`
+/// wrapper, the first game code address saved on the stack (a guess).
+fn alloc_caller(h: &Host, c: &Cpu) -> u32 {
+    let wrapper = |a: u32| a >= 0x40_0000 || (0x2e_2e40..0x2e_2e50).contains(&a);
+    if !wrapper(c.r[14]) || !h.heap.watching {
+        return c.r[14];
+    }
+    (0..24u32).map(|k| h.rd32(c.r[13] + 4 * k)).find(|&w| (0x1000..0x31_d550).contains(&w) && !wrapper(w)).unwrap_or(c.r[14])
 }
 
 /// Zeroed guest heap block of `size` bytes (calloc).
@@ -201,6 +226,17 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
     }
     let a = |i| arg(h, c, i);
     let (a0, a1, a2) = (a(0), a(1), a(2));
+    if cfg!(rc_watch) {
+        // Research builds: the copies the game asks for count as its own reads / writes (watch.rs).
+        match name {
+            "memcpy" | "memmove" => crate::watch::native(name, Some((a0, a2)), Some((a1, a2))),
+            "memset" => crate::watch::native(name, Some((a0, a2)), None),
+            "bzero" => crate::watch::native(name, Some((a0, a1)), None),
+            "strcpy" | "strcat" => crate::watch::native(name, Some((a0, strlen(h, a1) + 1)), Some((a1, strlen(h, a1) + 1))),
+            "strncpy" => crate::watch::native(name, Some((a0, a2)), Some((a1, strlen(h, a1).min(a2)))),
+            _ => {}
+        }
+    }
     let r0 = match name {
         // memory and strings
         "memcpy" | "memmove" => {
@@ -249,14 +285,18 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
         }
         // heap
         "malloc" | "_Znwm" | "_Znam" => {
+            let who = alloc_caller(h, c);
             let mut heap = std::mem::replace(&mut h.heap, Heap::new(0, 0));
+            heap.caller = who;
             let p = heap.alloc(h, a0);
             h.heap = heap;
             p
         }
         "calloc" => {
             let n = a0.saturating_mul(a1);
+            let who = alloc_caller(h, c);
             let mut heap = std::mem::replace(&mut h.heap, Heap::new(0, 0));
+            heap.caller = who;
             let p = heap.alloc(h, n);
             h.heap = heap;
             unsafe { std::ptr::write_bytes(h.at(p), 0, n as usize) };
@@ -269,7 +309,9 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             0
         }
         "realloc" => {
+            let who = alloc_caller(h, c);
             let mut heap = std::mem::replace(&mut h.heap, Heap::new(0, 0));
+            heap.caller = who;
             let p = if a0 == 0 {
                 heap.alloc(h, a1)
             } else {

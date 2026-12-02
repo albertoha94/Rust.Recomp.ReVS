@@ -10,11 +10,28 @@
 //!   rematch question ("Would you like a rematch in the same session?", an
 //!   overlay on the results), 65535 its Yes (back to the session's lobby).
 //!
-//! - Player 1 never sees the Local Match menu: a jump to it goes to Create
-//!   Session instead, and from Create Session (Back) to the main menu. Join
-//!   Session found nothing on one PC and Profile only shows Local Match
-//!   records (for a Records screen later). Split-screen players 2-4 still go
-//!   through it to Join Session (autonav.rs).
+//! - The main menu's Match (the game's Local Match button) goes straight to
+//!   Training's setup, the Match screen (matchscr.rs): the pages between
+//!   (Single Player -8, Team / Free For All -265) only set the mode and the
+//!   music the main menu plays already, and enter you as a player
+//!   (`ConnectTraining`, at their OK): done here. Its Back goes to the main
+//!   menu, without "Quit Training?" (-269).
+//! - Coin Shoot (the game's Single Player button) goes straight to its first
+//!   page (-258), and that page's Back (-256, the Single Player menu) to the
+//!   main menu, and so do its results' OK (65536, "back" in the
+//!   script) and Yes on its pause's quit question (task 39; the title's
+//!   script then opens the old Single Player page by itself: it is not drawn
+//!   and its Back is pressed for you, `skipping`).
+//! - With people joined (split.rs) the Local Match button leads to Create
+//!   Session instead of the Local Match menu, and Back there, or leaving the
+//!   lobby, to the main menu. Split-screen players 2-4 still go through the
+//!   Local Match menu to Join Session (autonav.rs).
+//! - The first Local Match of a save never shows "Local Matches require
+//!   Bluetooth. (...)" (-9, an overlay on the main menu; its OK jumps to -10):
+//!   the jump goes where its OK leads. The game marks and saves "Local Match
+//!   opened" (`BioVS_UserData` +0xd, `SetSelectedLocalMatch`, `Save(2)`) as it
+//!   picks this jump (`BioVS_Hdl_Ttl_TMenu::TestCondition` 0x91350), not at the
+//!   OK, so nothing is left out.
 //! - The rematch question is answered Yes for every player without showing
 //!   it: its jump becomes the Yes's.
 //!
@@ -34,6 +51,7 @@
 //! game steps run).
 
 use crate::{Cpu, Host};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// `BioVS_GameTaskManager::JumpNext(long)`.
 pub const JUMP_NEXT: u32 = 0x83aa0;
@@ -44,11 +62,41 @@ const CURRENT: u32 = 0x18;
 
 const MAIN_MENU: i32 = -4;
 const LOCAL_MENU: i32 = -10;
+/// "Local Matches require Bluetooth...", the first time on a save.
+const BLUETOOTH_NOTICE: i32 = -9;
 /// The Local Match menu again, when backing out of Create Session or leaving
 /// a lobby.
 const LOCAL_MENU_BACK: i32 = -280;
 const CREATE_SESSION: i32 = -283;
 const REMATCH: i32 = -497;
+/// The match, and what comes after it (the results).
+const MATCH: i32 = 25;
+const AFTER_MATCH: i32 = 27;
+/// The results' first page.
+const RESULTS: i32 = -482;
+/// Single Player (Training / Coin Shoot), and again when backing out of
+/// Coin Shoot.
+const SINGLE_MENU: i32 = -8;
+const SINGLE_MENU_BACK: i32 = -256;
+const COIN_SHOOT: i32 = -258;
+/// Training: Team / Free For All, the setup, "Quit Training?".
+const TRAINING_MENU: i32 = -265;
+const SETUP: i32 = -268;
+const QUIT_TRAINING: i32 = -269;
+/// The Match screen's pages alone: stage, "Beginning mission", character.
+/// (The split lobby has its own.)
+const SETUP_PAGES: [i32; 3] = [-271, -273, -276];
+/// `BioVS_CommonData` + VS mode, and Training's (`SetVSMode(4)`).
+const VS_MODE: u32 = 0x391620 + 0x34;
+const TRAINING: u8 = 4;
+/// `BioVS_LocalConnect` (static) and its `ConnectTraining()`.
+const LOCAL_CONNECT: u32 = 0x391b88;
+const CONNECT_TRAINING: u32 = 0xabf98;
+/// `BioVS_LocalConnect::Close()`: ends the session (Training's too) and
+/// clears its places.
+const CLOSE_CONNECTION: u32 = 0xaac18;
+/// The lobby's leave question.
+const LEAVE_QUESTION: i32 = -288;
 
 /// `--fast-join` (split-screen players 2-4): the logos and the title rushed,
 /// the menus tapped through quickly.
@@ -131,33 +179,210 @@ fn log_on() -> bool {
 }
 
 /// The id to jump to instead of `to`, from `cur`.
-fn instead(cur: i32, to: i32, child: bool) -> i32 {
+/// `people`: how many play on this PC (split-screen from 2).
+fn instead(cur: i32, to: i32, child: bool, people: u32) -> i32 {
+    let to = if to == BLUETOOTH_NOTICE && cur == MAIN_MENU { LOCAL_MENU } else { to };
     match to {
         // (JumpNext moves the menu script: called from outside it, the
         // script's next step undoes it, so a button's own jump is changed.)
-        LOCAL_MENU | LOCAL_MENU_BACK if !child && cur == CREATE_SESSION => MAIN_MENU,
-        LOCAL_MENU | LOCAL_MENU_BACK if !child => CREATE_SESSION,
+        LOCAL_MENU if !child && cur == MAIN_MENU => if people > 1 { CREATE_SESSION } else { SETUP },
+        LOCAL_MENU | LOCAL_MENU_BACK if !child => MAIN_MENU,
+        SINGLE_MENU if !child && cur == MAIN_MENU => COIN_SHOOT,
+        SINGLE_MENU | SINGLE_MENU_BACK | TRAINING_MENU | QUIT_TRAINING if !child => MAIN_MENU,
         REMATCH => REMATCH_YES,
+        // Pressed in the same moment as the start of the split-screen: on
+        // the way, not to a page that would open under "Starting".
+        _ if SETUP_PAGES.contains(&to) && !child && people > 1 => MAIN_MENU,
         _ => to,
     }
 }
 
+/// The old Single Player page (Training, Coin Shoot) is on screen. The
+/// title's script can still open it by itself (where a match quit through the
+/// game's own pause dialog came back to before 0.4's "End match" alone), and
+/// its Back (`SCRIPT_BACK` from the title) opened it again.
+fn single_page() -> bool {
+    let names: Vec<String> = crate::lyt::raw_buttons().iter().map(|b| b.name.clone()).collect();
+    single_page_of(&names)
+}
+
+fn single_page_of(names: &[String]) -> bool {
+    let has = |n: &str| names.iter().any(|b| b == n);
+    has("BtnSel1") && has("BtnSel2") && has("BtnBack") && has("BtnOption") && !has("BtnSel3") && !has("BtnOK") && !has("BtnOffline")
+}
+
+/// "Back" in the title's script (its previous page).
+const SCRIPT_BACK: i32 = 65536;
+
+/// Tasks: after a match ended by Yes on its pause's "End the mission and
+/// return to the top screen?" (from 0x169038), and the results' task.
+const QUIT_TASK: i32 = 39;
+const RESULTS_TASK: i32 = 26;
+/// `VS_MODE`: Coin Shoot's.
+const COIN_SHOOT_MODE: u8 = 3;
+
+/// The old Single Player page has been on screen since the last jump (its
+/// Back and Help go when the page starts to leave, so the jump itself can't
+/// always tell it).
+static ON_SINGLE: AtomicBool = AtomicBool::new(false);
+/// The last task the manager jumped to (ids from 0 up).
+static LAST_TASK: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// Coin Shoot (or Training) alone was quit by its pause: the title's script
+/// opens the old Single Player page by itself (no jump to change). From that
+/// jump to the next one the page is not drawn and its Back is pressed
+/// (autonav.rs), which leads to the main menu (`from_single_page`). The
+/// time it began (`f64` bits; 0 = off).
+static SKIP_SINCE: AtomicU64 = AtomicU64::new(0);
+/// Never longer than this (s): the page didn't come.
+const SKIP_FOR: f64 = 10.0;
+
+/// The old Single Player page is being skipped: nothing of the game's
+/// screens is drawn, nor the port's bar.
+pub fn skipping() -> bool {
+    SKIP_SINCE.load(Relaxed) != 0
+}
+
+/// Every pass of the run loop: notes the old Single Player page; ends a skip
+/// that takes too long.
+pub fn pass(now: f64) {
+    if single_page() {
+        ON_SINGLE.store(true, Relaxed);
+    }
+    let since = SKIP_SINCE.load(Relaxed);
+    if since != 0 && now - f64::from_bits(since) > SKIP_FOR {
+        println!("flow: ERROR: the old Single Player page didn't come in {SKIP_FOR} s after a quit: shown as it is");
+        SKIP_SINCE.store(0, Relaxed);
+    }
+}
+
+/// While skipping: where to press the page's Back, once it takes presses.
+pub fn skip_back_at() -> Option<(f32, f32)> {
+    if !skipping() || !single_page() {
+        return None;
+    }
+    crate::lyt::raw_buttons().iter().find(|b| b.name == "BtnBack" && b.enabled).map(|b| b.centre())
+}
+
+/// A jump from the old Single Player page: Back to the main menu, Training to
+/// the Match screen (as the main menu's Match), Coin Shoot as it is.
+fn from_single_page(to: i32) -> i32 {
+    match to {
+        SCRIPT_BACK | SINGLE_MENU_BACK | LOCAL_MENU_BACK => MAIN_MENU,
+        TRAINING_MENU => SETUP,
+        _ => to,
+    }
+}
+
+/// The step of the last jump to the leave question (u64::MAX: another jump
+/// came after it, or none yet).
+static LEAVE_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+/// Steps after that jump in which the dialog that opens is that question.
+const LEAVE_OPENS: u64 = 40;
+
+/// A dialog opening now is "You will leave your current game session.
+/// Continue?" (Back in the Local Match lobby). By the jump: the lobby stays
+/// the manager's current id under it, and Cancel closes it without a jump.
+pub fn leave_question(h: &Host) -> bool {
+    opens_now(LEAVE_ASKED.load(std::sync::atomic::Ordering::Relaxed), h.ui.steps)
+}
+
+/// The last button used on the main menu was Coin Shoot: the selection box
+/// is on it again after Back.
+static COINS_LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn coins_last() -> bool {
+    COINS_LAST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The last jump was to "Beginning mission" in a Local Match (the host's two
+/// pages, a guest's two).
+static BEGINNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const BEGIN_PAGES: [i32; 4] = [-301, -302, -321, -322];
+pub fn beginning() -> bool {
+    BEGINNING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The leave question was the last jump (it is open, or was cancelled).
+pub fn leave_asked() -> bool {
+    LEAVE_ASKED.load(std::sync::atomic::Ordering::Relaxed) != u64::MAX
+}
+
+fn opens_now(asked: u64, now: u64) -> bool {
+    asked <= now && now - asked <= LEAVE_OPENS
+}
+
 /// At `JUMP_NEXT`'s entry.
-pub fn on_jump(h: &Host, c: &mut Cpu) {
+pub fn on_jump(h: &mut Host, c: &mut Cpu) {
     let (to, cur) = (c.r[1] as i32, h.rd32(c.r[0] + CURRENT) as i32);
     MANAGER.store(c.r[0], std::sync::atomic::Ordering::Relaxed);
     let from_action = c.r[14] == FROM_ACTION;
     let child = crate::split::child().is_some();
-    let new = if from_action {
-        instead(cur, to, child)
+    let coin_shoot = h.rd8(VS_MODE) == COIN_SHOOT_MODE;
+    let on_single = ON_SINGLE.swap(false, Relaxed) || single_page();
+    let last_task = LAST_TASK.load(Relaxed);
+    let new = if from_action && cur == TITLE && [RESULTS, REMATCH].contains(&to) && crate::pause8::leaving() {
+        // The results after "End match": straight to the lobby.
+        REMATCH_YES
+    } else if from_action && cur == TITLE && !child && on_single {
+        from_single_page(to)
+    } else if from_action && cur == TITLE && !child && to == SCRIPT_BACK && last_task == RESULTS_TASK && coin_shoot {
+        // Coin Shoot's results' OK: the game's way back is the old Single
+        // Player page; Coin Shoot is started from the main menu now.
+        MAIN_MENU
+    } else if from_action {
+        instead(cur, to, child, crate::split::players())
     } else {
         to
     };
     if log_on() {
         println!("jump: {to} from {cur} (lr {:#x}, {:.2} s, step {}){}", c.r[14], h.ui.now(), h.ui.steps, if new != to { format!(" -> {new}") } else { String::new() });
     }
+    if [MATCH, AFTER_MATCH].contains(&new) {
+        crate::pause8::reset();
+    }
+    if new >= 0 && new != SCRIPT_BACK && new != REMATCH_YES {
+        LAST_TASK.store(new, Relaxed);
+    }
+    let alone_quit = new == QUIT_TASK && cur == MATCH && !child && crate::split::players() <= 1 && [COIN_SHOOT_MODE, TRAINING].contains(&h.rd8(VS_MODE));
+    if alone_quit {
+        println!("flow: {} quit alone: the old Single Player page is skipped", if coin_shoot { "Coin Shoot" } else { "Training" });
+    }
+    SKIP_SINCE.store(if alone_quit { h.ui.now().max(f64::MIN_POSITIVE).to_bits() } else { 0 }, Relaxed);
+    if new == MAIN_MENU && cur == TITLE && from_action && to != MAIN_MENU {
+        // Back from Coin Shoot: the box on its button again.
+        COINS_LAST.store(coin_shoot, Relaxed);
+    }
+    crate::pause8::jumped(![AFTER_MATCH, TITLE, RESULTS].contains(&new));
+    LEAVE_ASKED.store(if new == LEAVE_QUESTION { h.ui.steps } else { u64::MAX }, std::sync::atomic::Ordering::Relaxed);
+    BEGINNING.store(BEGIN_PAGES.contains(&new), std::sync::atomic::Ordering::Relaxed);
     if from_action && to == MAIN_MENU && cur == TITLE {
         PAST_TITLE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if from_action && to == LOCAL_MENU_BACK && new == MAIN_MENU {
+        // Out of the split lobby: on to the Match screen (split.rs).
+        crate::split::going_back();
+    }
+    if cur == MAIN_MENU && from_action {
+        COINS_LAST.store(new == COIN_SHOOT, std::sync::atomic::Ordering::Relaxed);
+    }
+    if new == SETUP && (cur == MAIN_MENU || cur == TITLE) {
+        if crate::split::busy() {
+            crate::eight::to_alone(h);
+        }
+        h.wr8(VS_MODE, TRAINING);
+        crate::guest_call(c, CONNECT_TRAINING, &[LOCAL_CONNECT]);
+    }
+    // The Match screen's session (made by ConnectTraining above) is closed
+    // where the port leaves it for the main menu ("Quit Training?" skipped,
+    // so the game's own close never runs). Left open, its places put a
+    // player 2 in Coin Shoot (user, 2026-12-20). Coin Shoot closes it too, in
+    // case another way left it open. The Match screen keeps its number
+    // (matchscr.rs); opening it again connects again.
+    let leaves_setup = to == QUIT_TRAINING && new == MAIN_MENU && crate::split::players() <= 1;
+    if !child && (leaves_setup || new == COIN_SHOOT && cur == MAIN_MENU) {
+        crate::guest_call(c, CLOSE_CONNECTION, &[LOCAL_CONNECT]);
+        if log_on() {
+            println!("flow: the Match screen's session closed");
+        }
     }
     if new == JOIN_SEARCH {
         AT_SEARCH.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -173,19 +398,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn local_match_menu_is_skipped_both_ways() {
-        assert_eq!(instead(MAIN_MENU, LOCAL_MENU, false), CREATE_SESSION);
-        assert_eq!(instead(CREATE_SESSION, LOCAL_MENU, false), MAIN_MENU);
-        assert_eq!(instead(CREATE_SESSION, LOCAL_MENU_BACK, false), MAIN_MENU);
-        // Leaving the lobby (its dialog's Yes) goes back to Create Session.
-        assert_eq!(instead(-288, LOCAL_MENU_BACK, false), CREATE_SESSION);
-        // Players 2-4 go through it to Join Session.
-        assert_eq!(instead(MAIN_MENU, LOCAL_MENU, true), LOCAL_MENU);
+    fn match_goes_straight_to_its_screen() {
+        assert_eq!(instead(MAIN_MENU, LOCAL_MENU, false, 1), SETUP);
+        assert_eq!(instead(SETUP, QUIT_TRAINING, false, 1), MAIN_MENU);
+        // Back from a match the manager's current id is another one.
+        assert_eq!(instead(REMATCH_YES, QUIT_TRAINING, false, 1), MAIN_MENU);
+        // The setup's own pages stay.
+        assert_eq!(instead(SETUP, -276, false, 1), -276);
+        assert_eq!(instead(-276, SETUP, false, 1), SETUP);
+        // Stage or character pressed as the split-screen starts.
+        assert_eq!(instead(SETUP, -271, false, 1), -271);
+        assert_eq!(instead(SETUP, -271, false, 2), MAIN_MENU);
+        assert_eq!(instead(REMATCH_YES, -276, false, 3), MAIN_MENU);
+    }
+
+    #[test]
+    fn with_people_joined_it_goes_to_a_session() {
+        assert_eq!(instead(MAIN_MENU, LOCAL_MENU, false, 2), CREATE_SESSION);
+        assert_eq!(instead(CREATE_SESSION, LOCAL_MENU, false, 2), MAIN_MENU);
+        assert_eq!(instead(CREATE_SESSION, LOCAL_MENU_BACK, false, 2), MAIN_MENU);
+        // Leaving the lobby (its dialog's Yes).
+        assert_eq!(instead(-288, LOCAL_MENU_BACK, false, 2), MAIN_MENU);
+        // Players 2-4 go through the Local Match menu to Join Session.
+        assert_eq!(instead(MAIN_MENU, LOCAL_MENU, true, 2), LOCAL_MENU);
+    }
+
+    #[test]
+    fn coin_shoot_opens_from_the_main_menu() {
+        assert_eq!(instead(MAIN_MENU, SINGLE_MENU, false, 1), COIN_SHOOT);
+        assert_eq!(instead(COIN_SHOOT, SINGLE_MENU_BACK, false, 1), MAIN_MENU);
+    }
+
+    #[test]
+    fn only_the_leave_question_is_known() {
+        assert!(opens_now(100, 100) && opens_now(100, 100 + LEAVE_OPENS));
+        assert!(!opens_now(100, 101 + LEAVE_OPENS), "a later question in the lobby");
+        assert!(!opens_now(u64::MAX, 100), "no leave question asked");
+    }
+
+    #[test]
+    fn bluetooth_notice_is_skipped() {
+        // Where its OK leads: player 1 to the Match screen, players 2-4 to
+        // the Local Match menu.
+        assert_eq!(instead(MAIN_MENU, BLUETOOTH_NOTICE, false, 1), SETUP);
+        assert_eq!(instead(MAIN_MENU, BLUETOOTH_NOTICE, true, 2), LOCAL_MENU);
+        assert_eq!(instead(TITLE, BLUETOOTH_NOTICE, false, 1), BLUETOOTH_NOTICE);
+    }
+
+    #[test]
+    fn the_old_single_player_page_leads_on() {
+        let page: Vec<String> = ["BtnSel1", "BtnSel2", "BtnHelp", "BtnBack", "BtnOption"].map(String::from).to_vec();
+        assert!(single_page_of(&page));
+        assert!(!single_page_of(&[page.clone(), vec!["BtnOffline".into()]].concat()), "the main menu");
+        assert!(!single_page_of(&[page, vec!["BtnSel3".into()]].concat()));
+        assert_eq!(from_single_page(SCRIPT_BACK), MAIN_MENU);
+        assert_eq!(from_single_page(TRAINING_MENU), SETUP);
+        assert_eq!(from_single_page(COIN_SHOOT), COIN_SHOOT);
     }
 
     #[test]
     fn rematch_question_is_answered_yes() {
-        assert_eq!(instead(61, REMATCH, false), REMATCH_YES);
-        assert_eq!(instead(61, REMATCH, true), REMATCH_YES);
+        assert_eq!(instead(61, REMATCH, false, 1), REMATCH_YES);
+        assert_eq!(instead(61, REMATCH, true, 2), REMATCH_YES);
     }
 }

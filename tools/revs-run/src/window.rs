@@ -33,6 +33,10 @@ pub enum Input {
     Hover(f32, f32),
     /// A controller was connected (true) or disconnected (false).
     PadPlugged(bool),
+    /// Split-screen: this player's controller dropped out / another one took
+    /// its place (split.rs).
+    PadLost,
+    PadBack,
     /// The window got (true) or lost (false) the keyboard focus.
     Focus(bool),
 }
@@ -44,6 +48,9 @@ pub static ONLY_PAD: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::n
 /// Start in a window instead of full screen (`--windowed`, test runs, Local
 /// Match). Alt+Enter switches between the two at any time.
 pub static WINDOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+/// The window is never shown (`--hidden`, test runs in the background): the
+/// game still runs and draws, screenshots included.
+pub static HIDDEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// The picture's aspect ratio (landscape 480 x 320).
 const ASPECT: f32 = 480.0 / 320.0;
@@ -68,6 +75,36 @@ pub struct Window {
     pub quit: bool,
     /// The Return key of an Alt+Enter: its key-up is not passed on either.
     alt_enter: Option<sdl2::keyboard::Scancode>,
+    /// The mouse pointer is held in the window (`hold_pointer`), and whether
+    /// the system's pointer is shown over it (None: never set).
+    held: bool,
+    cursor: Option<bool>,
+    /// Windows: the window's place and size before it went full screen.
+    windowed_rect: Option<(i32, i32, u32, u32)>,
+}
+
+/// The player's .ipa (main.rs): its icon is the window's.
+pub static ICON_FROM: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// The window's icon: the .ipa's artwork (revs-analyze icon.rs), read from the
+/// player's own .ipa at each start (the release holds nothing of the game).
+fn set_icon(window: &mut sdl2::video::Window) {
+    const SIZE: u32 = 64;
+    let Some(ipa) = ICON_FROM.get() else { return };
+    let pic = match revs_analyze::icon::artwork(ipa) {
+        Ok(p) => p.scaled(SIZE),
+        Err(e) => {
+            println!("window: no icon ({e})");
+            return;
+        }
+    };
+    let mut px = pic.rgba;
+    // (ABGR8888: R, G, B, A in memory on a little-endian PC.)
+    let surface = sdl2::surface::Surface::from_data(&mut px, SIZE, SIZE, SIZE * 4, sdl2::pixels::PixelFormatEnum::ABGR8888);
+    match surface {
+        Ok(s) => window.set_icon(&s),
+        Err(e) => println!("window: no icon ({e})"),
+    };
 }
 
 impl Window {
@@ -86,6 +123,12 @@ impl Window {
         // two windows on one computer (Local Match), each player's pad drives
         // its own window whichever one has focus.
         sdl2::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+        // Windows: the full screen's borderless window keeps a caption style
+        // (SDL hides the frame), as SDL3 makes it in RE4 and RE:D. SDL2's
+        // plain popup covering the screen is taken by Windows for a full
+        // screen program: Snipping Tool's overlay stayed under it (user,
+        // 2026-12-20).
+        sdl2::hint::set("SDL_BORDERLESS_WINDOWED_STYLE", "1");
         let sdl = sdl2::init()?;
         let video_ctx = sdl.video()?;
         let player = PLAYER.get().copied().unwrap_or(1);
@@ -94,21 +137,31 @@ impl Window {
         // window: its own window stays hidden and small, and it opens no
         // controllers (player 1 sends it its controller's events).
         let child = crate::split::child().is_some();
+        let hidden = HIDDEN.get().copied().unwrap_or(false);
         let mut builder = video_ctx.window(&title, if child { 64 } else { w }, if child { 64 } else { h });
         builder.position_centered().opengl().allow_highdpi();
-        if child {
+        let full = !child && !hidden && !WINDOWED.get().copied().unwrap_or(false);
+        if child || hidden {
             builder.hidden();
         } else {
             builder.resizable();
+            if full {
+                // Shown below, once it has its full-screen size.
+                builder.hidden();
+            }
         }
         let mut window = builder.build().map_err(|e| e.to_string())?;
-        if !child && !WINDOWED.get().copied().unwrap_or(false) {
-            // Borderless, at the desktop's own resolution (no mode change).
-            window.set_fullscreen(sdl2::video::FullscreenType::Desktop)?;
+        if !child {
+            set_icon(&mut window);
         }
         let events = sdl.event_pump()?;
         let controllers = if child { None } else { sdl.game_controller().ok() };
-        Ok(Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None })
+        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, held: false, cursor: None, windowed_rect: None };
+        if full {
+            w.toggle_fullscreen();
+            w.window.show();
+        }
+        Ok(w)
     }
 
     pub fn create_gl_context(&self, version: GLVersion) -> Result<GLContext, String> {
@@ -142,7 +195,8 @@ impl Window {
 
     /// Size of the drawable area in pixels.
     pub fn drawable_size(&self) -> (u32, u32) {
-        self.window.drawable_size()
+        let (w, h) = self.window.drawable_size();
+        (w, h.saturating_sub(self.over_top()))
     }
 
     /// Handles window events: returns mouse, keyboard and controller input.
@@ -161,17 +215,28 @@ impl Window {
         };
         // Split-screen: each controller's events go to the player it belongs
         // to (split.rs); the others' are sent to their copy of the game.
-        // The join screen takes the presses (releases still reach the game,
-        // so nothing held when it opened stays held).
-        let attached: Vec<u32> = self.pads.iter().filter(|p| p.attached()).map(|p| p.instance_id()).collect();
+        // On the Match screen the others' presses join and leave.
+        let mut attached: Vec<u32> = self.pads.iter().filter(|p| p.attached()).map(|p| p.instance_id()).collect();
+        attached.extend(crate::split::fake_ids());
+        crate::split::note_attached(&attached);
+        // A controller dropped out: its player hears of it (split-screen:
+        // only they do, and nobody if it was a spare one).
+        let dropped = |which: u32, out: &mut Vec<Input>| {
+            match crate::split::pad_removed(which) {
+                Some(true) => out.push(Input::PadLost),
+                Some(false) => {}
+                None => {}
+            }
+            let ids: Vec<u32> = if ONLY_PAD.get().copied().flatten().is_none() { pad_ids.clone() } else { Vec::new() };
+            match crate::split::pad_lost(which, &[ids, crate::split::fake_ids()].concat()) {
+                Some(1) => out.push(Input::PadLost),
+                Some(p) => crate::split::forward(p, &Input::PadLost),
+                None if crate::split::players() <= 1 => out.push(Input::PadPlugged(false)),
+                None => {}
+            }
+        };
         let pad = |which: u32, e: Input, out: &mut Vec<Input>| {
-            if crate::split::joining() {
-                match e {
-                    Input::Pad(b, true) => crate::split::join_pad(which, b, true),
-                    Input::Pad(_, false) => out.push(e),
-                    Input::Axis(_, v) if (v as i32).abs() < 8000 => out.push(e),
-                    _ => {}
-                }
+            if crate::split::pad_before(which, &e) {
                 return;
             }
             if crate::split::players() > 1 {
@@ -182,7 +247,18 @@ impl Window {
                         crate::split::forward(p, &e);
                         return;
                     }
-                    None => return,
+                    // Nobody's: its A takes the place of a controller that
+                    // dropped out. Only that: the game doesn't get the press.
+                    None => {
+                        if let Input::Pad(sdl2::controller::Button::A, true) = e {
+                            match crate::split::adopt(which) {
+                                Some(1) => out.push(Input::PadBack),
+                                Some(p) => crate::split::forward(p, &Input::PadBack),
+                                None => crate::split::came_late(),
+                            }
+                        }
+                        return;
+                    }
                 }
             }
             out.push(e);
@@ -222,15 +298,22 @@ impl Window {
                 Event::ControllerDeviceRemoved { which, .. } if pad_ids.contains(&which) => {
                     if let Some(i) = self.pads.iter().position(|p| p.instance_id() == which) {
                         println!("controller disconnected: {}", self.pads[i].name());
-                        crate::split::pad_removed(which);
                         self.pads.remove(i);
                     }
-                    out.push(Input::PadPlugged(false));
+                    if wanted(which) {
+                        dropped(which, &mut out);
+                    }
                 }
                 Event::ControllerButtonDown { button, which, .. } if wanted(which) => pad(which, Input::Pad(button, true), &mut out),
                 Event::ControllerButtonUp { button, which, .. } if wanted(which) => pad(which, Input::Pad(button, false), &mut out),
                 Event::ControllerAxisMotion { axis, value, which, .. } if wanted(which) => pad(which, Input::Axis(axis, value), &mut out),
                 _ => {}
+            }
+        }
+        for (which, e) in crate::split::scripted_pads() {
+            match e {
+                crate::split::FakePad::Event(e) => pad(which, e, &mut out),
+                crate::split::FakePad::Drop => dropped(which, &mut out),
             }
         }
         // A split-screen child: player 1's input for it; player 1 gone: quit.
@@ -252,9 +335,41 @@ impl Window {
         out
     }
 
-    /// Shows or hides the system's mouse cursor (the menus draw their own).
-    pub fn show_cursor(&self, on: bool) {
-        self._sdl.mouse().show_cursor(on);
+    /// The window belongs to a run whose window is never shown (`--hidden`, a
+    /// split-screen child): it must not touch the desktop's pointer.
+    fn unseen(&self) -> bool {
+        HIDDEN.get().copied().unwrap_or(false) || crate::split::child().is_some()
+    }
+
+    /// Shows or hides the system's mouse cursor over the window (the menus
+    /// draw their own).
+    pub fn show_cursor(&mut self, on: bool) {
+        if self.cursor != Some(on) {
+            self.cursor = Some(on);
+            if !self.unseen() {
+                self._sdl.mouse().show_cursor(on);
+            }
+        }
+    }
+
+    /// Keeps the mouse pointer inside the window (during play: a click must
+    /// not land on another window), or lets it go; `why` for the log. The
+    /// system drops the hold too when the window loses the focus or closes.
+    /// Never done for an unseen window (only logged).
+    pub fn hold_pointer(&mut self, on: bool, why: &str) {
+        if self.held == on {
+            return;
+        }
+        self.held = on;
+        println!("pointer: {} ({why}){}", if on { "held" } else { "let go" }, if self.unseen() { " [hidden window: not done]" } else { "" });
+        if !self.unseen() {
+            self.window.set_mouse_grab(on);
+        }
+    }
+
+    /// The window has the keyboard focus (an unseen one counts as focused).
+    pub fn focused(&self) -> bool {
+        self.unseen() || self.window.has_input_focus()
     }
 
     /// Controllers connected now.
@@ -277,13 +392,46 @@ impl Window {
     /// Split-screen: player 1's own part of the window.
     pub fn picture(&self) -> (f32, f32, f32, f32) {
         let (w, h) = self.window.size();
-        if crate::split::players() > 1 {
-            return crate::split::picture_of(1, w as f32, h as f32);
-        }
-        fit(w, h)
+        let top = self.over_top();
+        let h = h - top;
+        let (x, y, pw, ph) = if crate::split::players() > 1 { crate::split::picture_of(1, w as f32, h as f32) } else { fit(w, h) };
+        (x, y + top as f32, pw, ph)
+    }
+
+    /// Windows' full screen is on (`toggle_fullscreen`): the window's top row
+    /// is above the screen.
+    fn over_top(&self) -> u32 {
+        self.windowed_rect.is_some() as u32
     }
 
     /// Full screen (borderless, desktop resolution) <-> a window.
+    ///
+    /// Windows: a borderless window one pixel taller than the screen (its top
+    /// row above it), not SDL's "desktop" full screen: a GL window that covers
+    /// the screen exactly is shown by the driver directly, past Windows'
+    /// compositor, and screen recorders get about one frame a second.
+    /// Elsewhere SDL's own.
+    #[cfg(windows)]
+    pub fn toggle_fullscreen(&mut self) {
+        use sdl2::video::WindowPos::Positioned;
+        if let Some((x, y, w, h)) = self.windowed_rect.take() {
+            self.window.set_bordered(true);
+            let _ = self.window.set_size(w, h);
+            self.window.set_position(Positioned(x), Positioned(y));
+            return;
+        }
+        let Ok(r) = self.window.display_index().and_then(|i| self.video_ctx.display_bounds(i)) else {
+            println!("window: no display bounds, full screen switch skipped");
+            return;
+        };
+        let ((x, y), (w, h)) = (self.window.position(), self.window.size());
+        self.windowed_rect = Some((x, y, w, h));
+        self.window.set_bordered(false);
+        let _ = self.window.set_size(r.width(), r.height() + 1);
+        self.window.set_position(Positioned(r.x()), Positioned(r.y() - 1));
+    }
+
+    #[cfg(not(windows))]
     pub fn toggle_fullscreen(&mut self) {
         use sdl2::video::FullscreenType;
         let to = if self.window.fullscreen_state() == FullscreenType::Off { FullscreenType::Desktop } else { FullscreenType::Off };

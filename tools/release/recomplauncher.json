@@ -32,6 +32,39 @@
         { "label": "On", "args": ["--fast-join"] },
         { "label": "Off", "args": [] }
       ]
+    },
+    {
+      "id": "screen",
+      "label": "Screen",
+      "help": "Full screen fills your screen (the picture keeps its shape). Window: a window you can resize. Alt+Enter switches between the two at any time.",
+      "in": "args",
+      "choices": [
+        { "label": "Full screen", "args": [] },
+        { "label": "Window", "args": ["--windowed"] }
+      ]
+    },
+    {
+      "id": "fps",
+      "label": "Frames per second",
+      "help": "How many pictures a second the game draws: 60 is smoothest (camera, characters and animation are blended in between). 20 is the original game's. The game itself runs at the same speed with each.",
+      "in": "args",
+      "choices": [
+        { "label": "60", "args": [] },
+        { "label": "40", "args": ["--fps=40"] },
+        { "label": "20 (the original)", "args": ["--fps=20"] }
+      ]
+    },
+    {
+      "id": "sharpness",
+      "label": "Picture sharpness",
+      "help": "How many times the game's 480 x 320 picture is drawn: higher is sharper. Automatic picks it from your screen's size (4x on a 1080p screen). 1x is the original look. In split-screen each part never goes above what its size needs.",
+      "in": "args",
+      "choices": [
+        { "label": "Automatic", "args": [] },
+        { "label": "1x (the original)", "args": ["--scale=1"] },
+        { "label": "2x", "args": ["--scale=2"] },
+        { "label": "4x", "args": ["--scale=4"] }
+      ]
     }
   ],
   "folders": {

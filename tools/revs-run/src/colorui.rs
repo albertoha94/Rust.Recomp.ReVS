@@ -13,7 +13,8 @@
 //!
 //! The bar changes the colour of the player whose lobby portrait was pressed
 //! last (pressing a portrait opens character select for that player, a COM
-//! one too), else yours. The screens are told apart by their own layout
+//! one too), else yours. Training's setup has the same portrait buttons but no
+//! colours: choosing for a COM there, character select shows no bars. The screens are told apart by their own layout
 //! parts: the lobby has the portraits `BtnChara1P`..`4P` (the character by
 //! the portrait's picture on the sheet, 42 points per character), character
 //! select has `ImgChara` (158 points per character) and `BtnPrev` / `BtnNext`.
@@ -64,31 +65,42 @@ pub fn ball(c: (f32, f32), r: f32, rgb: [f32; 3]) -> Vec<Ui> {
     ]
 }
 
-/// The lobby slot (0..3) of a portrait button `BtnChara1P`..`4P`.
+/// The player (0..7) of a portrait button `BtnChara1P`..`8P`.
 pub fn portrait_slot(name: &str) -> Option<usize> {
     let n = name.strip_prefix("BtnChara")?.strip_suffix('P')?.parse::<usize>().ok()?;
-    (1..=4).contains(&n).then(|| n - 1)
+    (1..=8).contains(&n).then(|| n - 1)
+}
+
+/// The lobby is up: LB / RB on a portrait change its player's colour
+/// (Training's setup has the same buttons, without colours).
+pub fn in_lobby() -> bool {
+    STATE.lock().unwrap().screen == Screen::Lobby
 }
 
 /// Lobby: the next (+1) or previous (-1) colour for player `slot`'s character.
 pub fn lobby_step(slot: usize, d: i32) {
-    let Some(ch) = STATE.lock().unwrap().chars.get(slot).copied().flatten() else { return };
-    let n = recolor::names().len() as i32;
-    let c = (recolor::colour_of(slot, ch) as i32 + d).rem_euclid(n) as usize;
-    recolor::pick(slot, ch, c);
+    if !in_lobby() {
+        return;
+    }
+    let Some(ch) = recolor::lobby_char(slot) else { return };
+    recolor::pick(slot, ch, recolor::next_colour(slot, ch, d));
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Screen {
     Other,
     Lobby,
+    /// Training's setup: the lobby's buttons, no colours.
+    Setup,
     Select,
 }
 
 struct State {
     screen: Screen,
-    /// The player character select is for (0..3).
+    /// The player character select is for (0..3; 4..7 Training's rows 5-8).
     edit: Option<usize>,
+    /// It was opened from Training's setup.
+    training: bool,
     /// Character select: the character on the page.
     sel_ch: Option<usize>,
     /// Lobby: each player's portrait, and character.
@@ -98,7 +110,7 @@ struct State {
     laser: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { screen: Screen::Other, edit: None, sel_ch: None, portraits: [None; 4], chars: [None; 4], laser: false });
+static STATE: Mutex<State> = Mutex::new(State { screen: Screen::Other, edit: None, training: false, sel_ch: None, portraits: [None; 4], chars: [None; 4], laser: false });
 
 /// The lobby's portraits and characters, if this is a lobby. In a Local
 /// Match lobby only your own portrait is a live button; the others' are
@@ -113,7 +125,9 @@ fn lobby(btns: &[Btn]) -> Option<([Option<[f32; 4]>; 4], [Option<usize>; 4])> {
     let mut rects = [None; 4];
     let mut chars = [None; 4];
     for (i, b) in btns.iter().chain(hidden.iter().filter(|b| portrait(b))).filter_map(|b| Some((b.name.strip_prefix("BtnChara")?.strip_suffix('P')?.parse::<usize>().ok()?, b))) {
-        if (1..=4).contains(&i) && rects[i - 1].is_none() {
+        // (The Match screen's COM rows have no pictures: the game's hidden
+        // button of the same name does.)
+        if (1..=4).contains(&i) && chars[i - 1].is_none() {
             // The portrait among the button's pictures (frames, marks...):
             // the ball goes on its corner (the button is taller).
             let pic = b.pics.iter().find(|(p, _)| p[2] == PORTRAIT_W && p[3] == PORTRAIT_H && p[0] % PORTRAIT_W == 0);
@@ -160,13 +174,21 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
         unsafe { crate::textures::show_art(None) };
         return ui;
     }
-    if let Some((rects, chars)) = lobby(btns) {
+    // Pressable: your own portrait, and COM ones on the host (live buttons).
+    let live = || [1, 2, 3, 4].map(|i| btns.iter().find(|b| b.name == format!("BtnChara{i}P") && b.enabled).map(|b| b.rect));
+    if crate::rows8::training_setup(h) && live().iter().any(Option::is_some) {
+        s.screen = Screen::Setup;
+        s.portraits = live();
+        s.laser = false;
+        // SAFETY: called on the game's thread, whose GL context is current.
+        unsafe { crate::textures::show_art(None) };
+    } else if let Some((rects, chars)) = lobby(btns) {
         s.screen = Screen::Lobby;
-        // Pressable: your own portrait, and COM ones on the host (live buttons).
-        s.portraits = [0, 1, 2, 3].map(|i| btns.iter().find(|b| b.name == format!("BtnChara{}P", i + 1) && b.enabled).map(|b| b.rect));
+        s.portraits = live();
         recolor::set_lobby(chars);
         s.chars = chars;
-        for (slot, (r, ch)) in rects.iter().zip(chars).enumerate() {
+        // (The Match screen draws its own, in its rows.)
+        for (slot, (r, ch)) in rects.iter().zip(chars).enumerate().filter(|_| !crate::matchscr::lobby()) {
             let (Some(r), Some(ch)) = (r, ch) else { continue };
             let c = recolor::swatch(recolor::colour_of(slot, ch));
             ui.extend(ball((r[0] + r[2] - 2.0, r[1] + 2.0), BALL_R, c));
@@ -174,6 +196,16 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
     } else if let Some(balls) = icon_balls(h, s.chars) {
         s.screen = Screen::Other;
         ui.extend(balls);
+    } else if let Some(ch) = select(btns).filter(|_| s.training && s.edit.is_some_and(|e| e != 0)) {
+        // Training's COMs (4-7: rows8.rs): their colours are worked out in
+        // the match (recolor.rs, twins.rs), so no bars; the picture as the
+        // game drew it.
+        s.screen = Screen::Other;
+        s.sel_ch = Some(ch);
+        s.laser = false;
+        // SAFETY: called on the game's thread, whose GL context is current.
+        unsafe { crate::textures::show_art(None) };
+        page_number(&mut ui, ch);
     } else if let Some(ch) = select(btns) {
         s.screen = Screen::Select;
         s.sel_ch = Some(ch);
@@ -189,12 +221,7 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
         let left = BAR[0] + BAR[2] / 2.0 - (12.0 + 5.0 + tw) / 2.0;
         ui.extend(ball((left + 6.0, cy), 4.5, recolor::swatch(colour)));
         ui.push(Ui::Label((left + 17.0, cy), name, size, [0.93, 0.93, 0.89, 1.0]));
-        // The page number: the character's place (the pages go in the same order).
-        ui.push(Ui::Rect(PAGE_BOX, [0.0, 0.0, 0.0, 0.65]));
-        ui.push(Ui::Frame(PAGE_BOX, TEAL, 1.0));
-        let page = format!("{} / {}", ch + 1, recolor::characters());
-        let pw = label_width(&page, size);
-        ui.push(Ui::Label((PAGE_BOX[0] + (PAGE_BOX[2] - pw) / 2.0, PAGE_BOX[1] + PAGE_BOX[3] / 2.0), page, size, [0.93, 0.93, 0.89, 1.0]));
+        page_number(&mut ui, ch);
         if s.edit.is_none_or(|e| e == recolor::local_player()) {
             let (name, rgb) = crate::laser::COLOURS[crate::laser::choice()];
             let cy = bar_frame(&mut ui, LASER_BAR);
@@ -216,6 +243,17 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
         unsafe { crate::textures::show_art(None) };
     }
     ui
+}
+
+/// Character select's page number: the character's place (the pages go in
+/// the same order).
+fn page_number(ui: &mut Vec<Ui>, ch: usize) {
+    let size = 13.0;
+    ui.push(Ui::Rect(PAGE_BOX, [0.0, 0.0, 0.0, 0.65]));
+    ui.push(Ui::Frame(PAGE_BOX, TEAL, 1.0));
+    let page = format!("{} / {}", ch + 1, recolor::characters());
+    let pw = label_width(&page, size);
+    ui.push(Ui::Label((PAGE_BOX[0] + (PAGE_BOX[2] - pw) / 2.0, PAGE_BOX[1] + PAGE_BOX[3] / 2.0), page, size, [0.93, 0.93, 0.89, 1.0]));
 }
 
 /// A bar's backing, frame and arrows; returns its middle's y.
@@ -242,6 +280,8 @@ fn bar_frame(ui: &mut Vec<Ui>, r: [f32; 4]) -> f32 {
 fn icon_balls(h: &Host, lobby: [Option<usize>; 4]) -> Option<Vec<Ui>> {
     let imgs = lyt::images();
     let row = |name: &str, prefix: &str| name.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=5).contains(n));
+    // (As opaque as the page: a ball before its row fades in shows nothing.)
+    let alpha = imgs.iter().filter(|i| row(&i.name, "ImgIconChara").is_some()).map(|i| i.alpha).fold(1.0, f32::min);
     let mut icons: Vec<(usize, usize, [f32; 4])> = imgs
         .iter()
         .filter_map(|i| {
@@ -249,7 +289,9 @@ fn icon_balls(h: &Host, lobby: [Option<usize>; 4]) -> Option<Vec<Ui>> {
             Some((row(&i.name, "ImgIconChara")?, ch, i.rect))
         })
         .collect();
-    // (A layout can be drawn more than once a frame.)
+    // (A layout can be drawn more than once a frame: the last place counts,
+    // rows8.rs draws the results' rows again moved to the middle.)
+    icons.reverse();
     icons.sort_by_key(|e| e.0);
     icons.dedup_by_key(|e| e.0);
     if icons.is_empty() {
@@ -287,6 +329,12 @@ fn icon_balls(h: &Host, lobby: [Option<usize>; 4]) -> Option<Vec<Ui>> {
             }
         }
     }
+    // 2-3 players: the rows of players not in the match are hidden (rows8.rs).
+    for p in players.iter_mut() {
+        if p.is_some_and(|slot| slot as u32 >= crate::eight::players()) {
+            *p = None;
+        }
+    }
     let mut ui = Vec::new();
     for (r, ch, rect) in icons {
         let colour = if record_page { is_record(r, ch).map(|(_, colour)| colour) } else { players[r].map(|slot| recolor::colour_of(slot, ch)) };
@@ -294,7 +342,12 @@ fn icon_balls(h: &Host, lobby: [Option<usize>; 4]) -> Option<Vec<Ui>> {
             ui.extend(ball((rect[0] + rect[2] - 2.0, rect[1] + 2.0), BALL_R, recolor::swatch(colour)));
         }
     }
-    Some(ui)
+    // Total Results' rows 5-8 (rows8.rs draws them): the colour each wore.
+    for (p, ch, owner, rect) in crate::rows8::extra_icons(h) {
+        let colour = crate::twins::colour_of(p, ch, owner);
+        ui.extend(ball((rect[0] + rect[2] - 2.0, rect[1] + 2.0), BALL_R, recolor::swatch(colour)));
+    }
+    Some(ui.into_iter().map(|u| u.faded(alpha)).collect())
 }
 
 /// A portrait in the result and record rows, and the "P1".."P4" pictures
@@ -341,9 +394,26 @@ pub fn step(d: i32) {
         let Some(ch) = s.sel_ch.filter(|_| s.screen == Screen::Select) else { return };
         (s.edit.unwrap_or_else(recolor::local_player), ch)
     };
-    let n = recolor::names().len() as i32;
-    let c = (recolor::colour_of(slot, ch) as i32 + d).rem_euclid(n) as usize;
-    recolor::pick(slot, ch, c);
+    recolor::pick(slot, ch, recolor::next_colour(slot, ch, d));
+}
+
+/// Character select will be for player `slot` (matchscr.rs: Training's rows
+/// 5-8, players 4-7).
+/// None: a press elsewhere there, so not for them any more.
+pub fn set_bot_edit(slot: Option<usize>) {
+    let mut s = STATE.lock().unwrap();
+    if slot.is_some() || s.training && s.edit.is_some_and(|e| e >= 4) {
+        s.edit = slot;
+        s.training = slot.is_some();
+    }
+}
+
+/// Character select will be for player `slot` (0..7) of the Local Match
+/// lobby: you, or for player 1 a COM (the colour bar is theirs; no laser bar).
+pub fn set_lobby_edit(slot: usize) {
+    let mut s = STATE.lock().unwrap();
+    s.edit = Some(slot);
+    s.training = false;
 }
 
 /// A finger or click going down at `at` (landscape points), before the game
@@ -351,10 +421,15 @@ pub fn step(d: i32) {
 pub fn press(at: (f32, f32)) -> bool {
     let screen = {
         let mut s = STATE.lock().unwrap();
-        if s.screen == Screen::Lobby {
-            // A portrait: character select will be for this player.
-            if let Some(i) = s.portraits.iter().position(|r| r.is_some_and(|r| contains(r, at))) {
+        if matches!(s.screen, Screen::Lobby | Screen::Setup) {
+            // A portrait: character select will be for this player. (The
+            // nearest one: Training's 8 rows are closer than their buttons
+            // are tall.)
+            let mid = |r: [f32; 4]| (r[1] + r[3] / 2.0 - at.1).abs();
+            let hit = (0..4).filter_map(|i| Some((i, s.portraits[i].filter(|&r| contains(r, at))?))).min_by(|a, b| mid(a.1).total_cmp(&mid(b.1)));
+            if let Some((i, _)) = hit {
                 s.edit = Some(i);
+                s.training = s.screen == Screen::Setup;
             }
         }
         s.screen

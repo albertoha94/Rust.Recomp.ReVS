@@ -37,6 +37,38 @@ pub fn text_id(id: u32) -> u32 {
     if id == CREATE_SESSION { LOCAL_MATCH } else { id }
 }
 
+/// The game's pause question alone: "End the mission and return to the top
+/// screen?" (text 393). In a Training match, the Match screen's, it leads back
+/// to that screen (pause8.rs `alone`): it says so, in the game's own words
+/// with the screen's name (text 89, "Local Match"). Japanese keeps the game's.
+const END_MISSION: u32 = 393;
+const END_MISSION_WORDS: [&str; 5] = [
+    "End the mission and return to\nthe Local Match screen?",
+    "Terminer la mission et\nretourner \u{e0} l'\u{e9}cran Partie locale ?",
+    "\u{bf}Finalizar la misi\u{f3}n y volver\na la pantalla Partida local?",
+    "\u{786e}\u{5b9a}\u{8981}\u{4e2d}\u{65ad}\u{4efb}\u{52a1}\n\u{8fd4}\u{56de}\u{672c}\u{5730}\u{5bf9}\u{6218}\u{753b}\u{9762}\u{5417}\u{ff1f}",
+    "\u{78ba}\u{5b9a}\u{8981}\u{4e2d}\u{65b7}\u{4efb}\u{52d9}\u{ff0c}\n\u{8fd4}\u{56de}\u{672c}\u{5730}\u{5c0d}\u{6230}\u{756b}\u{9762}\u{55ce}\u{ff1f}",
+];
+/// Guest memory for it (UTF-16; past eight.rs's `NAME_BUF`).
+const END_MISSION_BUF: u32 = revs_analyze::eight::STATICS + 0xb00;
+/// `BioVS_CommonData` + VS mode: 4 in Training.
+const VS_MODE: u32 = 0x391620 + 0x34;
+
+/// At `GET_GAME`'s entry (`this`, text `id`): the port's text instead of the
+/// game's, if it has one (its address).
+pub fn own_text(h: &Host, this: u32, id: u32) -> Option<u32> {
+    if id != END_MISSION || h.rd8(VS_MODE) != 4 || crate::split::players() > 1 || crate::split::child().is_some() {
+        return None;
+    }
+    let lang = h.rd32(this + 0x8c);
+    let words = END_MISSION_WORDS.get((lang as usize).checked_sub(1)?)?;
+    for (k, u) in words.encode_utf16().chain([0]).enumerate() {
+        h.wr8(END_MISSION_BUF + 2 * k as u32, u as u8);
+        h.wr8(END_MISSION_BUF + 2 * k as u32 + 1, (u >> 8) as u8);
+    }
+    Some(END_MISSION_BUF)
+}
+
 /// Strings already looked at.
 static SEEN: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 
@@ -129,6 +161,18 @@ pub fn each_frame(h: &Host) {
 
 #[cfg(test)]
 mod tests {
+    use super::END_MISSION_WORDS;
+
+    #[test]
+    fn end_mission_words_fit_their_place() {
+        crate::lang::tests::check(&END_MISSION_WORDS.map(|w| &*Box::leak(w.replace('\n', " ").into_boxed_str())));
+        // (Two lines, as the game's; under the 0x100 bytes kept for them.)
+        for w in END_MISSION_WORDS {
+            assert_eq!(w.matches('\n').count(), 1, "{w}");
+            assert!(w.encode_utf16().count() < 0x7f, "{w}");
+        }
+    }
+
     fn fixed(s: &str) -> String {
         let mut v: Vec<u16> = s.encode_utf16().collect();
         super::replace_words(&mut v);

@@ -1,6 +1,6 @@
 [package]
 name = "revs-run"
-version = "0.3.2"
+version = "0.4.2"
 edition = "2021"
 description = "Runs the recompiled game natively from the user's own .ipa (Phase 3)"
 
@@ -30,5 +30,8 @@ dll = ["dep:libloading"]
 libc = "0.2"
 
 [build-dependencies]
+# The exe's icon from the .ipa (developer builds; icon.rs)
+revs-analyze = { path = "../revs-analyze" }
+serde_json = "1"
 cc = "1"
 gl_generator = "0.14.0"

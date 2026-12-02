@@ -12,7 +12,7 @@ Rust.
 |---|---|
 | Windows | ✅ Runs |
 | Steam Deck | ⚠️ Partially works |
-| macOS | ⚠️ Not tested |
+| macOS | ⚠️ Builds and plays full matches in scripted tests on an M1 Mac (2026-12-16); the window, the sound and a real keyboard, mouse or controller not checked by a person yet |
 
 **This repository contains no part of the game.** You need your own `.ipa`: see "Playing it" below.
 
@@ -35,17 +35,25 @@ it yet, please report what you find. ❌ Not available.
 | Cleaner buttons, fonts and HUD: the port enlarges the game's 2D images itself (4x, edge-aware), no files needed | ✅ Tested (menus and a match, by script and by hand) |
 | Even cleaner: setup upscales the game's 2D images and 3D textures (characters, stages) with AI on your own PC (Real-ESRGAN, bundled) | ✅ Tested |
 | Sharper character portraits in the lobby and character select | ✅ Tested |
-| Color variants: 10 colors per character, picked on character select, COM players too (see "New feature: Color variants" below) | ✅ Tested (Training and two-window Local Match, by script) |
+| Color variants: 10 colors per character, picked on character select; computer players never repeat a color (see "New feature: Color variants" below) | ✅ Tested (Training and Local Match, by script) |
 | Laser sight color: 9 colors, each player picks their own on character select (see "Laser sight color" below) | ✅ Tested (Training and split-screen, by script) |
+| Up to 8 players in a match: computer players fill it up (see "New feature: Up to 8 players" below) | ✅ Tested (Training and split-screen Local Match, by script) |
 
 ### Menu changes
 
 | Feature | Status |
 |---|---|
 | Added Backtrack (↺): B / Esc goes back (the game's back sprite is hidden) | ✅ Tested |
-| Selection box (teal, always on a button, the top one when a screen opens) on the D-pad / arrows / W A S D (Enter or Space presses it); pointer always shown (mouse, either stick), taking the box to the button under it | ✅ Tested |
+| Selection box (teal, always on a button, the top one when a screen opens, OK on the results and character select) on the D-pad / left stick / arrows / W A S D (Enter or Space presses it); the pointer shows once the mouse moves (or the right stick), takes the box to the button under it, and hides at the next key or button | ✅ Tested (by script) |
+| Right mouse button goes back, like Esc (not on the main menu; held since the match it does nothing on the results) | ✅ Tested (by script) |
+| Main menu: **Local Match** (now alone or with others, Free For All or Team) and **Coin Shoot**, instead of Local Match and Single Player's Training; leaving Coin Shoot (its results or its pause) comes back to the main menu | ✅ Tested (by script) |
+| "End the mission?", "Delete all saved data?" and "Go back? The split-screen closes." start on Cancel | ✅ Tested (by script) |
+| A Help window the game opens by itself: Enter / A closes it (help stays on); "Auto Help Off" is one step down | ✅ Tested (by script, new save) |
+| Alone: switching to another window during play opens the pause dialog (the inventory closes first) | ✅ Tested (by script) |
+| Split-screen: pause for everyone, with a 3-2-1 before play goes on; player 1 can end the match for everyone; a lost controller or switching to another window pauses too | ⚠️ Not tested yet with real controllers |
 | Header: "Control scheme changed." and the scheme's icon when you switch between keyboard / mouse and a controller; "Control disconnected" when a controller is unplugged | ✅ Tested (message); ⚠️ unplugging not tested yet |
-| Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons; game buttons under it move up | ✅ Tested |
+| Mouse pointer hidden and kept in the window during play; free in the pause dialog, the inventory, after the match and when you switch to another window | ⚠️ Not tested yet with a real mouse |
+| Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
 | Help ("?") on Select / F1, moved to the top left under the title bar | ✅ Tested |
 | Online Match greyed on the main menu (not pressable by controller, keyboard or mouse) | ✅ Tested |
 | Match scoreboard (P1-P4) moved down a little, under the header's message | ✅ Tested |
@@ -55,20 +63,23 @@ it yet, please report what you find. ❌ Not available.
 | Slide-to-confirm bars pressed with A / Enter | ✅ Tested |
 | Button badges (menus and inventory, shown while the controller is in use) | ✅ Tested |
 | B / Esc on the main menu closes the game | ✅ Tested |
+| Launcher settings: Screen (full screen / window), Frames per second (60 / 40 / 20), Picture sharpness (automatic / 1x / 2x / 4x) | ⚠️ Not tested yet in the launcher |
 
 ### Local Match (2-4 players)
+
+Everyone plays on one PC, in split-screen. Joining from a second window or another computer worked up to v0.2.2; since
+v0.3.2 the port only creates sessions ("Join Session" is gone with the game's Local Match menu).
 
 | Feature | Status |
 |---|---|
 | Split-screen: 2-4 players in one window on one PC, joined with A on each controller (see "New feature: Split-screen" below) | ✅ Tested (simulated controllers, by script) |
 | Split-screen with real controllers (each controller drives its own player) | ⚠️ Not tested yet |
-| Local Match between port windows on one PC (`--player=N`: own save and controller per window) | ✅ Tested (2 windows, scripted) |
-| Local Match between a Windows PC and Linux (`--gk-peer=HOST`) | ✅ Tested (Windows host, Linux in WSL2) |
-| Two real controllers on one PC | ⚠️ Not tested yet |
+| Split-screen: a controller that drops out can come back (press A) | ✅ Tested (simulated controllers, by script) |
+| Joining from a second window on the same PC (`--player=2`) or from another computer | ❌ Not available since v0.3.2 |
 | A Local Match played to the end | ✅ Tested (4 players, split-screen, by script) |
-| Playing against touchHLE (same protocol) | ⚠️ Not tested yet |
-| Two separate computers on a home network | ⚠️ Not tested yet |
+| Playing with touchHLE | ❌ Not supported: the port can't join its sessions; whether it can still join the port's was never tried |
 | 3-4 players | ✅ Tested (split-screen, by script) |
+| 2-4 people with computer players up to 8: same scores in every part, results and the next round | ✅ Tested (split-screen, by script) |
 | Players on one PC told apart: player 2's name gets "-2" (VERSUS, VERSUS-2...), and each one's colour | ✅ Tested |
 
 ## Playing it
@@ -126,54 +137,86 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 | Option | |
 |---|---|
 | `--windowed` | start in a window (Alt+Enter switches at any time) |
+| `--hidden` | the window is never shown: the game runs in the background (for test runs with `--frames` / `--screenshot`) |
 | `--fps=60` / `40` / `20` | frames drawn per second (20 = the original) |
 | `--scale=N` | render scale 1-8 (default: from your screen; 1 = the original look) |
 | `--mute` | no sound |
 | `--sfx-only` | sound effects, no music (split-screen players 2-4 get it) |
 | `--fast-join` | split-screen: players 2-4 rush through the logos and the title, then through the menus to player 1's session (the launcher's "join fast" setting, on by default) |
+| `--players=N` | players in a match, 2-8, for this run only (normally you pick it on the Local Match screen, which remembers it; 4, the game's own, at first). A Team match stays 4 (2 against 2: the game's teams are pairs) |
 | `--sound-test` | a panel to hear the game's interface sounds: F9 / F10 previous / next, F11 again |
-| `--player=N` | Local Match window N: own save (`build/home_pN`), "PLAYER N" in the title, controller N |
+| `--player=N` | start as player N: own save (`build/home_pN`), "PLAYER N" in the title, controller N, in a window. It was for playing a Local Match in several windows; since v0.3.2 they can't join each other: use split-screen |
 | `--controller=N` | only controller N drives this window (0 = all) |
-| `--gk-peer=HOST` | Local Match: also announce to HOST (another computer whose broadcasts don't arrive) |
-| `--split=N` | split-screen with N players (2-4) straight away, without the join screen (for tests) |
+| `--gk-peer=HOST` | Local Match: also announce the session to HOST, another computer. Only useful up to v0.2.2: no port window can join a session from another computer now |
+| `--split=N` | split-screen with N players (2-4) straight away, past the Local Match screen (for tests) |
 | `--import-save=<folder>` | copy a touchHLE save (`jp.co.capcom.biovsus` or its `Documents`) into the port, then start |
 | `--home=DIR` | save folder (default `build/home`) |
 | `--upscale=off` | draw the game's 2D images as they are (no built-in enlargement) |
 | `--colors=P1:Red,P3:Teal` | these players always wear these colours (for tests) |
 | `--dump-textures` | save the game's 2D images to `build/textures/dump` |
 
+### New feature: Up to 8 players
+
+A match can have 2 to 8 players instead of the game's 4. Open **Local Match** on the main menu: one screen for playing alone
+and with others on this PC. Computer players fill the match up to the number you pick.
+
+- **Players** (top right) and **Match Type** (top left; Free For All or Team): Q / E or LB / RB with the selection box on
+  it, Enter / A, the mouse on its arrows, or the mouse wheel over it. The game remembers the number; Reset Data puts it
+  back to 4. Stage, type and characters are kept until you close the game.
+- The list shows everyone in two columns (2-4 players: one). Select your row or a computer player's to pick the character.
+- **OK** starts the match. With people joined it splits the screen first (see "New feature: Split-screen").
+- Each row has the player's colour ball: what they will wear in the match.
+- Stage select, character select and the results: Q / E or LB / RB turn the pages (the bar shows "Page"; on a
+  colour bar they change the colour).
+- With 2 or 3 players, Total Results and Player Kills show their rows in the middle of the frame.
+- Alone, "End the mission and return to the Local Match screen?" in the pause dialog ends the match and comes back to
+  this screen (no results, no records).
+- **F1** / View shows a short help page.
+- Computer players wear a colour nobody else in the match wears (nor do two people: the later one gets the next free colour). The score list,
+  the loading screen, Total Results and Player Kills list every player. Computer players are numbered after the game's own (with 2 people: COM 1 to COM 6).
+- Mines, grenades and barrels work for every player.
+- A **Team** match is always 4 players (2 against 2: the game's teams are pairs). The list has a column per team. To
+  change places, press the A / B mark of one player, then the mark of one in the other team.
+- Everyone is on one PC: nobody can join from another window or computer (see "Local Match" above). touchHLE and the
+  original game only know 4 players: if one ever gets into a lobby with 5-8, the host sends it away after a few
+  seconds (it shows "Communication Error").
+
 ### New feature: Split-screen
 
-Up to 4 players on one PC, each with their own part of one window, in Local Match.
+Up to 4 players on one PC, each with their own part of one window.
 
-1. Open **Local Match**: it goes straight to setting up a session (the game's menu with Create Session / Join
-   Session / Profile is gone; Back goes to the main menu). Pick the COM players: they decide how many people play
-   (2 COM: 2 players; 1 COM: 3; None: 4). Local Match needs 2 people or more. Press **OK**: the session is made and
-   the split-screen screen appears over the lobby.
-2. Each player presses **A** on their controller, or **Enter** on the keyboard. The keyboard and mouse are always
-   player 1's: if you were using the keyboard, it is player 1 already; the controllers come after it. If not, the
-   first controller is player 1 (and the keyboard drives player 1 too). Players 2-4 leave again with **B**. A
-   player joining plays the menus' switch sound; one leaving (B, or its controller pulled out) plays the error sound.
-3. Once every place is taken, "Everyone ready" shows: player 1 presses **A** / **Start** (or **Enter** if the
-   keyboard is player 1) to play. Player 1's **B** (or Esc) leaves the session, back to setting it up.
-4. The other players join the session by themselves; their parts show "Player 2 is joining..." until they are in
-   the lobby. With `--fast-join` (the launcher's "Split-screen: players 2-4 join fast", on by default) their
-   games rush through the company logos, the title, the menus and the search: they are in player 1's lobby about
-   3 seconds after starting instead of about 25.
-5. In the lobby, everyone picks their character and colour with their own controller; player 1 starts on the map.
-   Player 1's OK shows "Waiting for players" until everyone is in. Nobody can be kicked (the BANG button is gone)
-   and players 2-4 can't leave the session (B doesn't go back there): only player 1 ends it. After pressing OK,
-   players 2-4 take it back with **B** (Cancel). The name places can still be selected but don't open a profile.
-6. Leaving the lobby (back to setting up the session) or going back to the main menu closes the other players'
-   games: player 1 has the whole window again.
+1. Open **Local Match** on the main menu. Player 1 is whoever opened it: on the keyboard and mouse, or on that controller.
+2. Every other player presses **A** on their own controller, at any time on this screen: the next row becomes theirs (the
+   hint at the bottom right says whose turn it is). **B** leaves again. If player 1 played with a controller and
+   presses a key, they go on with the keyboard and that controller is free to join.
+3. Player 1 picks stage, type, number and the computer players' characters, then presses **OK**. The screen splits after
+   about 6 seconds ("Starting split-screen..."; Back cancels). The other parts show "Player 2 is joining..." until their
+   game is ready. With `--fast-join` (the launcher's "Split-screen: players 2-4 join fast", on by default) that takes
+   about 3 seconds instead of about 25.
+4. Everyone picks their character and colour on their own row, then **OK**. **B** or CANCEL takes it back. Player 1's OK
+   shows who it still waits for ("Waiting for P2"). Player 1 can also pick the computer players' characters and colours,
+   the stage, and in a Team match who plays with whom, and change the number of players (2 to 8, never fewer than the
+   people) before each round; whoever pressed OK stays ready.
+5. After the results everyone is back on this screen for the next round. (The game's upload of your score to Game
+   Center is skipped there: the port has no Game Center, and the game showed "Wi-Fi Connection Error" for it.)
+6. To change the type, or to let somebody else join, player 1 goes **Back** ("Go back? The split-screen
+   closes."): the Local Match screen in one window again, with everyone still joined. Back once more: the main menu.
 
 Notes:
+- **Pause** (Menu / Esc) stops the match for everyone. The person who paused or player 1 goes on, after a 3-2-1; player
+  1 can end the match. Hold the stick or W A S D to walk at once; other buttons count after you let go of them.
+- If a player's controller drops out (flat battery, unplugged), the match pauses for everyone and that player's part
+  shows "Controller disconnected. Press A to continue". Press **A** on that controller when it is back, or on any
+  controller nobody uses: it takes the place (if two players lost theirs, the lower number first). Player 1 can also
+  go on with the keyboard, or choose "Continue without P2".
 - Each player has their own save (player 2's is `build/home_p2`, first a copy of player 1's) and name: player 2's
   is player 1's with "-2" at the end.
 - Every player's sound effects are played; the music only once, from player 1.
 - After a match, the results' OK goes straight back to the lobby for everyone (the rematch question isn't asked).
-  To stop, player 1 leaves the lobby.
-- With 1 COM player (3 players), the game gives the COM the lobby's P3 place, so the third player is P4.
+  To stop, player 1 goes back.
+- People come first: with 3 people they are P1 to P3, and COM 1 is P4.
+- If another player's game closes by itself, player 1's OK reads "P3 is gone. Go back." If nobody else is left, the
+  Local Match screen comes back by itself.
 - The Local Match records (the removed menu's Profile) are not reachable for now: they are meant for a Records
   screen later.
 
@@ -205,22 +248,24 @@ Each one starts in its original outfit:
 | Wesker | ⚫ Black |
 
 - **Character select:** the bar under the character's picture shows the colour (◀ ● GREEN ▶). Click or tap its
-  arrows, or move the selection box onto it, then use left / right (A: the next colour). The character's picture
-  shows the colour too.
+  arrows, or move the selection box onto it, then press LB / RB (Q / E), or A (Enter) for the next colour. The
+  character's picture shows the colour too.
 - **Lobby:** a colour ball on the top right corner of each player's portrait. With the selection box on a
-  portrait, LB / RB (Q / E) step that player's colour back / on.
+  portrait, LB / RB (Q / E) step that player's colour back / on: your own, and for player 1 the COMs' too.
 - **Results and records:** the match result pages (Total Results, Player Kills...) show each player's ball on their
   portrait; Coin Shoot's stage records show the colour worn when each record was set (records set before this
   shows the character's own colour), kept in `port_records.txt` in the save folder.
-- **COM players:** tap a COM's portrait to open character select for it, then pick its colour the same way. By
-  default a COM wears its character's starting colour, or the next free one if an earlier player already wears that
-  colour on the same character. A player who never picked a colour for that character (a new split-screen player)
-  gets one the same way.
+- **COM players:** in split-screen, player 1 can pick the colour of every COM: LB / RB (Q / E) on its row, or
+  select the row to open character select for it, then use the colour bar. Colours others wear are skipped. Every COM
+  without a picked colour wears its character's default colour, or the next one in
+  the table above that nobody else in the match wears, whatever their character. Every Local Match window shows the
+  same colours. Picked colours last until the split-screen closes. Playing alone you pick the COMs' characters, not their colours.
+- **People:** you wear the colour you picked. If a player before you wears it too, you get the next free one; LB / RB
+  skip the colours others wear. A COM moves on to another colour when a person comes to wear its own.
 - **Saved:** your colour for each character is kept in `port_colors.txt` in the save folder.
 
 The port paints the colours itself when the game loads the outfit, from recipes in `tools/colors.json` (numbers
-only, no game images). In a Local Match between port windows, each player sees the others' colours too (a player
-on touchHLE sees none).
+only, no game images). In a Local Match each player sees the others' colours too.
 
 ### Laser sight color
 
@@ -234,8 +279,11 @@ save folder (in split-screen each player has their own save folder).
 ## Controls
 
 In menus the keys press the game's own touch buttons, so everything the touch screen does still works with the
-mouse. In a match the left mouse button fires instead of touching the screen. In a match, F1 / View (or the "?"
-icon left of the pause button) shows these pictures:
+mouse. In a match the mouse pointer is hidden and stays in the window, and the left button fires instead of touching
+the screen; the pointer is back in the pause, the inventory and the menus, and Alt+Tab frees it (it also pauses the
+match). In menus the D-pad, the left stick, the arrows or W A S D move the selection box, A /
+Enter / Space press it, and B / Esc / the right mouse button go back; the pointer shows when the mouse moves. In a match,
+F1 / View shows these pictures:
 
 ![Keyboard and mouse controls](https://github.com/user-attachments/assets/fa777ae6-9833-4ea5-b5ca-40e57ce94890)
 
@@ -255,8 +303,8 @@ icon left of the pause button) shows these pictures:
 | knife | right stick press | F |
 | quick heal: First Aid Spray, else G+R herb, G+G herb, green herb (none, full health or dying: the game's error sound) | B | Q |
 | inventory (Y / Tab again, or B / Esc, closes it; in it, Equip / Use is RT or 1) | Y | Tab |
-| pause (single player only) | Start | Esc |
-| controls picture (on / off; follows the scheme in use) | View | F1, or click the game's "?" icon left of the pause button |
+| pause (split-screen: for everyone; in the inventory Esc only closes it) | Start | Esc |
+| controls picture (on / off; follows the scheme in use) | View | F1 |
 
 ## Licences and credits
 

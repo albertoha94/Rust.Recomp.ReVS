@@ -11,7 +11,7 @@
 //! Which player an upload belongs to: a match creates your character first
 //! (`GM_CtrlMain_Data::Create_ChPL`), then the other three
 //! (`Create_ChRPC(index)`, which asks `BioVS_Protocol::GetRPCPlayerNo` for
-//! the player number). Each hands its character's texture data to
+//! the player number; players 5-8 with indices 3-6, eight.rs). Each hands its character's texture data to
 //! `GM_Element_MdlTbl::Entry_ErpTex`; the upload later reads its pixels from
 //! inside that data. The port notes each data address with its player and
 //! looks the upload's pixel address up. (Uploads don't come in creation
@@ -43,9 +43,8 @@ const ERP_FROM_PL: u32 = 0x11f208;
 const ERP_FROM_RPC: u32 = 0x11f4e0;
 /// How far into the data an upload's pixels may start (0xc4 seen).
 const ERP_SPAN: u32 = 0x1000;
-/// Your player number (0..3) in the protocol object, and the table of the others.
+/// Your player number (0..3) in the protocol object.
 const LOCAL_NO: u32 = 0x11e8;
-const PLAYER_TABLE: u32 = 0x31f14c;
 
 enum Shape {
     Ellipse { cx: f64, cy: f64, rx: f64, ry: f64 },
@@ -265,6 +264,20 @@ pub fn char_name(ch: usize) -> String {
     recipes().chars.get(ch).map_or_else(|| "?".to_string(), |c| c.name.clone())
 }
 
+/// The game's number for playable characters in a match (Chris 0, Jill 1,
+/// Wesker 9) as ours, and back.
+pub fn of_game(n: u32) -> Option<usize> {
+    match n {
+        0 | 1 => Some(n as usize),
+        9 => Some(2),
+        _ => None,
+    }
+}
+
+pub fn to_game(ch: usize) -> u32 {
+    if ch == 2 { 9 } else { ch as u32 }
+}
+
 /// The character with this name.
 pub fn char_index(name: &str) -> Option<usize> {
     recipes().chars.iter().position(|c| c.name.eq_ignore_ascii_case(name))
@@ -279,10 +292,14 @@ pub fn default_colour(ch: usize) -> usize {
 //
 // - your own player: the colour you last chose for that character (saved in
 //   the port's home folder), else the character's starting colour;
-// - the others (COM): the starting colour, or, when an earlier player
-//   already wears it on the same character, the next free one in the order;
-// - a colour picked for a player on character select (COM players too) is
-//   theirs while they keep that character;
+// - the others (COM): the starting colour, or, when anyone else wears it
+//   (the people and picked COMs first, then the COMs before it), the next
+//   free one in the order. A colour number looks the same on every character
+//   (their own outfits are Green, Blue and Black), so numbers are compared.
+//   Players 5-8 go on from there (twins.rs);
+// - a colour player 1 picked for a COM (the Local Match lobby: on its row or
+//   on its character select) is theirs on that character until the session
+//   ends;
 // - Local Match: the other windows send theirs (gamekit.rs, a port-only
 //   frame): each player's own colours, and the colours picked for COM
 //   players, so every window shows the same.
@@ -291,19 +308,21 @@ pub fn default_colour(ch: usize) -> usize {
 struct Choices {
     /// `--colors` (tests): always this colour.
     forced: [Option<usize>; 4],
-    /// Picked on character select: (character, colour).
-    picked: [Option<(usize, usize)>; 4],
+    /// Picked on character select or in the lobby, for players 1-8: the
+    /// colour per character.
+    picked: [HashMap<usize, usize>; 8],
     /// Your colour per character, and the file it is kept in.
     saved: HashMap<usize, usize>,
     file: Option<std::path::PathBuf>,
-    /// The characters in the lobby (P1..P4), as last seen.
-    lobby: [Option<usize>; 4],
+    /// The characters of P1..P8, as last seen in the lobby or (P1..P4)
+    /// entered in a match.
+    lobby: [Option<usize>; 8],
     /// Local Match: each other player's own colour per character, as their
     /// window sent it.
     remote: [HashMap<usize, usize>; 4],
-    /// The last COM pick each window sent, per (its player, COM player):
-    /// a new one is taken over as if picked here.
-    remote_picks: HashMap<(usize, usize), (usize, usize)>,
+    /// The last COM pick each window sent, per (its player, COM player,
+    /// character): a new one is taken over as if picked here.
+    remote_picks: HashMap<(usize, usize, usize), usize>,
     /// Which players' colours came from their own window (passed on to the
     /// others; colours passed on to us are not passed on again).
     direct: [bool; 4],
@@ -360,51 +379,185 @@ pub fn local_player() -> usize {
 
 /// The characters in the lobby (P1..P4), from its portraits.
 pub fn set_lobby(chars: [Option<usize>; 4]) {
-    with(|s| s.lobby = chars);
+    with(|s| {
+        if s.lobby[..4] != chars {
+            s.lobby[..4].copy_from_slice(&chars);
+            if std::env::var_os("REVS_TWINLOG").is_some() {
+                println!("colors: lobby's characters {chars:?}");
+            }
+        }
+    });
 }
 
-fn colour_in(s: &Choices, slot: usize, ch: usize, local: usize, depth: u32) -> usize {
-    let r = recipes();
-    let n = r.order.len();
-    if let Some(c) = s.forced[slot] {
-        return c;
+/// The character player `slot` (0..7) has in the lobby.
+pub fn lobby_char(slot: usize) -> Option<usize> {
+    with(|s| s.lobby.get(slot).copied().flatten())
+}
+
+/// Player `slot` is a person: you, or another window's own player (it sent
+/// its colours). The others are COM players.
+fn person(s: &Choices, slot: usize, local: usize) -> bool {
+    slot == local || s.remote.get(slot).is_some_and(|r| !r.is_empty())
+}
+
+/// The colour player `slot` has on character `ch` whatever the others wear:
+/// forced, a person's, or picked for a COM (a person who comes to wear that
+/// one, or a COM before it with the same pick: the next one free). None: a
+/// COM's own choice.
+fn fixed_in(s: &Choices, slot: usize, ch: usize, local: usize) -> Option<usize> {
+    if person(s, slot, local) || s.forced.get(slot).copied().flatten().is_some() {
+        return person_in(s, slot, ch, local);
     }
-    if let Some((pc, c)) = s.picked[slot] {
-        if pc == ch {
-            return c;
+    let &pick = s.picked[slot].get(&ch)?;
+    let sure = |j: usize| person(s, j, local) || s.forced.get(j).copied().flatten().is_some();
+    let mut taken: Vec<usize> = (0..4).filter(|&j| j != slot && sure(j)).filter_map(|j| person_in(s, j, s.lobby[j]?, local)).collect();
+    for j in (0..slot).filter(|&j| !sure(j)) {
+        if let Some(&c) = s.lobby[j].and_then(|ch| s.picked[j].get(&ch)) {
+            taken.push(free_from(c, &taken));
         }
     }
-    let start = r.chars.get(ch).map_or(0, |c| c.start);
+    Some(free_from(pick, &taken))
+}
+
+/// `fixed_in` for a person (or a forced colour).
+fn person_in(s: &Choices, slot: usize, ch: usize, local: usize) -> Option<usize> {
+    if let Some(c) = s.forced.get(slot).copied().flatten() {
+        return Some(c);
+    }
     if slot == local {
-        if let Some(&c) = s.saved.get(&ch) {
-            return c;
-        }
-        // Never picked here (a split-screen window, a new player): like a
-        // COM player, a colour the players before don't wear.
-    } else if let Some(&c) = s.remote[slot].get(&ch) {
-        // Another window's own player.
+        return Some(own_colour(s, ch, local));
+    }
+    s.remote.get(slot)?.get(&ch).copied()
+}
+
+/// Your own colour on character `ch`: the one you last chose for it (the
+/// first time: its own), or the next one the people before you don't wear.
+/// Not the COMs: they go around yours, and your window tells the others what
+/// it wears.
+fn own_colour(s: &Choices, ch: usize, local: usize) -> usize {
+    let taken: Vec<usize> = (0..local).filter(|&j| person(s, j, local)).filter_map(|j| person_in(s, j, s.lobby[j]?, local)).collect();
+    let picked = s.picked[local].get(&ch).copied();
+    free_from(picked.or_else(|| s.saved.get(&ch).copied()).unwrap_or_else(|| default_colour(ch)), &taken)
+}
+
+/// Character `ch`'s own colour, or the next one in the order not in `taken`.
+pub fn first_free(ch: usize, taken: &[usize]) -> usize {
+    free_from(default_colour(ch), taken)
+}
+
+/// `start`, or the next colour in the order not in `taken`.
+fn free_from(start: usize, taken: &[usize]) -> usize {
+    let n = colours().max(1);
+    (0..n).map(|k| (start + k) % n).find(|c| !taken.contains(c)).unwrap_or(start)
+}
+
+fn colour_in(s: &Choices, slot: usize, ch: usize, local: usize) -> usize {
+    if let Some(c) = fixed_in(s, slot, ch, local) {
         return c;
     }
-    // Colours earlier players wear on the same character.
-    let taken: Vec<usize> = if depth > 4 {
-        Vec::new()
-    } else {
-        (0..slot).filter(|&j| s.lobby[j] == Some(ch)).map(|j| colour_in(s, j, ch, local, depth + 1)).collect()
-    };
-    let mut c = start;
-    for _ in 0..n {
-        if !taken.contains(&c) {
-            break;
+    // A COM: the people and the COMs with a picked colour come first,
+    // wherever their places are, then the COMs before it. (Every window knows
+    // all of these, so they all get the same.)
+    let mut taken: Vec<usize> = (0..8).filter(|&j| j != slot).filter_map(|j| fixed_in(s, j, s.lobby[j]?, local)).collect();
+    for j in 0..slot {
+        if let Some(theirs) = s.lobby[j].filter(|&c| fixed_in(s, j, c, local).is_none()) {
+            taken.push(first_free(theirs, &taken));
         }
-        c = (c + 1) % n;
     }
-    c
+    first_free(ch, &taken)
+}
+
+/// What players 1-4 wear in this match (those whose character is known).
+pub fn worn() -> Vec<usize> {
+    let local = local_player();
+    with(|s| (0..4).filter_map(|j| Some(colour_in(s, j, s.lobby[j]?, local))).collect())
+}
+
+/// What players 5-8 will wear, by their characters (the lobby): as twins.rs
+/// paints them in the match.
+pub fn lobby_more(chars: &[Option<usize>]) -> Vec<Option<usize>> {
+    let local = local_player();
+    with(|s| {
+        for (k, ch) in s.lobby[4..].iter_mut().enumerate() {
+            *ch = chars.get(k).copied().flatten();
+        }
+        (4..4 + chars.len().min(4)).map(|j| Some(colour_in(s, j, s.lobby[j]?, local))).collect()
+    })
+}
+
+/// What players 1-8 of a match alone will wear, by their characters on the
+/// Match screen (None: not known yet), as the match paints them (`set_match`,
+/// twins.rs). The lobby's characters are left as they were.
+pub fn match_balls(chars: &[Option<usize>]) -> Vec<Option<usize>> {
+    let local = local_player();
+    with(|s| {
+        let kept = s.lobby;
+        for (j, ch) in s.lobby.iter_mut().enumerate() {
+            *ch = chars.get(j).copied().flatten();
+        }
+        let out = (0..chars.len().min(8)).map(|j| Some(colour_in(s, j, s.lobby[j]?, local))).collect();
+        s.lobby = kept;
+        out
+    })
+}
+
+/// Player `slot` (4..7) of a Local Match, on character `ch`, has a colour
+/// picked in the lobby: what they wear.
+pub fn picked_more(slot: usize, ch: usize) -> Option<usize> {
+    let local = local_player();
+    with(|s| fixed_in(s, slot.min(7), ch, local))
+}
+
+/// The colour `d` steps from the one player `slot` wears on `ch`, past those
+/// the other people (and the COMs with a colour picked) wear.
+pub fn next_colour(slot: usize, ch: usize, d: i32) -> usize {
+    let (slot, local) = (slot.min(7), local_player());
+    with(|s| {
+        let taken: Vec<usize> = (0..8).filter(|&j| j != slot).filter_map(|j| fixed_in(s, j, s.lobby[j]?, local)).collect();
+        step_free(colour_in(s, slot, ch, local), d, &taken, names().len())
+    })
+}
+
+fn step_free(from: usize, d: i32, taken: &[usize], n: usize) -> usize {
+    (1..n as i32).map(|k| (from as i32 + d * k).rem_euclid(n as i32) as usize).find(|c| !taken.contains(c)).unwrap_or(from)
+}
+
+/// Players 1-4's characters as the match entered them (eight.rs): Training's
+/// setup has no lobby portraits to read them from.
+pub fn set_match(chars: [Option<usize>; 4]) {
+    with(|s| {
+        if s.lobby[..4] != chars {
+            s.lobby[..4].copy_from_slice(&chars);
+            if std::env::var_os("REVS_TWINLOG").is_some() {
+                let local = local_player();
+                let wear: Vec<String> = (0..4)
+                    .filter_map(|j| chars[j].map(|ch| format!("P{} {} {}", j + 1, char_name(ch), names()[colour_in(s, j, ch, local)])))
+                    .collect();
+                println!("colors: in this match {}", wear.join(", "));
+            }
+        }
+    });
+}
+
+/// The other players of the last Local Match are gone (split.rs `end`; also
+/// a new session, or a match alone): their colours and the ones picked for COMs there with them.
+/// (Your own picks are in `saved`.)
+pub fn forget_others() {
+    with(forget_in);
+}
+
+fn forget_in(s: &mut Choices) {
+    s.picked = Default::default();
+    s.lobby[4..].fill(None);
+    s.remote = Default::default();
+    s.remote_picks.clear();
+    s.direct = [false; 4];
 }
 
 /// The colour player `slot` wears on character `ch`.
 pub fn colour_of(slot: usize, ch: usize) -> usize {
     let local = local_player();
-    with(|s| colour_in(s, slot.min(3), ch, local, 0))
+    with(|s| colour_in(s, slot.min(7), ch, local))
 }
 
 /// A colour picked on character select for player `slot`; yours is also
@@ -413,7 +566,7 @@ pub fn pick(slot: usize, ch: usize, colour: usize) {
     let local = local_player();
     let r = recipes();
     with(|s| {
-        s.picked[slot.min(3)] = Some((ch, colour));
+        s.picked[slot.min(7)].insert(ch, colour);
         CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
         if slot == local {
             s.saved.insert(ch, colour);
@@ -453,9 +606,11 @@ pub fn sync_payloads() -> Vec<Vec<u8>> {
     let local = local_player();
     let n = characters();
     with(|s| {
-        let own: Vec<String> = (0..n).map(|ch| format!("{ch}={}", colour_in(s, local, ch, local, 0))).collect();
+        let own: Vec<String> = (0..n).map(|ch| format!("{ch}={}", colour_in(s, local, ch, local))).collect();
+        // (Only player 1 picks for COMs. From the others it would be an echo,
+        // older than player 1's next press.)
         let picks: Vec<String> =
-            (0..4).filter(|&p| p != local).filter_map(|p| s.picked[p].map(|(ch, c)| format!("{p}:{ch}={c}"))).collect();
+            (0..8).filter(|&p| local == 0 && !person(s, p, local)).flat_map(|p| s.picked[p].iter().map(move |(ch, c)| format!("{p}:{ch}={c}"))).collect();
         let mut out = vec![format!("colors1\t{local}\t{}\t{}", own.join(","), picks.join(",")).into_bytes()];
         for p in (0..4).filter(|&p| p != local && s.direct[p]) {
             let mut theirs: Vec<(&usize, &usize)> = s.remote[p].iter().collect();
@@ -512,12 +667,12 @@ pub fn on_sync(payload: &[u8]) {
         for x in picks.split(',') {
             let Some((p, rest)) = x.split_once(':') else { continue };
             let (Ok(p), Some(pick)) = (p.parse::<usize>(), pair(rest)) else { continue };
-            // Your own player and theirs keep their own colours.
-            if p > 3 || p == local || p == from {
+            // People keep their own colours.
+            if p > 7 || p == from || person(s, p, local) {
                 continue;
             }
-            if s.remote_picks.insert((from, p), pick) != Some(pick) {
-                s.picked[p] = Some(pick);
+            if s.remote_picks.insert((from, p, pick.0), pick.1) != Some(pick.1) {
+                s.picked[p].insert(pick.0, pick.1);
                 println!("colors: P{} {} -> {} (picked on P{}'s window)", p + 1, r.chars[pick.0].name, r.order[pick.1], from + 1);
             }
         }
@@ -548,14 +703,21 @@ pub fn on_enter(h: &Host, addr: u32, r0: u32, r1: u32, lr: u32) {
     let mut c = CREATED.lock().unwrap();
     match addr {
         CREATE_CH_PL => {
+            crate::twins::new_match();
+            if crate::gamekit::connected_peers() == 0 {
+                forget_others();
+            }
             // A new match: anything left from the last one is stale.
             c.data.clear();
             c.current = None;
             c.uploads = 0;
         }
         GET_RPC_PLAYER_NO if lr == FROM_CREATE_CH_RPC => {
+            // The others in order, skipping yours (as the game's 3-wide
+            // table at 0x31f14c); players 5-8's own models (eight.rs) are
+            // made with indices 3-6.
             let local = h.rd32(r0 + LOCAL_NO);
-            c.current = Some(h.rd32(PLAYER_TABLE + (local * 3 + r1) * 4));
+            c.current = Some(if r1 < local { r1 } else { r1 + 1 });
         }
         ENTRY_ERP_TEX if lr == ERP_FROM_PL => c.data.push((r1, None)),
         ENTRY_ERP_TEX if lr == ERP_FROM_RPC => {
@@ -574,29 +736,53 @@ pub struct Variant {
     player: u32,
 }
 
-/// For an upload of texture `key`: the colour it gets, if it is an outfit
-/// and its player wears a colour other than the original.
-pub fn take(key: u64) -> Option<Variant> {
+/// An outfit upload: its character, its player, and the colour it gets if
+/// that player wears one other than the original.
+pub struct Outfit {
+    pub ch: usize,
+    pub player: u32,
+    pub variant: Option<Variant>,
+}
+
+/// For an upload of texture `key`: what it is, if it is an outfit.
+pub fn take(key: u64) -> Option<Outfit> {
     let r = recipes();
     let ch = r.chars.iter().position(|c| c.hash == key)?;
     let src = UPLOAD_SRC.load(std::sync::atomic::Ordering::Relaxed);
     if std::env::var_os("REVS_COLORLOG").is_some() {
         let c = CREATED.lock().unwrap();
-        println!("colors: upload of {} from {src:#x}; character data {:x?}", r.chars[ch].name, c.data);
+        println!("colors: upload of {} from {src:#x} (drawing {:?}); character data {:x?}", r.chars[ch].name, crate::twins::drawing(), c.data);
     }
     let player = {
         let mut c = CREATED.lock().unwrap();
         let n = c.uploads;
         c.uploads += 1;
-        let by_address = c.data.iter().find(|&&(d, _)| src.wrapping_sub(d) < ERP_SPAN);
-        by_address.or_else(|| c.data.get(n)).map(|&(_, p)| p)?
+        let by_address = c.data.iter().find(|&&(d, _)| src.wrapping_sub(d) < ERP_SPAN).map(|&(_, p)| p);
+        // From the second match on, the pictures may come from a buffer of
+        // their own (not next to the character's data). Outfits reach GL at
+        // their character's first draw: with players 5-8 (eight.rs tracks
+        // whose character is drawn) that player's; else the n-th character
+        // made, which depends on what each window sees first.
+        let drawn = crate::twins::drawing().map(|p| if p as usize == local_player() { None } else { Some(p) });
+        by_address.or(drawn).or_else(|| c.data.get(n).map(|&(_, p)| p))?
     };
     let player = player.unwrap_or(local_player() as u32);
-    let look = colour_of(player as usize, ch);
-    if matches!(r.chars[ch].looks.get(look), None | Some(Look::Original)) {
+    // Players 5-8 (their own models, eight.rs): twins.rs's colour rule.
+    let look = if player >= 4 { crate::twins::colour_of(player, ch, player) } else { colour_of(player as usize, ch) };
+    Some(Outfit { ch, player, variant: variant(ch, look, player) })
+}
+
+/// Character `ch` in colour `look` for `player`; None: its own colours.
+pub fn variant(ch: usize, look: usize, player: u32) -> Option<Variant> {
+    if matches!(recipes().chars.get(ch)?.looks.get(look), None | Some(Look::Original)) {
         return None;
     }
     Some(Variant { ch, look, player })
+}
+
+/// How many colours there are (the order colour numbers index).
+pub fn colours() -> usize {
+    recipes().order.len()
 }
 
 // ---- The recolouring.
@@ -875,9 +1061,10 @@ mod tests {
         let all = super::sync_payloads();
         let mine = String::from_utf8(all[0].clone()).unwrap();
         assert!(mine.starts_with("colors1\t0\t") && mine.contains("2:0=7"), "{mine}");
-        // P2's colours passed on to the others; P3's, passed on to us, not.
+        // P3 is a person after all: their own colour. P2's colours are passed
+        // on to the others; P3's, passed on to us, not.
         super::on_sync(b"colors1\tr2\t0=5\t");
-        assert_eq!(super::colour_of(2, 0), 7, "P3 Chris: still the COM pick");
+        assert_eq!(super::colour_of(2, 0), 5, "P3 Chris: their own");
         let again = super::sync_payloads();
         assert_eq!(again.len(), 2, "only P2's passed on");
         assert!(String::from_utf8(again[1].clone()).unwrap().starts_with("colors1\tr1\t0=1,"));
@@ -886,6 +1073,107 @@ mod tests {
         assert_eq!(super::colour_of(1, 0), 1);
         super::on_sync(b"garbage");
         super::on_sync(b"colors1\t9\t0=1\t");
+    }
+
+    /// Everybody in their own colour: COMs go around the people and the COMs
+    /// with a picked colour, and every window works out the same.
+    #[test]
+    fn coms_avoid_every_colour() {
+        use super::{colour_in, Choices};
+        // Chris 0 (Green 5), Jill 1 (Blue 0), Wesker 2 (Black 9).
+        let all = |s: &Choices, local: usize| (0..4).map(|j| colour_in(s, j, s.lobby[j].unwrap(), local)).collect::<Vec<_>>();
+        // You (Chris in Blue), then Jill, Chris, Jill: not Blue, and no repeats.
+        let mut s = Choices { lobby: lobby(&[0, 1, 0, 1]), ..Choices::default() };
+        s.saved.insert(0, 0);
+        assert_eq!(all(&s, 0), [0, 1, 5, 2]);
+        // COM 3 picked Red: COM 1 goes around it, though it comes first.
+        s.picked[3].insert(1, 1);
+        assert_eq!(all(&s, 0), [0, 2, 5, 1]);
+        // Two people (P1 Chris in Blue; P4 Jill, who never picked: Red, her
+        // Blue being P1's) and COMs on P2 and P3: the same in both windows.
+        let chars = lobby(&[0, 1, 1, 1]);
+        let mut p4 = Choices { lobby: chars, ..Choices::default() };
+        p4.remote[0].insert(0, 0);
+        assert_eq!(all(&p4, 3), [0, 2, 3, 1]);
+        let mut p1 = Choices { lobby: chars, ..Choices::default() };
+        p1.saved.insert(0, 0);
+        p1.remote[3].insert(1, 1);
+        assert_eq!(all(&p1, 0), all(&p4, 3));
+        // Two people who picked the same colour keep it.
+        p1.remote[3].insert(1, 0);
+        assert_eq!(all(&p1, 0), [0, 1, 2, 0]);
+    }
+
+    /// Colours player 1 picked for COMs, players 5-8 too.
+    #[test]
+    fn picked_for_coms() {
+        use super::{colour_in, Choices};
+        // P1 and P2 people (Chris: Green 5, Grey 6), then 6 COMs.
+        let chars = [0, 0, 1, 2, 1, 2, 0, 1];
+        let all = |s: &Choices, local: usize| (0..8).map(|j| colour_in(s, j, chars[j], local)).collect::<Vec<_>>();
+        let unlike = |c: &[usize]| (0..8).all(|i| !c[..i].contains(&c[i]));
+        let mut p1 = Choices { lobby: lobby(&chars), ..Choices::default() };
+        p1.remote[1].insert(0, 6);
+        let before = all(&p1, 0);
+        assert!(unlike(&before), "{before:?}");
+        // COM 5 (P7) gets COM 1's colour: COM 1 goes on to another.
+        p1.picked[6].insert(0, before[2]);
+        let now = all(&p1, 0);
+        assert!(now[6] == before[2] && unlike(&now), "{now:?}");
+        // Player 2 comes to wear it: the COM moves on.
+        p1.remote[1].insert(0, before[2]);
+        let now = all(&p1, 0);
+        assert!(now[1] == before[2] && unlike(&now), "{now:?}");
+        // Player 2's window works out the same.
+        let mut p2 = Choices { lobby: lobby(&chars), ..Choices::default() };
+        p2.remote[0].insert(0, now[0]);
+        p2.saved.insert(0, before[2]);
+        p2.picked[6].insert(0, before[2]);
+        assert_eq!(all(&p2, 1), now);
+        // Another character for that COM: its own colour again.
+        p1.lobby[6] = Some(2);
+        assert_eq!(super::fixed_in(&p1, 6, 2, 0), None);
+    }
+
+    /// After the session nothing of it is left for Training's COMs.
+    #[test]
+    fn nothing_left_after_a_session() {
+        use super::{colour_in, Choices};
+        let chars = [0, 1, 0, 2, 1, 2, 0, 1];
+        let all = |s: &Choices| (0..8).map(|j| colour_in(s, j, chars[j], 0)).collect::<Vec<_>>();
+        let fresh = all(&Choices { lobby: lobby(&chars), ..Choices::default() });
+        let mut s = Choices { lobby: lobby(&chars), ..Choices::default() };
+        s.remote[1].insert(1, 8);
+        s.remote_picks.insert((0, 6, 0), 3);
+        s.picked[3].insert(2, 3);
+        s.picked[6].insert(0, 7);
+        assert_ne!(all(&s), fresh);
+        super::forget_in(&mut s);
+        assert!(s.lobby[4..].iter().all(Option::is_none) && s.lobby[..4] == lobby(&chars)[..4]);
+        s.lobby = lobby(&chars);
+        assert_eq!(all(&s), fresh);
+        assert!((0..8).all(|i| !fresh[..i].contains(&fresh[i])), "{fresh:?}");
+    }
+
+    fn lobby(chars: &[usize]) -> [Option<usize>; 8] {
+        std::array::from_fn(|i| chars.get(i).copied())
+    }
+
+    /// The later of two people in the same colour goes on to the next free
+    /// one; LB / RB pass over what others wear.
+    #[test]
+    fn two_people_in_one_colour() {
+        use super::{colour_in, step_free, Choices};
+        let chars = lobby(&[0, 0]);
+        let mut p2 = Choices { lobby: chars, ..Choices::default() };
+        p2.remote[0].insert(0, 3);
+        p2.saved.insert(0, 3);
+        assert_eq!(colour_in(&p2, 1, 0, 1), 4, "P2 had player 1's colour");
+        p2.remote[0].insert(0, 7);
+        assert_eq!(colour_in(&p2, 1, 0, 1), 3, "theirs again");
+        assert_eq!(step_free(3, 1, &[4, 5], 10), 6);
+        assert_eq!(step_free(0, -1, &[9], 10), 8);
+        assert_eq!(step_free(2, 1, &[], 10), 3);
     }
 
     #[test]

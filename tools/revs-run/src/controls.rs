@@ -1,5 +1,5 @@
-//! The controls picture: F1 / View in a match (or a click on the help icon
-//! left of the pause button) shows how to play with the
+//! The controls picture: F1 / View in a match (its keys show under the help
+//! icon left of the pause button) shows how to play with the
 //! control scheme in use (notice.rs): a drawing of the controller, or of
 //! the keyboard and mouse, with the keys used lit, and every action with its
 //! key or button. Drawn by the port in the actions bar's style (no game
@@ -88,18 +88,11 @@ const PAUSE: (f32, f32) = (156.0, 19.0);
 const HELP: (f32, f32) = (118.0, 19.0);
 const HELP_SIZE: f32 = 45.0;
 const HELP_SRC: [f32; 4] = [192.0, 0.0, 64.0, 64.0];
-/// The disc's radius (clicks), and the prompts' centre line under the discs.
-const DISC_R: f32 = 17.0;
+/// The prompts' centre line under the discs.
 const PROMPT_Y: f32 = 45.0;
 
-/// A point on the help icon (a mouse click there opens the picture).
-pub fn on_help(at: (f32, f32)) -> bool {
-    let (dx, dy) = (at.0 - HELP.0, at.1 - HELP.1);
-    dx * dx + dy * dy <= (DISC_R + 2.0) * (DISC_R + 2.0)
-}
-
 /// The help icon and its key, and the pause button's key (`pause`: the game
-/// shows its pause button; single player only), in a match's gameplay.
+/// shows its pause button only alone; split-screen: pauseui.rs `disc`), in a match's gameplay.
 pub fn help_icon(scheme: Scheme, pause: bool) -> Vec<Ui> {
     let h = HELP_SIZE;
     let mut ui = vec![Ui::Icon([HELP.0 - h / 2.0, HELP.1 - h / 2.0, h, h], HELP_SRC, 1.0)];
@@ -413,7 +406,7 @@ fn controller() -> Vec<Ui> {
         (0, Pill("LT"), "Aim (Toggle On/Off)"),
         (0, Stick("R"), "Knife (press)"),
         (0, View, "Controls"),
-        (0, Face(Pad::Menu), "Pause (Single Player Only)"),
+        (0, Face(Pad::Menu), "Pause"),
         (1, Pill("LB"), "Previous weapon"),
         (1, Pill("RB"), "Next weapon"),
         (1, Pill("RT"), "While aiming - Fire"),
@@ -499,7 +492,7 @@ fn keyboard() -> Vec<Ui> {
         (1, Mouse(Click::Left), "While aiming - Fire"),
         (1, Mouse(Click::Wheel), "Weapon swap"),
         (1, Keys(&["Tab"]), "Inventory"),
-        (1, Keys(&["Esc"]), "Pause (Single Player Only)"),
+        (1, Keys(&["Esc"]), "Pause"),
         (1, Keys(&["F1"]), "Controls"),
     ];
     let mut n = [0; 2];

@@ -33,6 +33,21 @@ const ANNOUNCE_EVERY: Duration = Duration::from_millis(250);
 /// A peer that hasn't announced itself for this long becomes unavailable.
 const PEER_EXPIRY: Duration = Duration::from_millis(3500);
 const ANNOUNCE_MAGIC: &str = "touchHLE-GKSession-1";
+/// A port window sends `Frame::Names` and `Frame::Colors` as soon as it is
+/// connected and every second after; a peer let in that sent none of the
+/// port's frames for this long is taken for touchHLE or the original game.
+const LEGACY_AFTER: Duration = Duration::from_secs(5);
+
+/// REVS_GK_LEGACY=W (tests; W = the window: 1 the host, 2-4 split-screen
+/// players 2-4): that window behaves like touchHLE on the wire: it sends none
+/// of the port's own frames and skips them when they come.
+fn legacy_test() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let w: Option<u32> = std::env::var("REVS_GK_LEGACY").ok().and_then(|v| v.parse().ok());
+        w.is_some() && w == Some(crate::split::child().unwrap_or(1))
+    })
+}
 
 // GKSessionMode
 const MODE_SERVER: u32 = 0;
@@ -63,6 +78,33 @@ enum Frame {
     /// "peer ID \0 name \0 ..." (a guest is connected to the host only, so it
     /// learns the other guests' names from the host this way).
     Names = 7,
+    /// The port's own: the true players of the next Data frame's message
+    /// (sender, Attack target, Damage attacker; 0xff: none), sent before it
+    /// when one of them is player 5-8, which the message's 2 bits can't
+    /// hold (msg8.rs).
+    Tag = 8,
+    /// The port's own: the host's records of players 5-8 for the guests,
+    /// sent before its `LoadData` message (eight.rs `LOAD_SEND`).
+    Players8 = 9,
+    /// The port's own: a message for a peer this window isn't connected to
+    /// (a guest is connected to the host only, but the game sends to every
+    /// place: with 3-4 people one guest's messages for another were lost).
+    /// "to peer ID \0 from peer ID \0", a byte 1 + 3 tag bytes or 0, then
+    /// the message. The host passes it on; the addressee reads it as Data
+    /// from its sender.
+    Relay = 10,
+    /// The port's own: points a guest's game gave a player 5-8 (a bot: the
+    /// host's), for the host to add (eight.rs `ADD_SCORE`): player byte,
+    /// points (i32 LE). The host's game adds them and sends the new score
+    /// to every window, so bots' scores have one keeper.
+    Score = 11,
+    /// The port's own: the lobby as player 1's window has it (the number,
+    /// P5-P8, who is a COM, each person's device), and a guest's device
+    /// (matchscr.rs `lobby_message`).
+    Lobby = 12,
+    /// The port's own: the pause for everyone (pause8.rs): player 1's state
+    /// of it, or what a guest asks.
+    Pause = 13,
 }
 
 impl Frame {
@@ -75,6 +117,12 @@ impl Frame {
             5 => Frame::Bye,
             6 => Frame::Colors,
             7 => Frame::Names,
+            8 => Frame::Tag,
+            9 => Frame::Players8,
+            10 => Frame::Relay,
+            11 => Frame::Score,
+            12 => Frame::Lobby,
+            13 => Frame::Pause,
             _ => return None,
         })
     }
@@ -101,6 +149,46 @@ fn decode(buf: &mut Vec<u8>) -> Option<(Option<Frame>, Vec<u8>)> {
     Some((Frame::from_u8(frame[0]), frame[1..].to_vec()))
 }
 
+/// A `Frame::Relay` payload.
+fn relay_payload(to: &str, from: &str, tag: Option<[u8; 3]>, bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(to.len() + from.len() + 6 + bytes.len());
+    out.extend_from_slice(to.as_bytes());
+    out.push(0);
+    out.extend_from_slice(from.as_bytes());
+    out.push(0);
+    match tag {
+        Some(t) => {
+            out.push(1);
+            out.extend_from_slice(&t);
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// A `Frame::Relay` payload's parts: to, from, tag, message.
+fn relay_parts(payload: &[u8]) -> Option<(String, String, Option<[u8; 3]>, Vec<u8>)> {
+    let a = payload.iter().position(|&b| b == 0)?;
+    let b = a + 1 + payload[a + 1..].iter().position(|&b| b == 0)?;
+    let to = String::from_utf8_lossy(&payload[..a]).into_owned();
+    let from = String::from_utf8_lossy(&payload[a + 1..b]).into_owned();
+    let rest = &payload[b + 1..];
+    let (tag, msg) = match rest.first()? {
+        1 if rest.len() >= 4 => (Some([rest[1], rest[2], rest[3]]), &rest[4..]),
+        0 => (None, &rest[1..]),
+        _ => return None,
+    };
+    Some((to, from, tag, msg.to_vec()))
+}
+
+impl Frame {
+    /// The port's own frames (touchHLE skips them).
+    fn ports_own(self) -> bool {
+        self as u8 >= Frame::Colors as u8
+    }
+}
+
 fn split_nul(payload: &[u8]) -> Vec<String> {
     payload.split(|&b| b == 0).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
 }
@@ -119,6 +207,9 @@ impl Conn {
         Conn { stream, rx: Vec::new(), tx: Vec::new() }
     }
     fn send(&mut self, kind: Frame, payload: &[u8]) {
+        if kind.ports_own() && legacy_test() {
+            return;
+        }
         self.tx.extend_from_slice(&encode(kind, payload));
         self.flush();
     }
@@ -163,6 +254,12 @@ struct Peer {
     outgoing: bool,
     /// It asked to connect and the game hasn't answered yet.
     incoming: bool,
+    /// The `Frame::Tag` for the next Data frame.
+    tag: Option<[u8; 3]>,
+    /// When this window (the host) let it in, and whether it has sent any
+    /// of the port's own frames since (`LEGACY_AFTER`).
+    let_in: Option<Instant>,
+    port: bool,
 }
 
 impl Peer {
@@ -176,6 +273,9 @@ impl Peer {
             connected: false,
             outgoing: false,
             incoming: false,
+            tag: None,
+            let_in: None,
+            port: false,
         }
     }
 }
@@ -184,7 +284,9 @@ enum Event {
     StateChanged(String, u32),
     ConnectionRequest(String),
     ConnectionFailed(String),
-    Data(String, Vec<u8>),
+    Data(String, Vec<u8>, Option<[u8; 3]>),
+    /// `Frame::Score` from a guest: player, points.
+    Score(u32, i32),
 }
 
 struct Session {
@@ -295,6 +397,7 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
                 println!("GKSession: no free discovery port in {DISCOVERY_PORTS:?}");
             }
             let peer_id = new_peer_id();
+            crate::recolor::forget_others();
             println!(
                 "GKSession {:#x}: session ID {id:?}, name {name:?}, mode {mode}, peer ID {peer_id}, TCP port {tcp_port}, discovery {:?}",
                 m.this,
@@ -465,6 +568,8 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
                 conn.send(Frame::Accept, &accept);
                 p.incoming = false;
                 p.connected = true;
+                p.let_in = Some(Instant::now());
+                p.port = false;
                 NEW_PEER.store(true, std::sync::atomic::Ordering::Relaxed);
                 s.queued.push(Event::StateChanged(peer_id, STATE_CONNECTED));
                 true
@@ -490,13 +595,27 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
             let targets = strings_in(h, m.arg(h, c, 1));
             log_data("send to", &targets.join(","), &bytes);
             write_nil(h, m.arg(h, c, 3));
+            let tag = crate::msg8::send_tag(h, &bytes);
             with(m.this, |s| {
                 let mut ok = true;
                 for t in targets {
-                    match s.peers.get_mut(&t) {
-                        Some(Peer { connected: true, conn: Some(conn), .. }) => conn.send(Frame::Data, &bytes),
-                        _ => ok = false,
+                    if let Some(Peer { connected: true, conn: Some(conn), .. }) = s.peers.get_mut(&t) {
+                        if let Some(t) = tag {
+                            conn.send(Frame::Tag, &t);
+                        }
+                        conn.send(Frame::Data, &bytes);
+                        continue;
                     }
+                    // Another guest (known by name through the host): through
+                    // the host (`Frame::Relay`).
+                    if s.mode == MODE_CLIENT && s.names.contains_key(&t) {
+                        let relay = relay_payload(&t, &s.peer_id, tag, &bytes);
+                        if let Some(Peer { conn: Some(conn), .. }) = s.peers.values_mut().find(|p| p.connected && p.conn.is_some()) {
+                            conn.send(Frame::Relay, &relay);
+                            continue;
+                        }
+                    }
+                    ok = false;
                 }
                 ok
             })
@@ -506,9 +625,13 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
             let bytes = data_bytes(h, m.arg(h, c, 0));
             log_data("send to", "all", &bytes);
             write_nil(h, m.arg(h, c, 2));
+            let tag = crate::msg8::send_tag(h, &bytes);
             with(m.this, |s| {
                 for p in s.peers.values_mut() {
                     if let Peer { connected: true, conn: Some(conn), .. } = p {
+                        if let Some(t) = tag {
+                            conn.send(Frame::Tag, &t);
+                        }
                         conn.send(Frame::Data, &bytes);
                     }
                 }
@@ -517,22 +640,8 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
         },
         "disconnectFromAllPeers" => |_, _, m| {
             println!("GKSession {:#x}: disconnectFromAllPeers", m.this);
-            with(m.this, |s| {
-                let mut events = Vec::new();
-                for (id, p) in s.peers.iter_mut() {
-                    if let Some(conn) = &mut p.conn {
-                        conn.send(Frame::Bye, &[]);
-                    }
-                    if p.connected {
-                        events.push(Event::StateChanged(id.clone(), STATE_DISCONNECTED));
-                    }
-                    p.conn = None;
-                    p.connected = false;
-                    p.outgoing = false;
-                    p.incoming = false;
-                }
-                s.queued.extend(events);
-            });
+            crate::split::leaving();
+            with(m.this, drop_peers);
             0
         },
         "disconnectPeerFromAllPeers:" => |h, c, m| {
@@ -657,10 +766,17 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
     s.unidentified = still;
 
     // Traffic on established (or pending outgoing) connections.
+    let mut relays: Vec<(String, Vec<u8>)> = Vec::new();
     for (id, p) in s.peers.iter_mut() {
         let Some(conn) = &mut p.conn else { continue };
         let mut alive = conn.fill() && conn.flush();
         while let Some((kind, payload)) = decode(&mut conn.rx) {
+            if kind.is_some_and(Frame::ports_own) {
+                if legacy_test() {
+                    continue;
+                }
+                p.port = true;
+            }
             match kind {
                 Some(Frame::Accept) if p.outgoing => {
                     p.outgoing = false;
@@ -675,8 +791,24 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
                     events.push(Event::ConnectionFailed(id.clone()));
                     alive = false;
                 }
-                Some(Frame::Data) if p.connected => events.push(Event::Data(id.clone(), payload)),
+                Some(Frame::Data) if p.connected => events.push(Event::Data(id.clone(), payload, p.tag.take())),
+                Some(Frame::Players8) if p.connected => crate::eight::on_players8(payload),
+                Some(Frame::Tag) if p.connected && payload.len() == 3 => p.tag = Some([payload[0], payload[1], payload[2]]),
                 Some(Frame::Colors) if p.connected => crate::recolor::on_sync(&payload),
+                Some(Frame::Pause) if p.connected => crate::pause8::on_message(&payload),
+                Some(Frame::Lobby) if p.connected => crate::matchscr::on_message(&payload, s.mode == MODE_CLIENT),
+                Some(Frame::Score) if p.connected && s.mode != MODE_CLIENT && payload.len() == 5 => {
+                    events.push(Event::Score(payload[0] as u32, i32::from_le_bytes(payload[1..5].try_into().unwrap())));
+                }
+                Some(Frame::Relay) if p.connected => {
+                    if let Some((to, from, tag, msg)) = relay_parts(&payload) {
+                        if to == s.peer_id {
+                            events.push(Event::Data(from, msg, tag));
+                        } else {
+                            relays.push((to, payload));
+                        }
+                    }
+                }
                 Some(Frame::Names) if p.connected => {
                     let f = split_nul(&payload);
                     for pair in f.chunks_exact(2) {
@@ -689,6 +821,21 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
                 _ => {}
             }
         }
+        // A window that never sends the port's own frames (touchHLE or the
+        // original game: they only know 4 players) can't play a Local Match
+        // with 5-8: it would read players 5-8 as players 1-4. Let in, it is
+        // sent away again (as if it had left) after LEGACY_AFTER.
+        if alive && p.connected && !p.port && p.let_in.is_some_and(|t| t.elapsed() >= LEGACY_AFTER) && crate::eight::players() > 4 {
+            println!(
+                "GKSession: {id} ({}) sent none of this port's frames in {} s: touchHLE or the original game? A Local Match with {} players needs every window to be this port (they know 4 only): disconnected. With Players in a match at 4 it can join.",
+                p.name,
+                LEGACY_AFTER.as_secs(),
+                crate::eight::players()
+            );
+            conn.send(Frame::Bye, &[]);
+            conn.flush();
+            alive = false;
+        }
         if !alive {
             p.conn = None;
             if p.connected {
@@ -699,6 +846,12 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
                 events.push(Event::ConnectionFailed(id.clone()));
             }
             p.incoming = false;
+        }
+    }
+    // The host passes guests' messages on to the guest they are for.
+    for (to, payload) in relays {
+        if let Some(Peer { connected: true, conn: Some(conn), .. }) = s.peers.get_mut(&to) {
+            conn.send(Frame::Relay, &payload);
         }
     }
     events
@@ -733,6 +886,70 @@ pub fn available_peers() -> usize {
     g.as_ref().map_or(0, |m| m.values().map(|s| s.peers.values().filter(|p| p.available && !p.connected).count()).sum())
 }
 
+/// Says goodbye to every peer; the game hears they are gone.
+fn drop_peers(s: &mut Session) {
+    let mut events = Vec::new();
+    for (id, p) in s.peers.iter_mut() {
+        if let Some(conn) = &mut p.conn {
+            conn.send(Frame::Bye, &[]);
+        }
+        if p.connected {
+            events.push(Event::StateChanged(id.clone(), STATE_DISCONNECTED));
+        }
+        p.conn = None;
+        p.connected = false;
+        p.outgoing = false;
+        p.incoming = false;
+    }
+    s.queued.extend(events);
+}
+
+/// Every link ends, as if the others were gone (pause8.rs).
+pub fn drop_links() {
+    if let Some(m) = SESSIONS.lock().unwrap().as_mut() {
+        m.values_mut().for_each(drop_peers);
+    }
+}
+
+/// `Frame::Players8` to every connected peer.
+pub fn send_players8(payload: &[u8]) {
+    send_all(Frame::Players8, payload);
+}
+
+/// A frame to every connected peer (a guest: to the host only).
+fn send_all(frame: Frame, payload: &[u8]) {
+    let mut g = SESSIONS.lock().unwrap();
+    let Some(sessions) = g.as_mut() else { return };
+    for s in sessions.values_mut() {
+        for p in s.peers.values_mut() {
+            if let Peer { connected: true, conn: Some(conn), .. } = p {
+                conn.send(frame, payload);
+            }
+        }
+    }
+}
+
+/// This window joined a Local Match (client mode, connected to its host).
+pub fn is_guest() -> bool {
+    let g = SESSIONS.lock().unwrap();
+    g.as_ref().is_some_and(|m| m.values().any(|s| s.mode == MODE_CLIENT && s.peers.values().any(|p| p.connected)))
+}
+
+/// `Frame::Score` to the host (a guest is connected to the host only).
+pub fn send_score(player: u32, points: i32) {
+    let mut payload = vec![player as u8];
+    payload.extend_from_slice(&points.to_le_bytes());
+    let mut g = SESSIONS.lock().unwrap();
+    let Some(sessions) = g.as_mut() else { return };
+    for s in sessions.values_mut().filter(|s| s.mode == MODE_CLIENT) {
+        for p in s.peers.values_mut() {
+            if let Peer { connected: true, conn: Some(conn), .. } = p {
+                conn.send(Frame::Score, &payload);
+            }
+        }
+    }
+}
+
 /// Peers connected, in any session.
 pub fn connected_peers() -> usize {
     let g = SESSIONS.lock().unwrap();
@@ -740,7 +957,11 @@ pub fn connected_peers() -> usize {
 }
 
 pub fn pump(h: &mut Host, c: &mut Cpu) {
+    crate::eight::set_local_match(connected_peers() > 0);
     send_colors();
+    for m in crate::pause8::messages() {
+        send_all(Frame::Pause, &m);
+    }
     let extra = EXTRA_HOSTS.lock().unwrap().clone();
     let ids: Vec<u32> = SESSIONS.lock().unwrap().as_ref().map_or(Vec::new(), |m| m.keys().copied().collect());
     for session in ids {
@@ -776,7 +997,8 @@ fn send_colors() {
     let mut last = LAST.lock().unwrap();
     let due = last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
     let new_peer = NEW_PEER.swap(false, std::sync::atomic::Ordering::Relaxed);
-    if !crate::recolor::take_changed() && !due && !new_peer {
+    let (lobby, lobby_new) = crate::matchscr::message();
+    if !crate::recolor::take_changed() && !due && !new_peer && !lobby_new {
         return;
     }
     *last = Some(Instant::now());
@@ -802,6 +1024,9 @@ fn send_colors() {
         }
         for p in s.peers.values_mut() {
             if let Peer { connected: true, conn: Some(conn), .. } = p {
+                if !lobby.is_empty() {
+                    conn.send(Frame::Lobby, &lobby);
+                }
                 for msg in payload.get_or_insert_with(crate::recolor::sync_payloads).iter() {
                     conn.send(Frame::Colors, msg);
                 }
@@ -833,14 +1058,19 @@ fn dispatch(h: &mut Host, c: &mut Cpu, session: u32, delegate: u32, handler: u32
                 objc::send_n(h, c, delegate, "session:connectionWithPeerFailed:withError:", &[session, p, 0]);
             }
         }
-        Event::Data(peer, bytes) => {
+        Event::Data(peer, bytes, tag) => {
             log_data("received from", &peer, &bytes);
             if handler == 0 {
                 return;
             }
             let data = crate::nsfile::new_data(h, "NSData", &bytes);
             let p = new_str(h, &peer);
+            // The game reads the message inside the handler: below this sp.
+            let sp = c.r[13];
+            crate::msg8::receive_begin(sp, &bytes, tag);
             objc::send_n(h, c, handler, "receiveData:fromPeer:inSession:context:", &[data, p, session, context]);
+            crate::msg8::receive_end(sp);
         }
+        Event::Score(player, points) => crate::eight::add_bot_score(h, c, player, points),
     }
 }

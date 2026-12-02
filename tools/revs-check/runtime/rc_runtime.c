@@ -45,20 +45,40 @@ RC_API uint32_t rc_table_size(void) { return rc_table_len; }
 uint8_t rc_cov[0x200000];
 #endif
 
+#ifdef RC_WATCH
+uint32_t rc_wlo[RC_WATCH_MAX], rc_whi[RC_WATCH_MAX], rc_wn;
+uint32_t rc_fstack[RC_FSTACK];
+int rc_fsp;
+uint32_t rc_pc;
+/* Sets range i to [lo, hi) (hi = 0 clears it). */
+void rc_watch_set(uint32_t i, uint32_t lo, uint32_t hi) {
+    if (i >= RC_WATCH_MAX) return;
+    rc_wlo[i] = lo;
+    rc_whi[i] = hi;
+    if (hi && i + 1 > rc_wn) rc_wn = i + 1;
+}
+#endif
+
 #ifdef RC_DLL
 /* Must match `game::Host` in tools/revs-run/src/game.rs. */
-#define RC_DLL_ABI 1u
+#define RC_DLL_ABI 3u
 typedef struct RcHost {
     uint32_t size; /* sizeof(RcHost), checked */
     void (*import_)(Cpu *c, uint32_t stub, uint32_t index);
     void (*miss)(Cpu *c, uint32_t target);
     int (*trace)(Cpu *c, uint32_t addr);
+    void (*at)(Cpu *c, uint32_t at);
+    uint32_t (*field)(Cpu *c, uint32_t at, uint32_t v, uint32_t wide);
+    uint32_t (*players)(Cpu *c);
 } RcHost;
 static RcHost rc_host;
 
 void rc_import(Cpu *c, uint32_t stub, uint32_t index) { rc_host.import_(c, stub, index); }
 void rc_miss(Cpu *c, uint32_t target) { rc_host.miss(c, target); }
 int rc_trace(Cpu *c, uint32_t addr) { return rc_host.trace(c, addr); }
+void rc_at(Cpu *c, uint32_t at) { rc_host.at(c, at); }
+uint32_t rc_field(Cpu *c, uint32_t at, uint32_t v, uint32_t wide) { return rc_host.field(c, at, v, wide); }
+uint32_t rc_players(Cpu *c) { return rc_host.players(c); }
 
 /* Returns RC_DLL_ABI, or 0 if the runner's table has another layout. */
 RC_API uint32_t rc_dll_init(const RcHost *h) {
