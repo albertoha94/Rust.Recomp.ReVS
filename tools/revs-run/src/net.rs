@@ -6,6 +6,11 @@
 //! - SCNetworkReachability: refs are real (a small zeroed block, freed by the
 //!   no-op CFRelease); GetFlags writes 0 and returns false (unknown, not
 //!   reachable); callbacks and run-loop scheduling are refused.
+//! - `BioVS_Matching::IsNetwork` (hooked, `MATCHING_IS_NETWORK`): answers yes
+//!   while a Local Match peer is connected. It wants "reachable, local
+//!   address" (the ad-hoc Wi-Fi), and a guest asks it after each round: "no"
+//!   showed "Wi-Fi Connection Error" there. Only this check: Game Center
+//!   (GCLite) still sees no network, so it doesn't try to send scores.
 //! - CFMutableArray: an NSMutableArray (toll-free bridged on iOS), so the
 //!   game's CFArray calls and NSArray messages see the same items.
 //! - inet_pton / inet_aton: parse dotted IPv4, as libc does.
@@ -18,6 +23,19 @@ use crate::objc::Obj;
 use crate::{Cpu, Host};
 
 const AF_INET: u32 = 2;
+
+/// `BioVS_Matching::IsNetwork()`: 1 when the reachability flags are 0x10002.
+pub const MATCHING_IS_NETWORK: u32 = 0x1a1dfc;
+
+/// At `MATCHING_IS_NETWORK`'s entry: true (and r0 = 1) to skip it, while a
+/// Local Match peer is connected.
+pub fn on_is_network(c: &mut Cpu) -> bool {
+    if crate::gamekit::connected_peers() == 0 {
+        return false;
+    }
+    c.r[0] = 1;
+    true
+}
 // Darwin errno values.
 const EACCES: u32 = 13;
 const ECONNREFUSED: u32 = 61;

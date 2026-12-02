@@ -6,6 +6,9 @@
 //! setters store 0 and every frame clears both bytes (an old save's values
 //! too). The settings object is a static one at USER_DATA.
 //!
+//! Create Session's title reads "Local Match" (`text_id`): the Local Match
+//! menu before it is skipped.
+//!
 //! Spanish "Single Player": the game says "Monojugador"; the port shows
 //! "Un jugador" (in the menu button, its help text and How to Play). The text
 //! tables stay in memory as loaded from the user's game; the first time a
@@ -21,6 +24,19 @@ pub const GET_GAME: u32 = 0x6e2c4;
 /// `Bio4_ResTextSys::Get_HowtoInfo(long)`: entry e = [this+0x58] + id*48; if
 /// [e + lang*4 + 0x18] != 0, text = [this+0x5c] + [e + lang*4].
 pub const GET_HOWTO_INFO: u32 = 0x6e424;
+/// Text ids: "Create Session" (its screen's title and the Local Match menu's
+/// button) and "Local Match" (the main menu's button).
+const CREATE_SESSION: u32 = 100;
+const LOCAL_MATCH: u32 = 89;
+
+/// The text id `Get_Game` should read instead (at its entry, r1). Player 1
+/// skips the Local Match menu (autonav.rs), so Create Session is the screen
+/// the main menu's Local Match opens: it is titled "Local Match", in the
+/// game's own words for every language.
+pub fn text_id(id: u32) -> u32 {
+    if id == CREATE_SESSION { LOCAL_MATCH } else { id }
+}
+
 /// Strings already looked at.
 static SEEN: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 

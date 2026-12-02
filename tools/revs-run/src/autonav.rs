@@ -15,7 +15,10 @@
 //!
 //! REVS_AUTOREADY=1 (test runs) goes on in the lobby: OK is tapped whenever
 //! it is there (guests: ready; host: start, once every split-screen player
-//! is connected).
+//! is connected), and on the results after a match.
+//!
+//! After a match the rematch question is not shown (flow.rs answers it);
+//! REVS_AUTOREADY test runs press the results' OK (`after_match`).
 //!
 //! REVS_BTNLOG=1 prints each new screen's root layouts and buttons (to find
 //! the names).
@@ -63,7 +66,7 @@ fn step(s: &State, names: &[&str]) -> Option<(Target, After)> {
     if mode == Mode::Assist {
         return None;
     }
-    let seen_menu = s.seen_menu;
+    let seen_menu = s.seen_menu || (fast() && crate::flow::past_title());
     let tap = |t: Target| Some((t, After::Nothing));
     if names.is_empty() {
         return if seen_menu { None } else { tap(Target::Point(240.0, 160.0)) };
@@ -129,6 +132,21 @@ const SETTLE_FRAMES: u64 = 20;
 /// watch change (the title, the session list) are tapped again this often.
 const TITLE_FROM: u64 = 150;
 const RETRY_EVERY: u64 = 60;
+/// `--fast-join` (split-screen players 2-4, flow.rs): the title is tapped as
+/// soon as it shows and again this often, and a screen needs only
+/// FAST_SETTLE frames before a tap.
+const FAST_RETRY: u64 = 8;
+const FAST_SETTLE: u64 = 6;
+
+fn fast() -> bool {
+    crate::flow::fast_join() && crate::split::child().is_some()
+}
+
+fn settle() -> u64 {
+    // (Only on the way in: the lobby's OK, tapped again before it settles,
+    // un-readies.)
+    if fast() && crate::gamekit::connected_peers() == 0 { FAST_SETTLE } else { SETTLE_FRAMES }
+}
 /// The middle of the session list's first row (landscape points).
 const FIRST_ROW: (f32, f32) = (230.0, 82.0);
 
@@ -161,6 +179,8 @@ struct State {
     /// split-screen player is connected (host).
     in_lobby: bool,
     all_in_since: Option<u64>,
+    /// A match was played (its HUD seen) since the lobby (`after_match`).
+    played: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -211,7 +231,9 @@ fn signature(roots: &[String], btns: &[Btn]) -> String {
 pub fn pump(h: &mut Host, c: &mut Cpu) {
     let mut guard = STATE.lock().unwrap();
     let s = guard.get_or_insert_with(State::default);
-    if (s.mode == Mode::Off && !log_on()) || crate::split::joining() {
+    crate::split::play_sounds(c);
+    let leaving = crate::split::leaving();
+    if !leaving && ((s.mode == Mode::Off && !log_on()) || crate::split::joining()) {
         return;
     }
     let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
@@ -232,6 +254,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
         }
     }
     let sig = signature(&roots, &btns);
+    if roots.iter().any(|r| r == "Sub_lytHealthBar") {
+        s.played = true;
+    }
     if sig != s.sig {
         if log_on() {
             println!("autonav: frame {frame}: roots {roots:?}");
@@ -243,12 +268,34 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
         s.since = frame;
         return;
     }
-    if s.mode == Mode::Off || s.done || frame < s.since + SETTLE_FRAMES {
+    if leaving {
+        if frame >= s.since + settle() && s.tapped != s.sig {
+            leave_lobby(h, c, s, &btns, frame);
+        }
+        return;
+    }
+    if frame >= s.since + settle() && s.tapped != s.sig && after_match(h, c, s, &btns, frame) {
+        return;
+    }
+    if s.mode == Mode::Off || s.done || frame < s.since + settle() {
         return;
     }
     let names: Vec<&str> = btns.iter().map(|b| b.name.as_str()).collect();
     if names.contains(&"BtnOffline") {
         s.seen_menu = true;
+    }
+    // A Help window (BtnAH, with its own BtnBack on top): a save can open one
+    // by itself on a screen's first visit (player 2's: the Local Match menu,
+    // the session list, the lobby), covering the screen. Players 2-4 close it.
+    if s.mode == Mode::Join && names.contains(&"BtnAH") && s.tapped != s.sig {
+        if let Some(b) = btns.iter().find(|b| b.name == "BtnBack" && b.enabled) {
+            let p = b.centre();
+            println!("autonav: frame {frame}: tap BtnBack (close the Help window)");
+            crate::touch::finger_at(h, c, crate::touch::MOUSE, 0, p.0, p.1);
+            s.up_at = Some((frame + TAP_FRAMES, p));
+            s.tapped = s.sig.clone();
+            return;
+        }
     }
     // The lobby (each player's portrait and name buttons, connected): the
     // player takes over.
@@ -260,6 +307,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
         return;
     }
     if crate::gamekit::connected_peers() > 0 && lobby {
+        // A split-screen player's picture and sound from here on.
+        crate::split::child_ready();
         if !auto_ready {
             println!("autonav: frame {frame}: in the lobby, done");
             s.done = true;
@@ -293,9 +342,17 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
         return;
     }
     let dropped = s.mode == Mode::Join && s.joined && names.contains(&"BtnOK") && crate::gamekit::connected_peers() == 0;
-    let retried = (names.is_empty() && !s.seen_menu) || (names.contains(&"BtnUpdate") && !names.contains(&"BtnSel1")) || dropped;
+    // (The title: no buttons, the main menu not seen; with --fast-join the
+    // main menu is never seen, and the title's own jump says it was left.)
+    let title = names.is_empty() && !s.seen_menu && !(fast() && crate::flow::past_title());
+    let retried = title || (names.contains(&"BtnUpdate") && !names.contains(&"BtnSel1")) || dropped;
     if retried {
-        if frame < TITLE_FROM || (s.retry_tap > 0 && frame < s.retry_tap + RETRY_EVERY) {
+        let (title_ok, every) = if fast() {
+            (!title || crate::flow::on_title(h), FAST_RETRY)
+        } else {
+            (frame >= TITLE_FROM, RETRY_EVERY)
+        };
+        if !title_ok || (s.retry_tap > 0 && frame < s.retry_tap + every) {
             return;
         }
     } else if s.tapped == s.sig {
@@ -339,4 +396,48 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
     crate::touch::finger_at(h, c, crate::touch::MOUSE, 0, p.0, p.1);
     s.up_at = Some((frame + TAP_FRAMES, p));
     s.tapped = s.sig.clone();
+}
+
+/// Split-screen player 1 left the join screen: the lobby's Back, then its
+/// dialog's Yes (a slider), which ends the session and goes back to Create
+/// Session (flow.rs). The join screen covers it meanwhile.
+fn leave_lobby(h: &mut Host, c: &mut Cpu, s: &mut State, btns: &[Btn], frame: u64) {
+    if let Some(b) = btns.iter().find(|b| b.name == "SlBtnYes" && b.enabled) {
+        println!("autonav: frame {frame}: slide SlBtnYes (leave the session)");
+        crate::input::slide(h, b);
+        s.tapped = s.sig.clone();
+        return;
+    }
+    let lobby = btns.iter().any(|b| b.name.starts_with("BtnChara") || b.name.starts_with("BtnName"));
+    if let Some(b) = btns.iter().find(|b| b.name == "BtnBack" && b.enabled).filter(|_| lobby) {
+        let p = b.centre();
+        println!("autonav: frame {frame}: tap BtnBack (leave the session)");
+        crate::touch::finger_at(h, c, crate::touch::MOUSE, 0, p.0, p.1);
+        s.up_at = Some((frame + TAP_FRAMES, p));
+        s.tapped = s.sig.clone();
+    }
+}
+
+/// After a match, REVS_AUTOREADY test runs: the results' OK (the rematch
+/// question after it is answered by flow.rs). True: it tapped.
+fn after_match(h: &mut Host, c: &mut Cpu, s: &mut State, btns: &[Btn], frame: u64) -> bool {
+    let has = |n: &str| btns.iter().any(|b| b.name == n && b.enabled);
+    if btns.iter().any(|b| b.name.starts_with("BtnChara") || b.name.starts_with("BtnName") || b.name == "BtnOffline") {
+        // The lobby (or the main menu): a new round.
+        s.played = false;
+        return false;
+    }
+    if !s.played || std::env::var_os("REVS_AUTOREADY").is_none() {
+        return false;
+    }
+    // The results (Total Results, Player Kills...: pages and OK).
+    if has("BtnOK") && has("BtnPrev") && has("BtnNext") && btns.len() <= 5 {
+        let p = btns.iter().find(|b| b.name == "BtnOK").unwrap().centre();
+        println!("autonav: frame {frame}: tap BtnOK (results)");
+        crate::touch::finger_at(h, c, crate::touch::MOUSE, 0, p.0, p.1);
+        s.up_at = Some((frame + TAP_FRAMES, p));
+        s.tapped = s.sig.clone();
+        return true;
+    }
+    false
 }

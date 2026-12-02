@@ -545,7 +545,8 @@ Game font and actions bar (UI stage 2, 2026-11-24; `font.rs`, `actions.rs`, `tex
   keycaps; it switches with the control scheme.
 - Buttons under the bar move up just above it (`lyt.rs` `clear_bar`, before every layout draw: the picture,
   the screen rectangle and both touch areas; lower-half buttons only). OK goes from y 277 to 252 on the
-  screens that have it. Start presses `BtnOK` where it is (it used to tap the fixed point 240, 300). Shift+Enter is gone
+  screens that have it. In the lobby the area kept clear is the bar with Color on it even when Color isn't shown
+  (input.rs): a guest's bar is shorter until their portrait is selected, and their OK jumped up then. Start presses `BtnOK` where it is (it used to tap the fixed point 240, 300). Shift+Enter is gone
   (2026-11-24, the user: redundant): on the keyboard, Enter presses OK when it is selected.
   The hidden back button no longer gets a B badge: the bar shows it.
 
@@ -826,11 +827,11 @@ Version 0.3.2, Rocket Launcher fix (2026-11-29):
   0x80 for the right button (aim again) instead of 0x10, and nothing for the left. Both now include 4 and 5. Found
   by reading the recompiled switch; not checked in a match by script (no scripted way to give the Rocket Launcher).
 
-Version 0.3.0: split-screen Local Match (2026-11-28):
+Version 0.3.2, split-screen Local Match (2026-11-28; first planned as 0.3.0):
 - One process per player (`split.rs`): the game has one guest memory and one `Host` per process, and Local Match
   already runs between port processes, so split-screen keeps that and makes it look like one game. Player 1's
   process owns the only window, the controllers and the sound. Players 2-N are copies of the same exe started with
-  `<build> --child=N --player=N --home=<player 1's home>_pN --split-frame=NAME:WxH --scale=S --mute --gk-auto=join`
+  `<build> --child=N --player=N --home=<player 1's home>_pN --split-frame=NAME:WxH --scale=S --sfx-only --gk-auto=join`
   (plus player 1's `--fps` / `--upscale`); each logs to `build/split_pN.log`. A child has a hidden 64 x 64 window,
   opens no controllers, and quits when its stdin closes.
 - Frames: player 1 makes a named shared memory block per child (Windows `CreateFileMappingW`, Unix `shm_open`;
@@ -849,10 +850,11 @@ Version 0.3.0: split-screen Local Match (2026-11-28):
   last players). Other players' events go to their child's stdin as text lines, `b NAME 0|1` and `a NAME VALUE`
   (SDL names); a child's `poll_events` reads them from a thread's queue. Keyboard and mouse are always player 1's.
 - Join screen: player 1 (not a child, one player), on the Local Match menu (BtnSel1-3 + BtnOption, no BtnOK) with 2
-  or more controllers. While it is up, presses go to it (releases still reach the game, so nothing stays held) and
+  or more controllers (since the first test by hand: on Create Session, with the keyboard as a player; see below). While it is up, presses go to it (releases still reach the game, so nothing stays held) and
   autonav waits. A joins the controller as the next player, B leaves (player 1's B, or Esc / Backspace, closes it
   until the main menu), Start or Enter starts with everyone joined (`set_players`, autonav Assist). Back on the main
-  menu (BtnOffline) after Local Match, `end()`: the children's stdin is closed, they are reaped over the next passes
+  menu (BtnOffline) after Local Match, or on Create Session / the Local Match menu after the split-screen's lobby
+  showed (the lobby was left; not while a lobby's buttons show), `end()`: the children's stdin is closed, they are reaped over the next passes
   (stopped after 3 s), the shared memory generation moves on, and player 1 has the whole window.
 - Menus by themselves (`autonav.rs`): screens are told by their buttons (`lyt::buttons`). Children: title → Local
   Match → Join Session → the first session row (230, 82) once a peer is available, player N waiting 100 frames per
@@ -892,15 +894,124 @@ Version 0.3.0: split-screen Local Match (2026-11-28):
   (return address 0x15a33c) writes the chosen colour (the game's alpha kept) before each draw. A window only makes a
   LaserSite for its own player (COM players have none, the others' beams aren't drawn), so the choice is the
   window's own, saved in `<home>/port_laser.txt`, never sent. The bar is `PortLaser` on character select next to
-  `PortColor` (colorui.rs), shown only when character select is for your own player. The beam's end point (a
-  `GM_Element_Model`) isn't recoloured; it wasn't seen drawn in the tests.
+  `PortColor` (colorui.rs), shown only when character select is for your own player. The bars are 98 wide (x 100
+  and 282) with the page number between them (x 202 to 278, "1 / 3", drawn by colorui.rs from the character): the
+  game's counter (`InfoPageNow`, `MessSlash`, `InfoPageMax`, a panel and its backing, y 262 to 284) sat on the
+  raised OK (252 to 296), and its digits are dark grey (unreadable moved off the OK), so lyt.rs `page_counter`
+  hides it.
+
+After the first test by hand (2026-12-03):
+- Laser colour from the second match on: `_mceAppearance_setColor` (0x2eab28) writes the floats and sets the
+  appearance's "changed" byte (+0x390); the engine copies the colour into its drawing state only when that byte is
+  set. The port wrote only the floats: the first match's beam took them (its state was made after), later matches
+  kept the red. The hook now sets +0x390 too.
+- The dot: `LaserSite::Draw` draws the beam (0x15a338, when a global flag at +0x2f is 0), then, if the LaserSite's
+  +0 byte is set (something was hit), the dot model at +0x14 with `GM_Element_Model::Direct_Draw` (return address
+  0x15a324). Its texture is red, so a colour can't be multiplied in: from that Direct_Draw to the next
+  `drawFigure` / `ERP_Prim::Draw` / layout draw / Render, `glBindTexture` binds a copy recoloured once per texture
+  and colour (strongest channel → the colour's brightness, weakest kept as white: the white core stays).
+- Range: `LaserSite::Entry(float)` (0x159764) sets the range (+0x124 hit distance, +0x128 limit); the player's gives
+  20000 (0x148ca8). `Set_LaserParam` makes the beam `min(hit, limit)` long and the dot shows only on a hit, so a beam
+  aimed at a far player stopped short. The hook gives 100000.
+- Character select bars: LB / RB (Q / E) change the focused bar (left / right moved focus nowhere: the two bars share
+  a row), the actions bar shows "Color"; together the bars span x 100-380, the box above them.
+- Name entry: a key's touch area (`BtnChara1`..`26`, 58 x 94) reaches far above its picture (44 x 35), so the
+  selection box sat across two rows; such keys are taken as their picture (`input::fit_keys`). The bottom row's
+  pictures (123 / Space) are drawn at y 258, over the Z row (244-279): not changed.
+- Split-screen: the join screen opens on Create Session (after the Local Match menu), not on the menu itself, with
+  one controller or more: Enter joins the keyboard, always as player 1 (owner `u32::MAX` at index 0; controllers
+  after it), Enter again starts, Esc takes it out (Esc without it closes the screen). A child's picture and sound
+  wait until it is in the lobby (header word 4, `split::child_ready` from autonav); before, "Player N is
+  joining...". Children run `--sfx-only` (the AudioUnit sound effects, no AVAudioPlayer music) instead of
+  `--mute`. After a match (HUD seen, then the results), every split-screen player's autonav slides `SlBtnYes` on
+  the rematch question; REVS_AUTOREADY test runs also press the results' OK.
+  After a round a guest asks `BioVS_Matching::IsNetwork` (0x1a1dfc: reachability flags == 0x10002, reachable +
+  local address) and shows "Wi-Fi Connection Error" when it fails. It is hooked (net.rs) and answers 1 while a
+  GameKit peer is connected. Answering through `SCNetworkReachabilityGetFlags` instead was wrong: Game Center
+  (`BioVS_GCLite`) reads the same flags, tried to send the guest's score and stopped on "Upload failed".
+
+After the second test by hand (2026-12-03):
+- The join screen opens after Create Session's OK, in the lobby. `SetGamePlayers` (0x75d8c, from
+  `BioVS_LocalConnect::Connect`) stores the places at `BioVS_Protocol` +0x154c; the game asks 2 + COM. The hook gives
+  4 places and opens the join screen for 4 - COM players (Start waits for all of them). A join screen from
+  `--split=N` never opens; there autonav still sets the COM players.
+- The keyboard is player 1 from the start when `notice::scheme` is Keyboard as the screen opens.
+- `split::removed` (lyt.rs walk): player 1's `BtnBng2P`..`4P` (kick, "BANG") are disabled with their pictures
+  hidden, and left out of the buttons. In the lobby children have no back button for B (`input::back_button`);
+  their B goes to their enabled `BtnCncl{n}P`, which takes back OK (it is not a leave button).
+- Lobby colour balls: an empty place keeps its "P2" label (`Img2P`), so the test is its signal icon
+  (`ImgIconAntn2P`), which every player and COM has.
+- Player 1 skips the Local Match menu. Create Session's title reads "Local Match": `Get_Game` text 100 is read as 89
+  (`tweaks::text_id`). Join Session found no session on one PC and stuck there; Profile shows the Local Match
+  records: for a Records screen later.
+- The join screen opens again on the next Create Session (unless OK was pressed and the session is still being
+  made).
+- `split::blocks`: presses on the lobby's `BtnName1P`..`4P` (they open a profile) are dropped; focus still lands.
+- Test runs: with a real controller plugged in, `--tap` / `--hold` fingers are lifted by the controller code (they
+  share its finger ids); drive menus with keys (`--key=..:Down`, `Return`) instead.
+- Test runs: a real controller plugged in makes the scheme Controller until a key is pressed; `--key=150-153:Left
+  Shift` makes it Keyboard before the join screen (it opens before frame 500 with `--gk-auto=host`).
+
+After the third test by hand (2026-12-03):
+- Menu jumps (flow.rs): a button's action ends in `BioVS_GameTaskManager::JumpNext(id)` (0x83aa0, called from
+  0x81dc8; the current id at this +0x18). The hook changes the id for player 1: the Local Match menu (-10, or -280
+  backing out of Create Session or leaving a lobby) becomes Create Session (-283), and from Create Session the main
+  menu (-4). For everyone, the rematch question (-497, an overlay on the results) becomes its Yes (65535: back to
+  the session's lobby), so it never shows. The earlier tap-through (`autonav::skip_local_menu`) flashed the menu.
+  REVS_JUMPLOG=1 prints every jump.
+- The join screen opens with no controller too (keyboard only: the keyboard is player 1 and waits for another). It
+  needs every place the COM players leave, 2 at least. Only player 1 starts (A / Start on its controller, Enter for
+  the keyboard; an early press plays `SND_VS_SE_CAUTION`). Player 1's B / Esc (or anyone's before a player joined)
+  leaves: `split::leaving`, and autonav taps the lobby's BtnBack, then slides the leave dialog's (-288) `SlBtnYes`,
+  whose action disconnects and jumps -280, i.e. Create Session. The join screen stays drawn ("Leaving the
+  session...") until Create Session shows. "Play on one screen" is gone.
+- Sounds (`Bio4_Sound::PlaySE(0x391d90, id, 100, -1)`, at autonav's next pass): a player joining (A, or Enter for
+  the keyboard) plays `SND_VS_SE_SWITCH` (9); one leaving (B, or its controller pulled out) `SND_VS_SE_CAUTION` (6),
+  as does player 1 trying to start before everyone is in. Plugging in or pulling out an unjoined controller is silent. The menus'
+  ids: 5 `ICONPUSH` (cursor), 3 `KETTEI` (decide), 2 `KETTEISUB` (back), 4 `KETTEIBIG`, 1 `START`, 9 `SWITCH`.
+- Hints on the join screen use the action bar's prompts (`actions::hints`): (A) / [Enter] Join, (B) / [Esc] Back;
+  with everyone in, "Everyone ready. Player 1 must press Enter (A) to continue." and Continue.
+- Lobby: player 1's focus starts on the map (`BtnSel`) on entering it.
+- `--sound-test` (soundtest.rs): F9 / F10 / F11 step through and play the `SND_VS_SE_*` interface sounds (0-16, 41,
+  43, 44), named on a panel at the top, to pick the join screen's sounds by ear.
+- `--fast-join` (passed on to the children; the launcher setting `fast_join`, On first; flow.rs `boot_turbo`, until
+  the jump to Join Session's search, -303; nothing is on the network before it): the copy's game steps run back to back (uikit.rs: the `onTick` timer is due
+  at once, no in-between frames), and `CMN_Timer::GetMilliSeconds()` returns 60000 when called from
+  `Bio4_CTTask_CompanyAttract`'s `_Frame_Company` / `_Frame_Mascot` / `_Frame_HI` (task 3: company logo, mascot,
+  "HI"; real-time waits), `Bio4_CTTask_DataLoad::_Frame_Loading` or `Bio4_DispCtrl::Sync` (the ~1 s fades). The
+  title shows at ~0.9 s instead of ~9 (steps alone: 8.75 s). Task 3's first step loads (0.4 s): it opens
+  `Acv_Tex.bin` (28 MB, the biggest file in the .ipa) ~30 times, and fs.rs unzipped it each time (0.054 s, 2 s in
+  all) when files over 16 MB weren't kept; all bundle files are kept now (the .ipa is ~60 MB). REVS_JUMPLOG prints
+  the game step count with each jump; one long step there means loading.
+  A child then taps the title every 8 frames from the moment task 61 runs, and waits 6 frames on a screen instead
+  of 20 until connected (in the lobby the short wait let the OK be tapped twice, un-readying). Join Session's
+  search (-303) at 1.6 s instead of 19 (6.0 s with the turbo ending at the title, 3.5 s with Acv_Tex.bin unzipped
+  each time). The search itself shows "Searching..." for ~120 steps (6 s) even with player 1's session found at
+  once; while a peer is available (`gamekit::available_peers`) and until its list (-306), the turbo is on there
+  too: list at 2.0 s, lobby at 2.7 s (was ~9 s). Connecting happens after the list, at normal speed.
+  `REVS_SPLIT_AFTER=S` (tests, `--split=N`) starts players 2-N S seconds in, so they join a session already up.
+  The menus can't be skipped. Their ids are steps of the title task's script (task 61; tasks 3 and 48 are the
+  start-up and logos, and a jump to a menu id from them is refused and retried forever), and `JumpNext` from
+  outside the script is undone; a button's own jump can be changed. Changing the title's jump (-4) or the main
+  menu's Local Match jump (-10) to the search (-303) got player 2 to the lobby (~3 s sooner), but it was dropped
+  as the match loaded (it received the match's data and sent none; player 1 put a COM player in its place). The
+  menus' handlers set the match up: `BioVS_Hdl_Ttl_TMenu::OnInit` `SetNetworkAreaFlag(false)`, its `OnAction`
+  `BioVS_CommonData::SetVSMode(2)` and the team format, `BioVS_Hdl_LocalTop::OnInit` the host wallpaper...; doing
+  only the network flag was not enough. Skipping the search's own ~100 frames (`JumpNext(manager, -306)` from
+  outside) never connected when player 1's session came later. GameKit announces 4 times a second (was 1).
+  3 players with `--gk-auto=host` (title skipped then): player 2 in the lobby at 24.2 s, player 3 at 28.4 s.
+- Help windows opened by the game itself: with player 2's save (home_p2, older than player 1's) a screen's
+  first visit opens its Help window (`BtnAH` and a second `BtnBack` on top): the Local Match menu (-282), the
+  session list (-307) and the lobby, where it hid the OK. Players 2-4 got stuck behind them (with or without
+  `--fast-join`). autonav taps the Help window's BtnBack whenever `BtnAH` shows for a joining player (before
+  "in the lobby, done"); after that the player closes it with their controller.
 
 | Switch | |
 |---|---|
 | `--split=N` | split-screen with N players (2-4) at start, no join screen; with `--gk-auto=host` the host side runs by itself |
 | `REVS_FAKE_PADS=N` | N controllers counted as connected; on the join screen keys 1-N are controller 1-N's A |
-| `REVS_AUTOREADY=1` | autonav goes on in the lobby: OK whenever it shows (guests ready; the host starts 180 frames after every split-screen player is connected) |
+| `REVS_AUTOREADY=1` | autonav goes on in the lobby: OK whenever it shows (guests ready; the host starts 180 frames after every split-screen player is connected), and on the results after a match |
 | `REVS_BTNLOG=1` / `2` | each new screen's buttons; `2` also every button's pictures and every image, every 50 frames |
 | `REVS_GKLOG=1` / `2` | every GKSession data message (first 48 bytes; `2`: all of it); a repeated identical send is one line |
 | `REVS_WINDOW=WxH` | the window's size (split-screen layouts at a given size) |
-| `REVS_LASER=Green` | this laser colour, not saved (tests); `REVS_LASERLOG=1` logs the first beam writes |
+| `REVS_LASER=Green` | this laser colour, not saved (tests); `REVS_LASERLOG=1` logs each match's beam and the dot's texture copies |

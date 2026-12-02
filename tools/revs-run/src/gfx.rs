@@ -1304,11 +1304,14 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             }
             "glDeleteTextures" => {
                 crate::textures::on_delete(std::slice::from_raw_parts(p(1) as *const u32, int(0).max(0) as usize));
+                crate::laser::on_delete(std::slice::from_raw_parts(p(1) as *const u32, int(0).max(0) as usize));
                 g.DeleteTextures(int(0), p(1) as *const u32);
                 0
             }
             "glBindTexture" => {
-                g.BindTexture(a[0], a[1]);
+                // The laser dot in the player's colour (laser.rs).
+                let tex = if a[0] == gl21::TEXTURE_2D { crate::laser::bind(a[1]) } else { a[1] };
+                g.BindTexture(a[0], tex);
                 0
             }
             "glTexParameteri" => {

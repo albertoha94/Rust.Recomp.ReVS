@@ -7,7 +7,8 @@
 //!   mixed here with its volume and loop count.
 //!
 //! The output is 44.1 kHz stereo i16; other rates are resampled (linear).
-//! `--mute` keeps everything running but sends silence.
+//! `--mute` keeps everything running but sends silence; `--sfx-only` leaves
+//! out the music (split-screen players 2-4: player 1's window plays it).
 
 use symphonia::core::io::MediaSourceStream;
 
@@ -62,6 +63,8 @@ pub struct Audio {
     out: Option<sdl2::audio::AudioQueue<i16>>,
     failed: bool,
     pub mute: bool,
+    /// Sound effects only, no music.
+    pub no_music: bool,
     unit_format: Format,
     /// Formats the game set on the input / output scope (touchHLE's rules:
     /// input set -> 1 buffer at its rate; only output set -> 2 buffers with
@@ -89,6 +92,7 @@ impl Audio {
             out: None,
             failed: false,
             mute: false,
+            no_music: false,
             unit_format: Format { rate: 44100.0, format_id: 0x6C70636D, flags: 0xC, bytes_per_frame: 4, channels: 2, bits: 16 },
             input_format: None,
             output_format: None,
@@ -280,6 +284,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
     }
     // Music.
     let mut finished = Vec::new();
+    let music = !h.audio.no_music;
     for p in h.audio.players.iter_mut().filter(|p| p.playing) {
         let ch = p.channels.max(1) as usize;
         let frames = p.pcm.len() / ch;
@@ -299,8 +304,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
             }
             let i = p.pos as usize * ch;
             let (l, r) = (p.pcm[i], p.pcm[i + ch - 1]);
-            m.0 += (l as f32 * vol) as i32;
-            m.1 += (r as f32 * vol) as i32;
+            if music {
+                m.0 += (l as f32 * vol) as i32;
+                m.1 += (r as f32 * vol) as i32;
+            }
             p.pos += step;
         }
     }
@@ -308,7 +315,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
     for (l, r) in mix {
         let (l, r) = (l.clamp(-32768, 32767) as i16, r.clamp(-32768, 32767) as i16);
         h.audio.peak = h.audio.peak.max(l.saturating_abs()).max(r.saturating_abs());
-        if h.audio.mute {
+        if h.audio.mute || !crate::split::shown() {
             out.extend([0, 0]);
         } else {
             out.extend([l, r]);

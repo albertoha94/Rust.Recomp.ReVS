@@ -412,7 +412,7 @@ const SOUND: u32 = 0x391d90;
 /// it for a command that isn't allowed).
 const SE_CAUTION: u32 = 6;
 
-fn play_se(c: &mut Cpu, id: u32) {
+pub(crate) fn play_se(c: &mut Cpu, id: u32) {
     crate::guest_call(c, PLAY_SE, &[SOUND, id, 100, u32::MAX]);
 }
 

@@ -44,9 +44,11 @@ mod recolor;
 mod split;
 mod textures;
 mod tweaks;
+mod flow;
 mod net;
 mod notice;
 mod actions;
+mod soundtest;
 mod player;
 mod records;
 mod os;
@@ -404,7 +406,7 @@ fn main() {
         autonav::enable_if_off(autonav::Mode::Assist);
     }
     // Options the split-screen children get too.
-    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=")).cloned().collect();
+    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=") || *a == "--fast-join").cloned().collect();
     // --child=N --split-frame=NAME:WxH: started by player 1's --split, as
     // player N (split.rs; not for use by hand).
     let child: Option<u32> = args.iter().find_map(|a| a.strip_prefix("--child=")?.parse().ok());
@@ -472,6 +474,20 @@ fn main() {
     // --mute: sound runs but the output is silent (for test runs).
     let mute = args.iter().any(|a| a == "--mute");
     args.retain(|a| a != "--mute");
+    // --sfx-only: sound effects, no music (split-screen players 2-4).
+    let sfx_only = args.iter().any(|a| a == "--sfx-only");
+    args.retain(|a| a != "--sfx-only");
+    // --fast-join (split-screen players 2-4): straight to the session list
+    // (flow.rs).
+    if args.iter().any(|a| a == "--fast-join") {
+        flow::set_fast_join();
+    }
+    args.retain(|a| a != "--fast-join");
+    // --sound-test: a panel to hear the game's interface sounds (soundtest.rs).
+    if args.iter().any(|a| a == "--sound-test") {
+        soundtest::enable();
+    }
+    args.retain(|a| a != "--sound-test");
     // --dump-textures: save the game's 2D images to <build>/textures/dump
     // (textures.rs); replacements are read from <build>/textures/load.
     let dump_textures = args.iter().any(|a| a == "--dump-textures");
@@ -580,6 +596,7 @@ fn main() {
     };
     h.touch.script = taps;
     h.audio.mute = mute;
+    h.audio.no_music = sfx_only;
     h.ui.max_frames = frames;
     h.ui.screenshot = screenshot;
     h.ui.shots = shots;
@@ -895,7 +912,7 @@ fn trace_setup() {
         }
     }
     add_hook(MIS_DRAW);
-    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS]).chain(laser::HOOKS).chain(player::hooks()) {
+    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK]).chain([flow::JUMP_NEXT, flow::TIMER_MS]).chain(laser::HOOKS).chain(player::hooks()) {
         add_hook(a);
     }
     let _ = TRACED.set(traced);
@@ -979,14 +996,26 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     if lyt::SCREEN_HOOKS.contains(&addr) {
         lyt::on_update(host(), addr, (*c).r[1]);
     }
+    if addr == flow::JUMP_NEXT {
+        flow::on_jump(host(), &mut *c);
+    }
+    if addr == flow::TIMER_MS && flow::on_timer_ms(&mut *c) {
+        return 1;
+    }
+    if addr == tweaks::GET_GAME {
+        (*c).r[1] = tweaks::text_id((*c).r[1]);
+    }
     if tweaks::HOOKS.contains(&addr) && tweaks::on_enter(host(), addr, (*c).r[0], (*c).r[1]) {
         return 1;
     }
     if recolor::HOOKS.contains(&addr) {
         recolor::on_enter(host(), addr, (*c).r[0], (*c).r[1], (*c).r[14]);
     }
+    if addr == net::MATCHING_IS_NETWORK && net::on_is_network(&mut *c) {
+        return 1;
+    }
     if laser::HOOKS.contains(&addr) {
-        laser::on_enter(host(), addr, (*c).r[0], (*c).r[14]);
+        laser::on_enter(host(), &mut *c, addr);
     }
     if records::HOOKS.contains(&addr) {
         records::on_enter(addr, [(*c).r[0], (*c).r[1], (*c).r[2], (*c).r[3]]);

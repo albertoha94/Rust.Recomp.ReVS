@@ -163,6 +163,8 @@ struct State {
     focus: Option<(f32, f32)>,
     /// The selectable buttons' names last pass: a new set is a new screen.
     screen_sig: String,
+    /// The last pass was in the lobby (its focus is kept as it changes).
+    in_lobby: bool,
     /// Whether the system cursor is shown (in gameplay; menus draw their own).
     cursor: Option<bool>,
     /// Select / F1 down last pass (help).
@@ -501,13 +503,28 @@ fn in_match(h: &Host) -> bool {
 }
 
 /// The back button on screen (it is not drawn, but B presses it).
+/// Split-screen players 2-4 have none in the lobby: there it leaves player
+/// 1's session (anywhere else it goes back as usual).
 fn back_button(btns: &[Btn]) -> Option<&Btn> {
+    if crate::split::child().is_some() && lobby_place(btns).is_some() {
+        return None;
+    }
     btns.iter().find(|b| b.name == "BtnBack" && b.enabled)
 }
 
-/// What B presses: the back button, else a dialog's Cancel (`BtnNo`).
+/// The lobby: a player's place buttons (`BtnName2P`, `BtnChara2P`...). Some:
+/// the lobby (its own Cancel, `BtnCncl<n>P`, takes back a ready, if shown).
+fn lobby_place(btns: &[Btn]) -> Option<Option<&Btn>> {
+    let place = |n: &str| ["BtnName", "BtnChara"].iter().any(|p| n.strip_prefix(p).and_then(|r| r.strip_suffix('P')).is_some_and(|d| d.len() == 1 && d.as_bytes()[0].is_ascii_digit()));
+    btns.iter().any(|b| place(&b.name)).then(|| btns.iter().find(|b| b.name.starts_with("BtnCncl") && b.enabled))
+}
+
+/// What B presses: the back button, else a dialog's Cancel (`BtnNo`), else
+/// in the lobby a ready player's Cancel (players 2-4: not ready again).
 fn b_target(btns: &[Btn]) -> Option<&Btn> {
-    back_button(btns).or_else(|| btns.iter().find(|b| b.name == "BtnNo" && b.enabled))
+    back_button(btns)
+        .or_else(|| btns.iter().find(|b| b.name == "BtnNo" && b.enabled))
+        .or_else(|| lobby_place(btns).flatten())
 }
 
 /// The main menu (Online Match / Local Match / Single Player), with no
@@ -519,6 +536,25 @@ fn main_menu(btns: &[Btn]) -> bool {
 }
 
 /// The buttons the D-pad focus can land on.
+/// The name screen's keyboard (`BtnChara1`..`26`, one letter each): a key's
+/// touch area (58 x 94) reaches far above its picture (44 x 35), so the
+/// selection box would sit across two rows and the D-pad would skip rows.
+/// Such a key is taken as its picture, which is inside its touch area, so a
+/// press at its middle still lands.
+fn fit_keys(btns: &mut [Btn]) {
+    for b in btns.iter_mut() {
+        let key = b.name.strip_prefix("BtnChara").is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
+        if !key || b.pics.len() != 1 {
+            continue;
+        }
+        let p = b.pics[0].1;
+        let inside = b.contains((p[0] + p[2] / 2.0, p[1] + p[3] / 2.0));
+        if inside && p[2] > 0.0 && p[3] > 0.0 && p[3] < b.rect[3] {
+            b.rect = p;
+        }
+    }
+}
+
 fn focusable(btns: &[Btn], screen: Screen) -> Vec<&Btn> {
     btns.iter()
         .filter(|b| b.enabled && b.name != "BtnBack" && b.rect[2] > 0.0 && b.rect[3] > 0.0)
@@ -571,8 +607,14 @@ fn step<'a>(list: &[&'a Btn], cur: &Btn, dx: f32, dy: f32) -> Option<&'a Btn> {
         .map(|e| e.1)
 }
 
+/// Slide-to-confirm: the knob slid across the bar.
+pub(crate) fn slide(h: &mut Host, b: &Btn) {
+    let y = b.rect[1] + b.rect[3] / 2.0;
+    swipe(h, (b.rect[0] + 38.0, y), (b.rect[0] + b.rect[2] - 18.0, y));
+}
+
 /// A scripted drag on the stick finger (one swipe), unless one is running.
-fn swipe(h: &mut Host, from: (f32, f32), to: (f32, f32)) {
+pub(crate) fn swipe(h: &mut Host, from: (f32, f32), to: (f32, f32)) {
     if touch::is_down(h, STICK) || h.touch.script.iter().any(|e| e.1 == STICK) {
         return;
     }
@@ -637,6 +679,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
     // The split-screen join screen (split.rs) takes the presses; releases
     // still go through, so nothing stays held.
+    // --sound-test's keys (soundtest.rs).
+    let mut events = events;
+    events.retain(|e| !matches!(e, Input::Key(k, true, _) if crate::soundtest::key(*k)));
     let events: Vec<Input> = if crate::split::joining() {
         events
             .into_iter()
@@ -768,6 +813,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             }
             ks.remove(0);
             if let (Scripted::Key(k), true) = (k, down) {
+                if crate::soundtest::key(k) {
+                    continue;
+                }
                 if crate::split::joining() {
                     crate::split::join_key(k, true);
                     continue;
@@ -810,6 +858,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     s.last = now;
 
     let mut btns = lyt::buttons();
+    fit_keys(&mut btns);
     let screen = if !in_match(h) {
         Screen::Menu
     } else if btns.iter().any(|b| b.root == INVENTORY_ROOT) {
@@ -887,11 +936,18 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let mut cur = if screen == Screen::Inventory && (inventory_opened || sig != s.screen_sig) {
             inventory_focus(h, &list, inventory_opened, s.inv_item)
         } else if sig != s.screen_sig {
-            top(&list)
+            // The lobby opens on the map (`BtnSel`) and keeps the focus while
+            // its buttons change (players joining, ready).
+            match lobby_place(&btns) {
+                Some(_) if s.in_lobby => s.focus.and_then(|f| resolve(&list, f)).or_else(|| top(&list)),
+                Some(_) => list.iter().copied().find(|b| b.name == "BtnSel").or_else(|| top(&list)),
+                None => top(&list),
+            }
         } else {
             s.focus.and_then(|f| resolve(&list, f))
         };
         s.screen_sig = sig;
+        s.in_lobby = lobby_place(&btns).is_some();
         if s.pointer_moved {
             if let Some(b) = list.iter().copied().find(|b| b.contains(s.pointer)) {
                 cur = Some(b);
@@ -900,9 +956,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let nav = dpad(s);
         if nav != (0, 0) && (nav != s.nav || now >= s.nav_next) {
             s.nav_next = now + if nav != s.nav { NAV_DELAY } else { NAV_REPEAT };
-            if nav.0 != 0 && nav.1 == 0 && cur.is_some_and(|b| colorui::step_bar(&b.name, nav.0)) {
-                // On a colour bar left / right change the colour.
-            } else if let Some(from) = cur {
+            if let Some(from) = cur {
                 let l = ((nav.0 * nav.0 + nav.1 * nav.1) as f32).sqrt();
                 cur = step(&list, from, nav.0 as f32 / l, nav.1 as f32 / l).or(cur);
             } else {
@@ -917,6 +971,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let focused = cur.cloned();
         // LB / RB (Q / E) on a lobby portrait: that player's colour, one per press.
         let portrait = focused.as_ref().and_then(|b| colorui::portrait_slot(&b.name));
+        // A character select colour bar has the focus.
+        let bar = focused.as_ref().is_some_and(|b| colorui::is_bar(&b.name));
         let lb = s.pad.contains(&Button::LeftShoulder) || s.keys.contains(&K::Q);
         let rb = s.pad.contains(&Button::RightShoulder) || s.keys.contains(&K::E);
         if let Some(slot) = portrait {
@@ -925,6 +981,17 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             }
             if rb && !s.rb_held {
                 colorui::lobby_step(slot, 1);
+            }
+        }
+        // LB / RB (Q / E) on a character select bar (outfit or laser
+        // colour): the previous / next colour. The D-pad moves between the
+        // bars like between buttons.
+        if let Some(b) = focused.as_ref().filter(|_| bar) {
+            if lb && !s.lb_held {
+                colorui::step_bar(&b.name, -1);
+            }
+            if rb && !s.rb_held {
+                colorui::step_bar(&b.name, 1);
             }
         }
         s.lb_held = lb;
@@ -936,11 +1003,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             s.a_follow = false;
             s.a_at = None;
             match &focused {
-                Some(b) if b.kind == Kind::Slider => {
-                    // Slide-to-confirm: A slides the knob across the bar.
-                    let y = b.rect[1] + b.rect[3] / 2.0;
-                    swipe(h, (b.rect[0] + 38.0, y), (b.rect[0] + b.rect[2] - 18.0, y));
-                }
+                Some(b) if b.kind == Kind::Slider => slide(h, b),
                 Some(b) => s.a_at = Some(b.centre()),
                 None => {
                     // Backtrack: the pointer can't press the hidden back button.
@@ -1007,7 +1070,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             if btns.iter().any(|b| b.name == "BtnOK" && b.enabled) {
                 acts.push(Act::Ok);
             }
-            if portrait.is_some() {
+            if portrait.is_some() || bar {
                 acts.push(Act::Colour);
             }
         }
@@ -1029,7 +1092,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             let bumper = |bd: &Bind| bd.pad.iter().any(|p| matches!(p, Button::LeftShoulder | Button::RightShoulder));
             for (i, bd) in MENU.iter().enumerate() {
                 // On a lobby portrait LB / RB are the colour, not their touch points.
-                let down = bind_down(s, bd) && !(portrait.is_some() && bumper(bd));
+                let down = bind_down(s, bd) && !((portrait.is_some() || bar) && bumper(bd));
                 let at = if i == 0 { ok.unwrap_or(bd.at) } else { bd.at };
                 hold(h, c, FIRST + 2 + i, down, at);
             }
@@ -1066,7 +1129,15 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     }
     port_ui.extend(crate::controls::frame(now, scheme));
     port_ui.extend(crate::actions::frame(scheme, &acts));
-    lyt::keep_clear(crate::actions::rect(scheme, &acts));
+    // The lobby: buttons are kept clear of the bar with Color on it too, so
+    // a guest's OK sits where it goes once Color shows (on their portrait)
+    // from the start, instead of jumping up then.
+    let mut clear = acts.clone();
+    let lobby = btns.iter().any(|b| b.name.starts_with("BtnChara") || b.name.starts_with("BtnName"));
+    if menu && lobby && !clear.contains(&crate::actions::Act::Colour) {
+        clear.push(crate::actions::Act::Colour);
+    }
+    lyt::keep_clear(crate::actions::rect(scheme, &clear));
     // Interact: E / A next to the game's event icon under the message window.
     if let Some(r) = lyt::event_icon().filter(|_| !menu) {
         let c = (r[0] + r[2] + lyt::ICON_KEY_GAP + lyt::ICON_KEY / 2.0, r[1] + r[3] / 2.0);
@@ -1082,6 +1153,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let joining = crate::split::screen(&btns, pads, now);
     let shown = if crate::split::joining() { None } else { shown };
     port_ui.extend(joining);
+    port_ui.extend(crate::soundtest::ui());
     if let Some(g) = h.gfx.as_mut() {
         g.pointer = shown;
         let joining = crate::split::joining();

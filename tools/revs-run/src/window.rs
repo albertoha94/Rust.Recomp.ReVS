@@ -222,6 +222,7 @@ impl Window {
                 Event::ControllerDeviceRemoved { which, .. } if pad_ids.contains(&which) => {
                     if let Some(i) = self.pads.iter().position(|p| p.instance_id() == which) {
                         println!("controller disconnected: {}", self.pads[i].name());
+                        crate::split::pad_removed(which);
                         self.pads.remove(i);
                     }
                     out.push(Input::PadPlugged(false));

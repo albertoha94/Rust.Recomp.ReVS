@@ -247,6 +247,9 @@ pub fn post(h: &mut Host, c: &mut Cpu, name: &str, object: u32) {
 
 // ---------------------------------------------------------------- run loop
 
+/// The game step timer's selector (`onTick`), once it has fired.
+static TICK_SEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// What UIKit does after launching: the app becomes active, then the main
 /// run loop fires timers until the window closes (or --frames is reached).
 pub fn run_loop(h: &mut Host, c: &mut Cpu) {
@@ -279,6 +282,17 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
         let now = h.ui.now();
         let mut next = now + 0.25;
         let mut fired = false;
+        // `--fast-join` (split-screen players 2-4, flow.rs): until Join
+        // Session's search, game steps run back to back instead of 20 a
+        // second, so the logos, the title and the menus go by at once (the
+        // copy is hidden and silent).
+        let turbo = crate::flow::boot_turbo();
+        if turbo {
+            let tick = TICK_SEL.load(std::sync::atomic::Ordering::Relaxed);
+            for t in h.ui.timers.iter_mut().filter(|t| t.valid && t.sel == tick) {
+                t.next = t.next.min(now);
+            }
+        }
         // In-between frames never hold up a game step: one is drawn only if it
         // should be done before the next step is due, else the ones still
         // waiting are dropped. Each frame waits for the screen's refresh
@@ -325,6 +339,9 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
                 }
                 let sn = objc::sel_name(h, s);
                 let tick = sn == "onTick";
+                if tick {
+                    TICK_SEL.store(s, std::sync::atomic::Ordering::Relaxed);
+                }
                 if tick {
                     h.ui.steps += 1;
                     h.ui.first_step.get_or_insert((now, interval));
@@ -385,7 +402,7 @@ fn speed_summary(h: &mut Host) {
 /// (--fps) spread evenly until the next step.
 fn plan_extra_renders(h: &mut Host) {
     let n = crate::extra_frames();
-    if n == 0 {
+    if n == 0 || crate::flow::boot_turbo() {
         return;
     }
     let now = h.ui.now();

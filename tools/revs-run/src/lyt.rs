@@ -9,7 +9,9 @@
 //!   with their landscape rectangle, name and enabled flag;
 //! - hides the pictures of every `BtnBack` (the ↺ back button): the button
 //!   itself stays where it is and still works, so the controller's B presses
-//!   it, but it is not drawn (touchHLE v17 did this in the texture).
+//!   it, but it is not drawn (touchHLE v17 did this in the texture);
+//! - split-screen: hides player 1's kick buttons (`BtnBng2P`..) in the lobby
+//!   (`split::removed`).
 //!
 //! A part (layout notes from touchHLE v14 and the setters here):
 //!   +0x08 its layout node; node +0x30 = name (C string)
@@ -108,6 +110,31 @@ fn shift(h: &Host, o: u32, dy: i32, depth: u32) {
     if kids != 0 && n < 256 {
         for i in 0..n {
             shift(h, h.rd32(kids + 4 * i), dy, depth + 1);
+        }
+    }
+}
+
+/// Character select: the page counter ("1 / 3": `InfoPageNow`, `MessSlash`,
+/// `InfoPageMax`, a panel and the backing, y 262 to 284) sat on the OK (252
+/// to 296, raised above the actions bar). It is hidden: colorui.rs draws the
+/// page number between the colour and laser bars instead (the game's digits
+/// are dark grey, unreadable off the OK's green).
+fn page_counter(h: &Host, root: u32) {
+    if find(h, root, "ImgChara", 0).is_none() {
+        return;
+    }
+    let Some(now) = find(h, root, "InfoPageNow", 0) else { return };
+    let y = h.rd32(now + 0x40) as i32;
+    let (n, kids) = (h.rd32(root + 0x18), h.rd32(root + 0xc));
+    if kids == 0 || n >= 256 {
+        return;
+    }
+    // The counter's parts: around InfoPageNow's line (the backing starts 3
+    // above it), between x 200 and 280. Not the OK.
+    for o in (0..n).map(|i| h.rd32(kids + 4 * i)) {
+        let r = rect_of(h, o);
+        if kind_of_vt(h, o).is_none() && (y - 3..=y).contains(&(r[1] as i32)) && r[0] >= 200.0 && r[0] + r[2] <= 280.0 && r[3] <= 24.0 {
+            h.wr8(o + 0x51, 0);
         }
     }
 }
@@ -267,6 +294,7 @@ fn edit_screens(h: &Host, root: u32) {
         MES_WIN_ITEM.store(root, Ordering::Relaxed);
     }
     event_prompt(h, root);
+    page_counter(h, root);
     if let Some(n) = name.strip_prefix("Sub_lytScore").and_then(|n| n.parse::<i32>().ok()) {
         if (1..=4).contains(&n) {
             move_to_y(h, root, SCORE_Y + 20 * (n - 1));
@@ -471,6 +499,20 @@ fn walk(h: &Host, l: &mut Lists, o: u32, root: &str, depth: u32) {
     let n = h.rd32(o + 0x18);
     let kids = h.rd32(o + 0xc);
     if let Some(kind) = kind_of(h, l, o) {
+        if crate::split::removed(&name) {
+            // Split-screen: not drawn (its pictures and text hidden) and
+            // can't be pressed (disabled); left out of the buttons.
+            h.wr8(o + 0x50, 0);
+            if kids != 0 && n < 64 {
+                for i in 0..n {
+                    let k = h.rd32(kids + 4 * i);
+                    if k != 0 {
+                        h.wr8(k + 0x51, 0);
+                    }
+                }
+            }
+            return;
+        }
         if name == "BtnBack" {
             // Backtrack: the button stays, its pictures are not drawn.
             if kids != 0 && n < 64 {

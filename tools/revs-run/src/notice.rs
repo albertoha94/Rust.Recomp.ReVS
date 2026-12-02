@@ -52,6 +52,8 @@ pub fn used(s: Scheme, now: f64) {
     let mut st = STATE.lock().unwrap();
     if st.scheme.is_some_and(|old| old != s) {
         st.msg = Some(("Control scheme changed.".to_string(), now));
+    }
+    if st.scheme != Some(s) {
         println!("control scheme: {s:?}");
     }
     st.scheme = Some(s);

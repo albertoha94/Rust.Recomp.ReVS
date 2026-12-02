@@ -129,6 +129,9 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 | `--fps=60` / `40` / `20` | frames drawn per second (20 = the original) |
 | `--scale=N` | render scale 1-8 (default: from your screen; 1 = the original look) |
 | `--mute` | no sound |
+| `--sfx-only` | sound effects, no music (split-screen players 2-4 get it) |
+| `--fast-join` | split-screen: players 2-4 rush through the logos and the title, then through the menus to player 1's session (the launcher's "join fast" setting, on by default) |
+| `--sound-test` | a panel to hear the game's interface sounds: F9 / F10 previous / next, F11 again |
 | `--player=N` | Local Match window N: own save (`build/home_pN`), "PLAYER N" in the title, controller N |
 | `--controller=N` | only controller N drives this window (0 = all) |
 | `--gk-peer=HOST` | Local Match: also announce to HOST (another computer whose broadcasts don't arrive) |
@@ -143,22 +146,36 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 
 Up to 4 players on one PC, each with their own part of one window, in Local Match.
 
-1. Connect 2 or more controllers and open **Local Match**. The split-screen screen appears.
-2. Each player presses **A** on their controller. The first one is player 1, who also has the keyboard and mouse.
-   **B** takes a player out again.
-3. Press **Start** (or Enter) to play. With nobody else joined, player 1's **B** (or Esc) plays Local Match on one
-   screen as before.
-4. Player 1 creates the session as usual. The COM players are set for you so every player has a place, and the
-   other players join it by themselves. "Player 2 is joining..." shows in a part until that player's game is in.
-5. In the lobby, everyone picks their character and colour with their own controller. Player 1's OK shows "Waiting
-   for players" until everyone is in.
-6. Back on the main menu, player 1 has the whole window again.
+1. Open **Local Match**: it goes straight to setting up a session (the game's menu with Create Session / Join
+   Session / Profile is gone; Back goes to the main menu). Pick the COM players: they decide how many people play
+   (2 COM: 2 players; 1 COM: 3; None: 4). Local Match needs 2 people or more. Press **OK**: the session is made and
+   the split-screen screen appears over the lobby.
+2. Each player presses **A** on their controller, or **Enter** on the keyboard. The keyboard and mouse are always
+   player 1's: if you were using the keyboard, it is player 1 already; the controllers come after it. If not, the
+   first controller is player 1 (and the keyboard drives player 1 too). Players 2-4 leave again with **B**. A
+   player joining plays the menus' switch sound; one leaving (B, or its controller pulled out) plays the error sound.
+3. Once every place is taken, "Everyone ready" shows: player 1 presses **A** / **Start** (or **Enter** if the
+   keyboard is player 1) to play. Player 1's **B** (or Esc) leaves the session, back to setting it up.
+4. The other players join the session by themselves; their parts show "Player 2 is joining..." until they are in
+   the lobby. With `--fast-join` (the launcher's "Split-screen: players 2-4 join fast", on by default) their
+   games rush through the company logos, the title, the menus and the search: they are in player 1's lobby about
+   3 seconds after starting instead of about 25.
+5. In the lobby, everyone picks their character and colour with their own controller; player 1 starts on the map.
+   Player 1's OK shows "Waiting for players" until everyone is in. Nobody can be kicked (the BANG button is gone)
+   and players 2-4 can't leave the session (B doesn't go back there): only player 1 ends it. After pressing OK,
+   players 2-4 take it back with **B** (Cancel). The name places can still be selected but don't open a profile.
+6. Leaving the lobby (back to setting up the session) or going back to the main menu closes the other players'
+   games: player 1 has the whole window again.
 
 Notes:
 - Each player has their own save (player 2's is `build/home_p2`, first a copy of player 1's) and name: player 2's
   is player 1's with "-2" at the end.
-- Only player 1's sound is played.
+- Every player's sound effects are played; the music only once, from player 1.
+- After a match, the results' OK goes straight back to the lobby for everyone (the rematch question isn't asked).
+  To stop, player 1 leaves the lobby.
 - With 1 COM player (3 players), the game gives the COM the lobby's P3 place, so the third player is P4.
+- The Local Match records (the removed menu's Profile) are not reachable for now: they are meant for a Records
+  screen later.
 
 ### New feature: Color variants
 
@@ -208,7 +225,9 @@ on touchHLE sees none).
 ### Laser sight color
 
 The bar right of the outfit bar on character select (◀ ━● GREEN ▶) sets your laser sight's color: Red (the game's),
-Orange, Yellow, Green, Teal, Blue, Purple, Pink or White. It works like the outfit bar. Each player has their own:
+Orange, Yellow, Green, Teal, Blue, Purple, Pink or White; the dot where the beam ends takes the same color. Click
+its arrows, or with a controller move onto it with the D-pad and press **LB** / **RB** (the outfit bar works the same
+way). Each player has their own:
 every player only sees their own laser sight, so it is not sent to the others. It is kept in `port_laser.txt` in the
 save folder (in split-screen each player has their own save folder).
 

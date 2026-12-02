@@ -137,8 +137,11 @@ impl Fs {
             return Some(d.clone());
         }
         let data = Rc::new(self.bundle.as_mut()?.read(rel).ok()?);
-        // Keep small files; big ones (movies, sound banks) are read again when needed.
-        if data.len() < 16 << 20 {
+        // Kept, the biggest too: the game opens the texture archive
+        // (Acv_Tex.bin, 28 MB) dozens of times while loading, and unzipping it
+        // again each time took ~0.05 s (2 s before the logos, again for each
+        // match). The whole .ipa is ~60 MB.
+        if data.len() < 64 << 20 {
             self.cache.insert(rel.to_string(), data.clone());
         }
         Some(data)

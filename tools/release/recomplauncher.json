@@ -22,6 +22,18 @@
     "program": ["revs-run.exe"],
     "args": ["{install}/game", "--home={data}/home"]
   },
+  "settings": [
+    {
+      "id": "fast_join",
+      "label": "Split-screen: players 2-4 join fast",
+      "help": "On: the other players' games rush through the company logos, the title and the menus to your session. Off: they go through them at a player's pace (slower).",
+      "in": "args",
+      "choices": [
+        { "label": "On", "args": ["--fast-join"] },
+        { "label": "Off", "args": [] }
+      ]
+    }
+  ],
   "folders": {
     "game": [{ "path": "{install}/game" }],
     "saves": [{ "path": "{data}/home/Documents" }],

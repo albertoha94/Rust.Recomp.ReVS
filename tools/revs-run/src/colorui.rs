@@ -3,8 +3,9 @@
 //! - Lobby: a colour ball on the top right corner of each player's portrait;
 //!   LB / RB (Q / E) change the colour of the portrait the selection box is on.
 //! - Character select: a bar "◀ ● GREEN ▶" at the foot of the character's
-//!   picture, above the page number. Tap or click its arrows; or move the
-//!   D-pad focus onto it, then left / right change the colour (A: the next).
+//!   picture, left of the page number (drawn here, "1 / 3": the game's sat on
+//!   the OK). Tap or click its arrows; or move the
+//!   D-pad focus onto it, then LB / RB (Q / E) change the colour (A: the next).
 //!   The picture itself shows the colour too (textures.rs `show_art`).
 //! - Character select, next to it: the laser sight's colour, "◀ ━● GREEN ▶"
 //!   (laser.rs), the same way. Only for your own player (COM players have no
@@ -24,11 +25,15 @@ use crate::Host;
 use std::sync::Mutex;
 
 /// The bar, landscape points.
-pub const BAR: [f32; 4] = [100.0, 236.0, 110.0, 19.0];
+pub const BAR: [f32; 4] = [100.0, 236.0, 98.0, 19.0];
 /// Its name in the D-pad focus list (input.rs).
 pub const BAR_NAME: &str = "PortColor";
-/// The laser colour bar, right of it (under the items).
-pub const LASER_BAR: [f32; 4] = [214.0, 236.0, 110.0, 19.0];
+/// The laser colour bar, right of it (under the items). Together they span
+/// the width of the game's box above them (x 100 to 380), with the page
+/// number between them (the game's counter sat on the OK: lyt.rs hides it).
+pub const LASER_BAR: [f32; 4] = [282.0, 236.0, 98.0, 19.0];
+/// The page number ("1 / 3"), between the bars.
+const PAGE_BOX: [f32; 4] = [202.0, 236.0, 76.0, 19.0];
 pub const LASER_BAR_NAME: &str = "PortLaser";
 /// Width of one character's picture on the lobby portraits' sheet and on the
 /// character select sheet (Chris, Jill, Wesker in a row).
@@ -117,10 +122,11 @@ fn lobby(btns: &[Btn]) -> Option<([Option<[f32; 4]>; 4], [Option<usize>; 4])> {
         }
     }
     // An empty place (players still joining) keeps its hidden portrait
-    // button, but its "P1".."P4" label isn't drawn: no player there.
+    // button and its "P2" label, but has no signal icon (`ImgIconAntn2P`):
+    // every player, COM ones too, has one.
     let imgs = lyt::images();
     for i in 0..4 {
-        if !imgs.iter().any(|m| m.name == format!("Img{}P", i + 1)) {
+        if !imgs.iter().any(|m| m.name == format!("ImgIconAntn{}P", i + 1)) {
             rects[i] = None;
             chars[i] = None;
         }
@@ -183,6 +189,12 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
         let left = BAR[0] + BAR[2] / 2.0 - (12.0 + 5.0 + tw) / 2.0;
         ui.extend(ball((left + 6.0, cy), 4.5, recolor::swatch(colour)));
         ui.push(Ui::Label((left + 17.0, cy), name, size, [0.93, 0.93, 0.89, 1.0]));
+        // The page number: the character's place (the pages go in the same order).
+        ui.push(Ui::Rect(PAGE_BOX, [0.0, 0.0, 0.0, 0.65]));
+        ui.push(Ui::Frame(PAGE_BOX, TEAL, 1.0));
+        let page = format!("{} / {}", ch + 1, recolor::characters());
+        let pw = label_width(&page, size);
+        ui.push(Ui::Label((PAGE_BOX[0] + (PAGE_BOX[2] - pw) / 2.0, PAGE_BOX[1] + PAGE_BOX[3] / 2.0), page, size, [0.93, 0.93, 0.89, 1.0]));
         if s.edit.is_none_or(|e| e == recolor::local_player()) {
             let (name, rgb) = crate::laser::COLOURS[crate::laser::choice()];
             let cy = bar_frame(&mut ui, LASER_BAR);
@@ -307,8 +319,12 @@ pub fn buttons() -> Vec<Btn> {
     v
 }
 
-/// D-pad left / right on one of the port's bars (by its focus name). True:
-/// it was one.
+/// One of the port's bars (by its focus name).
+pub fn is_bar(name: &str) -> bool {
+    name == BAR_NAME || name == LASER_BAR_NAME
+}
+
+/// LB / RB on one of the port's bars (by its focus name). True: it was one.
 pub fn step_bar(name: &str, d: i32) -> bool {
     match name {
         BAR_NAME => step(d),

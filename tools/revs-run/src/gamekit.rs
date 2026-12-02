@@ -7,7 +7,7 @@
 //! gk_session.rs, MPL-2.0) and speaking the same protocol, so a port window
 //! and a touchHLE window can find and join each other too:
 //! - Discovery: an advertising session (server or peer mode) announces itself
-//!   once a second over UDP to every port in DISCOVERY_PORTS, on this
+//!   4 times a second over UDP to every port in DISCOVERY_PORTS, on this
 //!   computer, as a broadcast on the local network, and to every `--gk-peer=`
 //!   host: "touchHLE-GKSession-1\tsession\tpeer\tmode\ttcp port\tname". Each
 //!   session listens on the first free port in that range. A browsing session
@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 /// UDP ports used for discovery; each session binds the first free one.
 const DISCOVERY_PORTS: std::ops::RangeInclusive<u16> = 41794..=41801;
-const ANNOUNCE_EVERY: Duration = Duration::from_millis(1000);
+const ANNOUNCE_EVERY: Duration = Duration::from_millis(250);
 /// A peer that hasn't announced itself for this long becomes unavailable.
 const PEER_EXPIRY: Duration = Duration::from_millis(3500);
 const ANNOUNCE_MAGIC: &str = "touchHLE-GKSession-1";
