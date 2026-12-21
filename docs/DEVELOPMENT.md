@@ -1057,7 +1057,8 @@ After the third test by hand (2026-12-03):
 ## 0.4: pointer, selection box, MISSION OVER
 
 - **Pointer** (window.rs `hold_pointer`, `show_cursor`; decided at the end of `input::pump`): in gameplay the system's
-  pointer is hidden and held in the window (`SDL_SetWindowMouseGrab`: Windows' `ClipCursor` on the client area),
+  pointer is hidden and held in the window (since the mouse aim SDL's relative mode, at the window's centre; before,
+  `SDL_SetWindowMouseGrab`: Windows' `ClipCursor` on the client area),
   aiming or not. Anything else lets it go in the same pass: the pause dialog, the inventory, MISSION OVER, the results,
   the window losing the focus (SDL drops the clip then too), closing. In split-screen it is held only while player 1
   plays with the keyboard (`split::keyboard_plays`); otherwise only hidden over the window. Each change prints
@@ -1152,6 +1153,45 @@ hidden window (temporary code, 2026-12-20): full screen without the hint style 0
 ex 0x110; in both the window is (0,-1)-(1920,1080) and its client area the whole of it (1920 x 1081: no title bar or
 edges drawn); Alt+Enter gives the framed 960 x 640 window back and full screen again the same style. Whether Snipping
 Tool, Game Bar and OBS now show over it was not tried here (no visible runs): the user tries it.
+
+## Mouse aim (2026-12-21)
+
+With the weapon raised the aim turns as far as the mouse moved (`aim.rs`, from the RE4 port; what was decided:
+`docs/DESIGN-CONTROLS.md`). The virtual stick isn't used: it turns at a speed, with a top speed.
+
+- **Counts.** `input.rs` adds up `Input::MouseDelta` while player 1 plays with the keyboard and mouse, in play, with the
+  focus. `aim::step`, at the start of every player step (`GM_CtrlMain_Player::Main_Mission`), uses all of them in states 2
+  (aim), 4 (scope), 5 (lock-on) and 6 (fire) and throws them away in any other. 0.04 degrees a count, times the chosen speed's part
+  of Normal ([player +0xbc + 4n]: 150, 225, 450, 900, 1350), times the scope's field of view / 45 (always 45 here).
+- **What turns.** Yaw: object +0xa4 through `GM_ObjBase::Set_TurnY` 0xf8d60, then `ERP_CalcMtx::Set_Translate` 0x17ac4 (Set_TurnY
+  leaves the matrix without its position). Pitch: handler +0x150 (0-65536), the pose set with
+  `GM_Ctrl_ObjScript::Set_BlendEntryAct` 0x112a54. Scope: its camera's +0 / +4 (up and down stop at 15984), and the body and
+  its pitch with it: the game sets those two from the scope only in the scope state, so after a turn and a shot in the same step
+  the view went back to the old direction for the whole recoil. The drawing camera, its mover and the
+  weapon's place turn in the same step, else the camera trails by about 10 steps.
+- **Shots.** The shooter's part decides what is hit, along the weapon's line, and that line is the last drawn picture's. So
+  `aim::fire` (hook on `_Cmd_Ch_AtkWep` 0x116668) turns it by what no picture has shown yet: this step's turn, and at 40 / 60 fps
+  the rest of the last one (`interp::unseen`). Up and down the arms also carry the line's start (up to 700 units for 30 degrees), moved
+  along a measured path (`START_HEIGHT`, `START_AHEAD`). Through the scope the shot takes the drawing camera's look direction (+0x28), turned in `step`.
+  Units: the line's muzzle and start go with the object's position (+0x88); the weapon's place and the camera with its matrix
+  (+0x34), 256 times bigger; the drawn matrices of interp.rs are the position / 256.
+- **Fast turns at 40 / 60 fps** (`interp.rs`). A turn over about 25 degrees in a step counts as a cut, and a blend of matrix values
+  fails near half a turn. `aim.rs` reports the mouse's turn (`turned`): it is taken away before the cut test and the blend, for the
+  camera and the player's body, and put back in part. A real cut still fails the test.
+- **Lock-on** (the option "Auto-aim function", on by default; state 5). It starts in the aim state (0x1487ec) when the laser ([player +4]) +0x10 says
+  "another character than before". `step` clears that flag while the mouse moves and for 10 steps after; moving during a lock-on ends it with
+  `_Change_State(player, 2)`. Not changed: the laser check runs for every picture, so at 40 / 60 fps the in-between pictures clear
+  the flag before the game's step reads it, and lock-on starts far less often than at 20 fps.
+- **The pointer.** `hold_pointer` uses SDL's relative mode (raw counts, no Windows acceleration, the pointer held at the window's centre
+  only with the focus). It is program-wide: never called for a hidden window or a split-screen child. Let go, the pointer
+  is put at the centre of player 1's part, and the event of that jump is dropped. The first move after it was taken is dropped too.
+- **Control scheme.** Moving the mouse in play never changes it (`nudge`); buttons, wheel and keys do.
+- Other players' parts get the yaw as a full float at once (over 5.6 to 22.5 degrees, by distance) or within 5 steps, and show it without
+  a spin; the pitch comes as a 7-bit pose blend.
+- Test: `--key=F1-F2:MouseMove:DX,DY` and `REVS_AIMLOG=1`. Checked by script (2026-12-21): 1000 counts = 40.00 degrees at 20, 40 and
+  60 fps, windowed and 1920x1080, 1, 2 and 4 parts; a turn and a shot in the same step hit with every gun (up to 12000 units, also a
+  moving target, also players 3 and 4), rockets and grenades fly where aimed; the keyboard and a controller give the
+  angles of 0.4.3. Not checked: a real mouse (speed, capture and release, second monitor).
 
 ## 8 players (0.4.2)
 
@@ -1445,8 +1485,8 @@ Rust panic and, on Windows, a fault nobody handled print the same events. All of
 - **Keys** go to `input.rs` `paused` while `pauseui::covers()`; the game's buttons are not listed then and the mouse is claimed
   (touch.rs). Keys and buttons held when the pause opens or ends count only after they were released: `stale_keys` / `stale_pad`,
   and `held_over` for the triggers, the mouse buttons and the D-pad gestures (fire held through the countdown emptied the gun until
-  2026-12-20). Wheel notches turned during it are dropped. Walking (stick, W A S D) goes on at once. The mouse doesn't turn the view
-  in this port, so there is no movement to catch up on.
+  2026-12-20). Wheel notches turned during it are dropped. Walking (stick, W A S D) goes on at once. What the mouse moved
+  meanwhile is thrown away ("Mouse aim" below), so the aim is where it was.
 - A lost controller (`split::lost_pads`) and the window's focus are noticed in player 1's part.
 - Test: `pause: the match stands / goes on` in every part's log.
 
@@ -1512,6 +1552,8 @@ above.
 | `--key=R30-R32:NAME`, `REVS_PADS=R30:N:EVENT` | times counted from the opening of the first results (a match's length differs from run to run); `--key` ones come after all plain ones |
 | `--key=F1-F2:Click:X,Y` | a left click on a menu at a landscape point, through the real events' path |
 | `--key=F1-F2:Move:X,Y` | the mouse moves to a landscape point at F1 (shows the menu pointer) |
+| `--key=F1-F2:MouseMove:DX,DY` | the mouse moves by so many counts (right, down) in every frame from F1 to before F2, as during play (mouse aim) |
+| `REVS_AIMLOG=1` | at every player step: the state, the mouse's counts, yaw and pitch, the weapon line's and the camera's direction, the scope; each shot's line; lock-ons held off |
 | `REVS_CHAR=N[,N2...]` | autonav chooses your character before each match: Training's setup (`--gk-auto=single`) or the host's lobby (`--gk-auto=host`): your portrait, Next N times from the one shown, OK |
 | `REVS_HOLD_TAPS=N` | `--gk-auto=single`: autonav stops after N taps (5: on Training's setup) |
 | `REVS_COM_DRAW=2,0,..` | Local Match: the characters drawn for COM 1, 2, ... (0 Chris, 1 Jill, 2 Wesker) |

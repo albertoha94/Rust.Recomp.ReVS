@@ -65,7 +65,7 @@ const SELECT_ITEM: u32 = 0x953ac;
 /// Research only: `LYT_Cmp_VirtualPad::_Set_InputPoint(this, Point2i&)`.
 const PAD_POINT: u32 = 0x45164;
 pub fn hooks() -> Vec<u32> {
-    let mut v = vec![CHANGE_STATE, MAIN_MISSION, SELECT_ITEM, SET_AC_RELOAD, EQUIP, SET_EQUIP_CTG, QUICK_EQP_MODE, SET_EVE_BTN, HDL_PAD, HDL_KNIF, HDL_GUN, HDL_EVE, HDL_POST, HDL_SCOPE, AIM_CANCEL];
+    let mut v = vec![CHANGE_STATE, MAIN_MISSION, crate::aim::SHOT, SELECT_ITEM, SET_AC_RELOAD, EQUIP, SET_EQUIP_CTG, QUICK_EQP_MODE, SET_EVE_BTN, HDL_PAD, HDL_KNIF, HDL_GUN, HDL_EVE, HDL_POST, HDL_SCOPE, AIM_CANCEL];
     if log() {
         v.extend(STATE_FNS.iter().map(|e| e.0));
         v.push(PAD_POINT);
@@ -192,6 +192,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
             play_se(c, SE_CAUTION);
         }
         research(h, frame, r[0]);
+        crate::aim::step(h, c, frame, r[0], r[1], state().unwrap_or(MOVE));
         crate::melee8::step(h, c, r[0], r[1]);
         if HEAL.swap(false, Ordering::Relaxed) {
             use_heal(h, c, frame, r[0], r[1]);
@@ -221,6 +222,10 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
             println!("player f{frame}: {:#x} state {st}", r[0]);
         }
         s.state = Some((r[0], st));
+        return;
+    }
+    if addr == crate::aim::SHOT {
+        crate::aim::fire(h, frame, r[0]);
         return;
     }
     if addr == SELECT_ITEM {

@@ -52,6 +52,7 @@ it yet, please report what you find. ❌ Not available.
 | Alone: switching to another window during play opens the pause dialog (the inventory closes first) | ✅ Tested (by script) |
 | Split-screen: pause for everyone, with a 3-2-1 before play goes on; player 1 can end the match for everyone; a lost controller or switching to another window pauses too | ⚠️ Not tested yet with real controllers |
 | Header: "Control scheme changed." and the scheme's icon when you switch between keyboard / mouse and a controller; "Control disconnected" when a controller is unplugged | ✅ Tested (message); ⚠️ unplugging not tested yet |
+| Aiming with the mouse while the weapon is raised: as far as the hand moves, at every frame rate; the game's lock-on waits while the mouse moves | ✅ Tested (by script); ⚠️ the feel with a real mouse not checked yet |
 | Mouse pointer hidden and kept in the window during play; free in the pause dialog, the inventory, after the match and when you switch to another window | ⚠️ Not tested yet with a real mouse |
 | Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
 | Help ("?") on Select / F1, moved to the top left under the title bar | ✅ Tested |
@@ -279,8 +280,8 @@ save folder (in split-screen each player has their own save folder).
 ## Controls
 
 In menus the keys press the game's own touch buttons, so everything the touch screen does still works with the
-mouse. In a match the mouse pointer is hidden and stays in the window, and the left button fires instead of touching
-the screen; the pointer is back in the pause, the inventory and the menus, and Alt+Tab frees it (it also pauses the
+mouse. In a match the mouse pointer is hidden and stays in the window: with the weapon raised, moving the mouse aims,
+and the left button fires instead of touching the screen; the pointer is back in the pause, the inventory and the menus, and Alt+Tab frees it (it also pauses the
 match). In menus the D-pad, the left stick, the arrows or W A S D move the selection box, A /
 Enter / Space press it, and B / Esc / the right mouse button go back; the pointer shows when the mouse moves. In a match,
 F1 / View shows these pictures:
@@ -296,6 +297,7 @@ F1 / View shows these pictures:
 | dodge (while aiming) | D-pad, any direction | Shift + W / A / S / D |
 | dash (Wesker) | D-pad up | Shift + W |
 | aim (on / off; with nothing in hand, the game's error sound) | LT | right mouse |
+| aim up, down, left and right (while the weapon is raised) | left stick | move the mouse, or W A S D |
 | fire (only while aiming) | RT | left mouse |
 | interact / pick up (prompt under the message: the game's icon and the key) | A | E |
 | reload | X | R |
@@ -305,6 +307,10 @@ F1 / View shows these pictures:
 | inventory (Y / Tab again, or B / Esc, closes it; in it, Equip / Use is RT or 1) | Y | Tab |
 | pause (split-screen: for everyone; in the inventory Esc only closes it) | Start | Esc |
 | controls picture (on / off; follows the scheme in use) | View | F1 |
+
+Mouse aim goes by the game's own options (main menu > the wrench > Game Settings > Controls): "Firearm Aim Speed" sets
+how far the aim turns for a move of the hand, with every weapon, and "Inverted Controls" swaps up and down. With the
+weapon down the mouse does nothing. In split-screen the mouse is player 1's, if player 1 plays with the keyboard.
 
 ## Licences and credits
 

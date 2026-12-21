@@ -25,9 +25,13 @@
 //!   direction things were moving. No added lag; overshoots a little when
 //!   something stops or turns.
 //!
+//! The mouse turns the aim by any angle in one step (aim.rs): those turns are
+//! blended as turns around the player (delay only), and don't count as a cut.
+//!
 //! In-between frames come from REVS_EXTRA_RENDER (uikit.rs); without it every
 //! drawn frame is a step frame and only the delay is seen.
 
+use crate::aim::around;
 use crate::{Cpu, Host};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -95,6 +99,13 @@ struct State {
     step_frame: bool,
     /// Where the frame being drawn sits: 0 = prev, 1 = cur, more = predicted.
     alpha: f32,
+    /// The mouse's turn of the player in this step (`turned`).
+    turn: Option<Turn>,
+    /// How much of `turn` the last frame showed of the player's body (0 the
+    /// step before, 1 all); None: it was drawn as it is.
+    turn_shown: Option<f32>,
+    /// The part of the last step's turn no frame has shown (`unseen`).
+    turn_left: f32,
     /// The next setCamera is the drawing one (Draw_Fog's Set_G3D).
     draw_next: bool,
     /// Guest memory: the camera matrix, then SLOTS model matrices.
@@ -112,7 +123,30 @@ struct State {
     caller: u32,
 }
 
+/// A turn of the player by the mouse, around the player.
+#[derive(Clone, Copy)]
+struct Turn {
+    /// To the left and up, the game's angle units (65536 a turn).
+    left: f32,
+    up: f32,
+    /// The player's place (the drawn matrices' units).
+    at: [f32; 3],
+}
+
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+/// The mouse turned the player at `at` in this step.
+pub fn turned(left: f32, up: f32, at: [f32; 3]) {
+    if let Some(s) = STATE.lock().unwrap().as_mut().filter(|s| s.mode == 1) {
+        s.turn = Some(Turn { left, up, at });
+    }
+}
+
+/// The part of the last step's mouse turn that the player's body, as last
+/// drawn, doesn't show yet (0: all of it is shown).
+pub fn unseen() -> f32 {
+    STATE.lock().unwrap().as_ref().map_or(0.0, |s| s.turn_left)
+}
 
 /// Turns blending on (crate::interp_mode). Returns the addresses rc_trace
 /// must hook (none if off).
@@ -132,6 +166,9 @@ pub fn setup(h: &mut Host) -> Vec<u32> {
         anim_cur: HashMap::new(),
         step_frame: false,
         alpha: 1.0,
+        turn: None,
+        turn_shown: None,
+        turn_left: 0.0,
         draw_next: false,
         scratch,
         slot: 0,
@@ -174,7 +211,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) {
             if m != cur {
                 return; // not the camera this module follows
             }
-            write(h, s.scratch, &blend(&prev, &cur, s.alpha));
+            write(h, s.scratch, &blend_turned(&prev, &cur, s.alpha, camera_turn(&prev, &cur, s.turn)));
             c.r[2] = s.scratch;
             s.blended += 1;
         }
@@ -208,7 +245,12 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) {
                 );
             }
             match near {
-                Some(p) if !is_cut(&p, &m) && !attached => {
+                Some(p) if !attached && !is_cut_turned(&p, &m, model_turn(&p, &m, s.turn)) => {
+                    let turn = model_turn(&p, &m, s.turn);
+                    if turn.is_some() {
+                        s.turn_shown = Some(s.alpha);
+                    }
+                    let out = blend_turned(&p, &m, s.alpha, turn);
                     // The game passes a matrix it has just built on its stack
                     // for this one draw: blend it in place, so the engine (which
                     // keeps the pointer and reads it again, e.g. to place a
@@ -216,11 +258,11 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) {
                     // would. Any other matrix may be game state: use a copy.
                     let on_stack = c.r[2] >= c.r[13] && c.r[2] - c.r[13] < 0x10_0000;
                     if on_stack {
-                        write(h, c.r[2], &blend(&p, &m, s.alpha));
+                        write(h, c.r[2], &out);
                     } else {
                         let at = s.scratch + 64 * (1 + s.slot);
                         s.slot = (s.slot + 1) % SLOTS;
-                        write(h, at, &blend(&p, &m, s.alpha));
+                        write(h, at, &out);
                         c.r[2] = at;
                     }
                     s.models += 1;
@@ -253,6 +295,8 @@ pub fn begin_step() {
     let mut g = STATE.lock().unwrap();
     let Some(s) = g.as_mut() else { return };
     s.prev = s.cur;
+    s.turn_left = if s.turn.take().is_some() { 1.0 - s.turn_shown.unwrap_or(1.0) } else { 0.0 };
+    s.turn_shown = None;
     // A step that drew nothing (none happened yet) keeps the last models.
     if !s.figs_cur.is_empty() {
         s.figs_prev = std::mem::take(&mut s.figs_cur);
@@ -276,7 +320,7 @@ pub fn end_step() {
         }
     }
     if let (Some(p), Some(c)) = (s.prev, s.cur) {
-        if is_cut(&p, &c) {
+        if is_cut_turned(&p, &c, camera_turn(&p, &c, s.turn)) {
             s.prev = s.cur;
             s.cuts += 1;
         }
@@ -354,10 +398,133 @@ fn change(a: &Mtx, b: &Mtx) -> (f32, f32) {
 /// (cosine under 0.9), or more than MAX_MOVE. Drawn as is, not blended.
 fn is_cut(a: &Mtx, b: &Mtx) -> bool {
     let (turn, moved) = change(a, b);
-    turn < 0.9 || moved > MAX_MOVE
+    turn < MAX_TURN_COS || moved > MAX_MOVE
 }
 
+/// `m` turned to the left by `left` units around the upright line through `at`.
+fn turn_left(m: &Mtx, left: f32, at: [f32; 3]) -> Mtx {
+    let mut o = *m;
+    for r in 0..3 {
+        (o[4 * r], o[4 * r + 2]) = around((m[4 * r], m[4 * r + 2]), left);
+    }
+    let (x, z) = around((m[12] - at[0], m[14] - at[2]), left);
+    (o[12], o[14]) = (at[0] + x, at[2] + z);
+    o
+}
+
+/// The mouse's turn as the camera makes it: around the player; through the
+/// scope around the camera's own place, when that fits better.
+fn camera_turn(a: &Mtx, b: &Mtx, turn: Option<Turn>) -> Option<Turn> {
+    let t = turn?;
+    let own = Turn { at: [b[12], b[13], b[14]], ..t };
+    let moved = |t: &Turn| change(a, &turn_left(b, -t.left, t.at)).1;
+    Some(if moved(&own) < moved(&t) { own } else { t })
+}
+
+/// The mouse's turn if this model makes it (the player's body): it stands at
+/// the player's place, and is nearer to how it was with the turn taken away.
+fn model_turn(a: &Mtx, b: &Mtx, turn: Option<Turn>) -> Option<Turn> {
+    let t = turn?;
+    let near = (b[12] - t.at[0]).hypot(b[14] - t.at[2]) < AT_PLAYER;
+    let turns = change(a, &turn_left(b, -t.left, t.at)).0 > change(a, b).0;
+    // (Up and down are in the pose, not in the matrix.)
+    (near && turns).then_some(Turn { up: 0.0, ..t })
+}
+
+/// `blend`, with the mouse's turn blended as a turn: a blend of the matrices'
+/// values goes wrong for big ones (half a turn passes through nothing).
+fn blend_turned(a: &Mtx, b: &Mtx, k: f32, turn: Option<Turn>) -> Mtx {
+    match turn {
+        None => blend(a, b, k),
+        Some(t) => turn_left(&blend(a, &turn_left(b, -t.left, t.at), k), t.left * k, t.at),
+    }
+}
+
+/// `is_cut`, without the mouse's turn: what is left must not be a jump.
+fn is_cut_turned(a: &Mtx, b: &Mtx, turn: Option<Turn>) -> bool {
+    let Some(t) = turn else { return is_cut(a, b) };
+    let (cos, moved) = change(a, &turn_left(b, -t.left, t.at));
+    let most = MAX_TURN_COS.acos() + (t.up / crate::aim::UNITS).to_radians().abs();
+    cos.clamp(-1.0, 1.0).acos() > most || moved > MAX_MOVE
+}
+
+/// How far from the player's place its body's matrix may be (`model_turn`).
+const AT_PLAYER: f32 = 1.0;
 /// Largest move per step that is still blended (in the game's units).
 /// Measured in Training: walking moves the camera about 2.7 per step, a fast
 /// swing up to 16; the jump to the start of a match was 465.
 const MAX_MOVE: f32 = 50.0;
+/// Cosine of the largest turn per step that is still blended.
+const MAX_TURN_COS: f32 = 0.9;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEG: f32 = crate::aim::UNITS;
+    const AT: [f32; 3] = [460.0, 0.0, 70.0];
+
+    /// A matrix `back` behind the player at AT, looking `yaw` degrees left.
+    fn behind(yaw: f32, back: f32) -> Mtx {
+        let m: Mtx = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, AT[0], 17.0, AT[2] - back, 1.0];
+        turn_left(&m, yaw * DEG, AT)
+    }
+
+    fn near(a: &Mtx, b: &Mtx) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01)
+    }
+
+    fn mouse(left: f32, up: f32) -> Option<Turn> {
+        Some(Turn { left: left * DEG, up: up * DEG, at: AT })
+    }
+
+    /// Any turn, also half a turn and past the wrap, goes the mouse's way at
+    /// an even speed, and the camera stays at its distance.
+    #[test]
+    fn mouse_turns_blend_as_turns() {
+        for left in [10.0f32, 60.0, -120.0, 180.0, -200.0] {
+            for back in [0.0, 12.0] {
+                let (a, b) = (behind(30.0, back), behind(30.0 + left, back));
+                assert!(!is_cut_turned(&a, &b, mouse(left, 0.0)), "{left}");
+                for k in [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0] {
+                    let m = blend_turned(&a, &b, k, mouse(left, 0.0));
+                    assert!(near(&m, &behind(30.0 + left * k, back)), "{left} degrees at {k}");
+                }
+            }
+        }
+    }
+
+    /// Without the mouse a turn like that is a cut, as before; and with it a
+    /// jump, or a turn it doesn't explain, still is.
+    #[test]
+    fn real_cuts_still_cut() {
+        let a = behind(0.0, 12.0);
+        assert!(is_cut_turned(&a, &behind(60.0, 12.0), None));
+        assert!(!is_cut_turned(&a, &behind(20.0, 12.0), None));
+        assert!(is_cut_turned(&a, &behind(60.0, 12.0), mouse(-60.0, 0.0)));
+        let mut far = behind(60.0, 12.0);
+        far[12] += 400.0;
+        assert!(is_cut_turned(&a, &far, mouse(60.0, 0.0)));
+    }
+
+    /// Only the player's body makes the turn: not somebody else's, nor
+    /// something at the player's place that didn't turn.
+    #[test]
+    fn only_the_player_turns() {
+        let (a, b) = (behind(0.0, 0.0), behind(60.0, 0.0));
+        assert!(model_turn(&a, &b, mouse(60.0, 0.0)).is_some());
+        assert!(model_turn(&a, &a, mouse(60.0, 0.0)).is_none());
+        let other = |m: Mtx| { let mut o = m; o[12] += 8.0; o };
+        assert!(model_turn(&other(a), &other(b), mouse(60.0, 0.0)).is_none());
+    }
+
+    /// Through the scope the camera turns where it stands.
+    #[test]
+    fn scope_camera_turns_in_place() {
+        let a = behind(0.0, 12.0);
+        let b = turn_left(&a, 90.0 * DEG, [a[12], a[13], a[14]]);
+        let t = camera_turn(&a, &b, mouse(90.0, 0.0));
+        let m = blend_turned(&a, &b, 0.5, t);
+        assert!((m[12] - a[12]).abs() < 0.01 && (m[14] - a[14]).abs() < 0.01);
+    }
+}

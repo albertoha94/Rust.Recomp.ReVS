@@ -266,6 +266,10 @@ struct State {
     /// The menu pointer is drawn: the mouse (or the right stick) moved since
     /// the last key or controller press.
     pointer_shown: bool,
+    /// The mouse is held for play (window.rs `hold_pointer`), and hasn't moved
+    /// since.
+    mouse_held: bool,
+    mouse_new: bool,
     /// The window had the focus last pass (Single Player pauses when it goes).
     had_focus: bool,
     /// The window lost the focus during play: the pause dialog is wanted
@@ -334,6 +338,8 @@ enum Scripted {
     Click(f32, f32),
     /// The mouse moved to a landscape point (no button).
     Move(f32, f32),
+    /// The mouse moved by these counts (right, down), as during play.
+    MouseMove(f32, f32),
 }
 
 /// Script times from here on count from the first results' opening (`R30`:
@@ -369,7 +375,8 @@ static KEY_SCRIPT: Mutex<Vec<(u64, Scripted, bool)>> = Mutex::new(Vec::new());
 /// Controller (SDL names): `Pad:a`, `Pad:leftshoulder`, `Pad:dpup`, ...;
 /// `Axis:leftx=0.9`, `Axis:lefttrigger=1` (held at that value).
 /// `Click:X,Y`: a click on a menu at that landscape point; `Move:X,Y`: the
-/// mouse moves there (at F1). `R30-R32`: frames
+/// mouse moves there (at F1). `MouseMove:DX,DY`: it moves by so many counts
+/// (right, down) in every frame from F1 to before F2. `R30-R32`: frames
 /// after the first results opened (after all the plain ones).
 pub fn parse_keys(args: &[String]) {
     let mut v = Vec::new();
@@ -378,6 +385,10 @@ pub fn parse_keys(args: &[String]) {
         let Some((frames, name)) = r.split_once(':') else { continue };
         let Some((f1, f2)) = frames.split_once('-') else { continue };
         let (Some(f1), Some(f2)) = (script_time(f1), script_time(f2)) else { continue };
+        if let Some((x, y)) = name.strip_prefix("MouseMove:").and_then(|n| n.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+            v.extend((f1..f2).map(|f| (f, Scripted::MouseMove(x, y), true)));
+            continue;
+        }
         let key = match name {
             "Mouse Left" => Some(Scripted::MouseLeft),
             "Mouse Right" => Some(Scripted::MouseRight),
@@ -1029,6 +1040,13 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let (x, y, click) = match k {
             Scripted::Click(x, y) => (x, y, true),
             Scripted::Move(x, y) => (x, y, false),
+            Scripted::MouseMove(x, y) => {
+                let due = script_due(f, frame);
+                if due {
+                    events.push(Input::MouseDelta(x, y));
+                }
+                return !due;
+            }
             _ => return true,
         };
         let due = script_due(f, frame);
@@ -1058,6 +1076,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         s.pad.clear();
         (s.stick, s.left_mouse, s.right_mouse, s.wheel) = ((0.0, 0.0), false, false, 0);
     }
+    let pads = h.gfx.as_ref().map_or(0, |g| g.window.pad_count());
     for e in events {
         match &e {
             Input::Key(k, true, _) => {
@@ -1071,8 +1090,13 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             Input::Focus(on) => log_input(|| format!("window {} the keyboard focus, frame {frame}", if *on { "got" } else { "lost" })),
             _ => {}
         }
+        // Moving the mouse in play doesn't change the scheme (a nudge of the
+        // desk while a controller is used); its buttons, wheel and keys do.
+        let play = s.screen == Some(Screen::Gameplay);
+        let nudge = play && matches!(e, Input::Hover(..) | Input::Mouse(1, ..) | Input::MouseDelta(..));
         match &e {
-            Input::Mouse(..) | Input::Hover(..) | Input::RightMouse(_) | Input::Wheel(_) | Input::Key(..) => {
+            _ if nudge => {}
+            Input::Mouse(..) | Input::Hover(..) | Input::MouseDelta(..) | Input::RightMouse(_) | Input::Wheel(_) | Input::Key(..) => {
                 notice::used(Scheme::Keyboard, now)
             }
             Input::Pad(..) => notice::used(Scheme::Controller, now),
@@ -1088,7 +1112,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         // the next key or controller press (or left stick tilt); the right
         // stick moves it, so it shows it too.
         match &e {
-            Input::Hover(..) | Input::Mouse(..) | Input::RightMouse(true) => s.pointer_shown = true,
+            _ if nudge && notice::scheme(pads) == Scheme::Controller => {}
+            Input::Hover(..) | Input::Mouse(..) | Input::MouseDelta(..) | Input::RightMouse(true) => s.pointer_shown = true,
             Input::Key(_, true, _) | Input::Pad(_, true) => s.pointer_shown = false,
             Input::Axis(Axis::LeftX | Axis::LeftY, v) if (*v as f32 / 32767.0).abs() > NAV_TILT => s.pointer_shown = false,
             Input::Axis(Axis::RightX | Axis::RightY, v) if (*v as f32 / 32767.0).abs() > DEAD_ZONE => s.pointer_shown = true,
@@ -1100,6 +1125,14 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             notice::pad_back();
         }
         match e {
+            // Mouse aim (aim.rs). The first move after the pointer was taken
+            // is left out: it may be the way back to the window.
+            Input::MouseDelta(x, y) => {
+                if std::mem::take(&mut s.mouse_new) {
+                } else if play && s.mouse_held && !s.unfocused && notice::scheme(pads) == Scheme::Keyboard {
+                    crate::aim::add(x, y);
+                }
+            }
             Input::Hover(x, y) => {
                 if let Some(at) = touch::window_to_landscape(h, x, y) {
                     s.pointer = at;
@@ -1239,7 +1272,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 (Scripted::Wheel(n), true) => s.wheel += n,
                 (Scripted::Wheel(_), false) => {}
                 (Scripted::FocusLost, d) => s.unfocused = d,
-                (Scripted::Click(..) | Scripted::Move(..), _) => {} // (above, with the window's events)
+                (Scripted::Click(..) | Scripted::Move(..) | Scripted::MouseMove(..), _) => {} // (above, with the window's events)
                 (Scripted::Pad(b), true) => {
                     s.pad.insert(b);
                 }
@@ -1326,8 +1359,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         // pause dialog must not also cancel it).
         s.a_held = true;
         s.b_held = true;
-        // A mouse moved during play isn't pointing at anything yet.
+        // A mouse moved during play isn't pointing at anything yet. Held
+        // then, it comes back at the picture's centre (window.rs).
         s.pointer_moved = false;
+        if s.mouse_held {
+            s.pointer = (240.0, 160.0);
+        }
     }
     if std::mem::replace(&mut s.was_paused, covers) && !covers {
         held_over(s);
@@ -1790,12 +1827,18 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         overlay.play[1] = at..port_ui.len();
     }
     if let Some(g) = h.gfx.as_mut() {
-        // Play: the pointer is hidden and held in the window (split-screen:
+        // Play: the pointer is hidden and held at the window's centre, for the
+        // mouse aim (split-screen:
         // only while player 1 has the mouse; a controller player's pointer
         // may be needed elsewhere). Menus draw their own; without the focus
         // it is the system's again.
         let focused = g.window.focused() && !s.unfocused;
         let hold = play && focused && crate::split::keyboard_plays(g.window.pad_count());
+        s.mouse_new |= hold && !s.mouse_held;
+        s.mouse_held = hold;
+        if !hold {
+            crate::aim::clear();
+        }
         let why = if !focused { "no focus".to_string() } else { format!("{screen:?}") };
         g.window.hold_pointer(hold, &why);
         g.window.show_cursor(play && !focused);

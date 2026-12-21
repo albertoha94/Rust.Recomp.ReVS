@@ -152,6 +152,8 @@ enum Click {
     Left,
     Right,
     Wheel,
+    /// Moving it: no button.
+    Move,
 }
 
 /// D-pad arms lit: up, down, left, right.
@@ -161,7 +163,7 @@ type Arms = [bool; 4];
 enum Prompt {
     /// Key caps joined by "+".
     Keys(&'static [&'static str]),
-    /// A small mouse with one button lit.
+    /// A small mouse with one button lit, or none and an arrow on each side.
     Mouse(Click),
     /// A round face button (A, B, X, Y) or Menu.
     Face(Pad),
@@ -197,7 +199,14 @@ fn row(ui: &mut Vec<Ui>, col: usize, i: usize, p: Prompt, label: &str, label_x: 
         }
         Prompt::Mouse(b) => {
             mouse(ui, [x + 2.0, cy - 8.5, 12.0, 17.0], Some(b));
-            x + 14.0
+            if b == Click::Move {
+                for (tip, base) in [(x - 2.0, x + 1.0), (x + 18.0, x + 15.0)] {
+                    ui.push(Ui::Tri([(tip, cy), (base, cy - 2.5), (base, cy + 2.5)], [TEAL_HI[0], TEAL_HI[1], TEAL_HI[2]]));
+                }
+                x + 18.0
+            } else {
+                x + 14.0
+            }
         }
         Prompt::Face(pad) => {
             pad_prompt(ui, pad, mid);
@@ -479,7 +488,7 @@ fn keyboard() -> Vec<Ui> {
     // The mouse: both buttons and the wheel lit.
     mouse(&mut ui, [ox + 122.0, oy + 4.0, 32.0, 56.0], None);
     use Prompt::*;
-    let rows: [(usize, Prompt, &str); 14] = [
+    let rows: [(usize, Prompt, &str); 15] = [
         (0, Keys(&["WASD"]), "Move"),
         (0, Keys(&["Shift", "S"]), "180 Turn"),
         (0, Keys(&["Shift", "W"]), "Dash (Wesker only)"),
@@ -490,6 +499,7 @@ fn keyboard() -> Vec<Ui> {
         (0, Keys(&["Q"]), "Quick heal"),
         (1, Mouse(Click::Right), "Aim (Toggle On/Off)"),
         (1, Mouse(Click::Left), "While aiming - Fire"),
+        (1, Mouse(Click::Move), "While aiming - Aim"),
         (1, Mouse(Click::Wheel), "Weapon swap"),
         (1, Keys(&["Tab"]), "Inventory"),
         (1, Keys(&["Esc"]), "Pause"),

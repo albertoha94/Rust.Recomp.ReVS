@@ -31,6 +31,9 @@ pub enum Input {
     Axis(sdl2::controller::Axis, i16),
     /// The mouse moved with no button held (window x, y).
     Hover(f32, f32),
+    /// The mouse moved while it is held (`hold_pointer`): counts, right and
+    /// down, without Windows' pointer acceleration.
+    MouseDelta(f32, f32),
     /// A controller was connected (true) or disconnected (false).
     PadPlugged(bool),
     /// Split-screen: this player's controller dropped out / another one took
@@ -263,10 +266,12 @@ impl Window {
             }
             out.push(e);
         };
+        let held = self.held && !self.unseen();
         for e in self.events.poll_iter() {
             match e {
                 Event::Quit { .. } => self.quit = true,
                 Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => out.push(Input::Mouse(0, x as f32, y as f32)),
+                Event::MouseMotion { xrel, yrel, .. } if held => out.push(Input::MouseDelta(xrel as f32, yrel as f32)),
                 Event::MouseMotion { mousestate, x, y, .. } if mousestate.left() => out.push(Input::Mouse(1, x as f32, y as f32)),
                 Event::MouseMotion { x, y, .. } => out.push(Input::Hover(x as f32, y as f32)),
                 Event::MouseButtonUp { mouse_btn: MouseButton::Left, x, y, .. } => out.push(Input::Mouse(3, x as f32, y as f32)),
@@ -352,10 +357,13 @@ impl Window {
         }
     }
 
-    /// Keeps the mouse pointer inside the window (during play: a click must
-    /// not land on another window), or lets it go; `why` for the log. The
-    /// system drops the hold too when the window loses the focus or closes.
-    /// Never done for an unseen window (only logged).
+    /// Holds the mouse pointer (during play), hidden, at the window's centre,
+    /// where a click can't land on another window: SDL's relative mode, only
+    /// its moves come in (`Input::MouseDelta`). Or lets it go: it comes back
+    /// at the centre of the picture (player 1's part), or stays where it is
+    /// once another window has the focus. `why` for the log. The system drops
+    /// the hold too when the window loses the focus or closes. Never done for
+    /// an unseen window (only logged): the mode is the whole desktop's.
     pub fn hold_pointer(&mut self, on: bool, why: &str) {
         if self.held == on {
             return;
@@ -363,7 +371,15 @@ impl Window {
         self.held = on;
         println!("pointer: {} ({why}){}", if on { "held" } else { "let go" }, if self.unseen() { " [hidden window: not done]" } else { "" });
         if !self.unseen() {
-            self.window.set_mouse_grab(on);
+            self._sdl.mouse().set_relative_mouse_mode(on);
+            if !on && self.window.has_input_focus() {
+                let (x, y, w, h) = self.picture();
+                self._sdl.mouse().warp_mouse_in_window(&self.window, (x + w / 2.0) as i32, (y + h / 2.0) as i32);
+                // The jump isn't a move of the hand.
+                if let Ok(e) = self._sdl.event() {
+                    e.flush_event(sdl2::event::EventType::MouseMotion);
+                }
+            }
         }
     }
 

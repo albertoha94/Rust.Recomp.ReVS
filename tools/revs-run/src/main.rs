@@ -51,6 +51,7 @@ mod flow;
 mod net;
 mod notice;
 mod actions;
+mod aim;
 mod soundtest;
 mod lang;
 mod matchscr;
