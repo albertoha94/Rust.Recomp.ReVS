@@ -18,7 +18,7 @@
 //! - The number: Q / E or LB / RB with the box on it (held: repeats, stops
 //!   at 2 and 8), Enter / A / a click in the middle the next one (after 8:
 //!   2), its arrows, the wheel over it. The game enters its COMs again
-//!   (`updateState`). Kept in `<home>/port_players.txt` (4 at first; Data
+//!   (`initDelegate`, `updateState`). Kept in `<home>/port_players.txt` (4 at first; Data
 //!   Reset: 4 again); `--players=N` counts for that run and isn't kept.
 //!
 //! - Match Type: Free For All or Team, as the number. Team is always 4, a
@@ -449,11 +449,16 @@ static SOUND: AtomicBool = AtomicBool::new(false);
 
 // ---- The screen ----
 
-/// `BioVS_Hdl_TraSetUp::OnFrame` (its object, for `updateState`), and
-/// `updateState()`: sets the stage, your character and the teams, and enters
-/// every COM again.
+/// `BioVS_Hdl_TraSetUp::OnFrame` (its object, for the two below);
+/// `initDelegate()`: enters every COM of the match (its loop has the
+/// `Players` patch, revs-analyze eight.rs), COM 1-3 with the character of the
+/// one before them; `updateState()`: sets the stage, your character and the
+/// teams, and enters COM 1-3 again (its loop ends at 4). The game's `OnInit`
+/// calls both, in this order, when the screen opens.
 pub const TRA_FRAME: u32 = 0x1970e8;
+const INIT_DELEGATE: u32 = 0x1990ec;
 const UPDATE_STATE: u32 = 0x198854;
+const ENTER_COMS: [u32; 2] = [INIT_DELEGATE, UPDATE_STATE];
 static SETUP: AtomicU32 = AtomicU32::new(0);
 
 /// Which of the game's screens it is.
@@ -964,7 +969,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
                 number_in_lobby(h, c);
             }
         } else if this != 0 && up() {
-            crate::guest_call(c, UPDATE_STATE, &[this]);
+            // As when the screen opens: `updateState` alone left players 5-8
+            // out of the match (score rows, no character on the stage) when
+            // the number went up past the one the screen opened with.
+            for f in ENTER_COMS {
+                crate::guest_call(c, f, &[this]);
+            }
         }
     }
     if guest() {
@@ -2063,6 +2073,17 @@ fn players_ui(n: u32, live: bool, people: u32, team: bool) -> Vec<Ui> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new number enters all its COMs: the first function called is the one
+    /// whose loop goes to the match's number (the code patch), and
+    /// `updateState`, which gives COM 1-3 their right characters, is the last.
+    #[test]
+    fn a_new_number_enters_every_com() {
+        const INIT_DELEGATE_SIZE: u32 = 692;
+        let to_the_number = |f: u32, size: u32| revs_analyze::eight::patches().iter().any(|p| matches!(p, revs_analyze::patches::Patch::Players { at, less: 1, .. } if (f..f + size).contains(at)));
+        assert!(to_the_number(ENTER_COMS[0], INIT_DELEGATE_SIZE));
+        assert_eq!(ENTER_COMS.last(), Some(&UPDATE_STATE));
+    }
 
     #[test]
     fn the_number_stays_once_the_match_is_started() {

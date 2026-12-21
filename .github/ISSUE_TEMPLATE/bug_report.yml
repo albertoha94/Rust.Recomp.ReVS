@@ -15,7 +15,7 @@ body:
     attributes:
       label: Port version
       description: The release you installed (in RecompLauncher, or the zip's name), or the commit if you built it.
-      placeholder: "0.4.2"
+      placeholder: "0.4.3"
     validations:
       required: true
 

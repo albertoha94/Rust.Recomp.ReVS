@@ -1221,7 +1221,11 @@ Matches with 4 players behave as before.
   drawn and the port draws its rows right after the game's layout, into the game's picture (gfx.rs `draw_in_game`), so
   fades and dialogs cover them. The game's buttons stay and work: a press on a row goes to the game's button for it,
   rows 5-8 to row 4's (`TRA_CHARS` keeps COM 4-7's characters). lyt.rs `buttons` lists them where they are drawn.
-  The number changes at run time: `set_players`, then the setup's own `updateState` enters its COMs again. What is
+  The number changes at run time: `set_players`, then the setup's own `initDelegate` (0x1990ec, every COM: its loop has
+  the `Players` patch) and `updateState` (0x198854, COM 1-3 again with their right characters), as its `OnInit` does.
+  Until 2026-12-21 only `updateState` was called: with the number raised past the one the screen had opened with (4 -> 8),
+  the new players 5-8 had no record, so the match had their score rows but not them, and loaded Chris for each; the next
+  time the screen opened they were there. What is
   made once (the network handlers, the label and rank pictures) is therefore always made for 8. The game uploads its
   label sheet when it first draws from it: its list is drawn once with the colour mask off. The faces are the port's
   own copy of `2d_mychara_00.mct` (textures.rs `want_faces`), loaded on the main menu. Local Match bots get

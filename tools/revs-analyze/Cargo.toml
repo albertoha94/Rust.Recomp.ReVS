@@ -1,6 +1,6 @@
 [package]
 name = "revs-analyze"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 description = "Analysis tools for the RE Mercenaries VS. source port (reads the user's own .ipa)"
 
