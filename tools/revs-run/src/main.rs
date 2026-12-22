@@ -60,6 +60,7 @@ mod records;
 mod rows8;
 mod melee8;
 mod msg8;
+mod stack;
 mod twins;
 mod os;
 mod touch;
@@ -1004,6 +1005,7 @@ fn trace_setup() {
         }
     }
     add_hook(MIS_DRAW);
+    add_hook(stack::GET_ITEM);
     pause8::HOOKS.into_iter().for_each(add_hook);
     for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS]).chain(laser::HOOKS).chain(eight::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME]) {
         add_hook(a);
@@ -1142,6 +1144,9 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     }
     if recolor::HOOKS.contains(&addr) {
         recolor::on_enter(host(), addr, (*c).r[0], (*c).r[1], (*c).r[14]);
+    }
+    if addr == stack::GET_ITEM && stack::on_get_item(host(), &mut *c) {
+        return 1;
     }
     if addr == net::MATCHING_IS_NETWORK && net::on_is_network(&mut *c) {
         return 1;

@@ -1155,6 +1155,20 @@ ex 0x110; in both the window is (0,-1)-(1920,1080) and its client area the whole
 edges drawn); Alt+Enter gives the framed 960 x 640 window back and full screen again the same style. Whether Snipping
 Tool, Game Bar and OBS now show over it was not tried here (no visible runs): the user tries it.
 
+## Pickups fill your stacks (2026-12-22)
+
+The user: with a full stack and one with room, another grenade "creates another 'new' grenade item, it should instead add up". The
+original does that: `BioVS_GameAttacheCase::Regist` 0x110e40 always takes the first free slot, for every item; only the
+inventory's Combine puts stacks together. `stack.rs` answers at `GM_CtrlParam::Set_AC_GetItem` 0x154e20 (your own pickups only: from the
+ground 0x13d22c, from an item box 0x145478): stacks of the same item with room are filled first, in case order, and the rest goes on to `Regist`.
+Which items stack, and up to how many, is the game's combine table (`Bio4_ItemInfo` 0x390c88 +0x68 / +0x6c, both items the same: how 0
+= the ammo's most, +0x2c; 2 = the most at +6; how 1, two green herbs, makes another item and is left alone).
+
+- Full case: from the ground the stacks take what fits and the rest stays there (its count is lowered; items on the ground belong to
+  each window alone), with the game's error sound. An item box is taken whole or not at all, as in the original.
+- Stacks that were split before aren't merged. Give, start sets, Combine and COMs don't come this way. Reload takes from the smallest
+  stack first and goes on to the next (`Reload` 0x1107a0), as before.
+
 ## Mouse aim (2026-12-21)
 
 With the weapon raised the aim turns as far as the mouse moved (`aim.rs`, from the RE4 port; what was decided:
