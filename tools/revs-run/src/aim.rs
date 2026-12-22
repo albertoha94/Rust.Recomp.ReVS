@@ -24,7 +24,7 @@
 //! REVS_AIMLOG=1 prints the aim at the start of every player step.
 
 use crate::{Cpu, Host};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 /// Degrees the aim turns per mouse count, at the aim speed "Normal" and with
@@ -64,6 +64,9 @@ const POSE: u32 = 0x170;
 /// turn under way (`Set_StaTurn`: on, the yaw it started from).
 const MATRIX: u32 = 0x4;
 const POSITION: u32 = 0x88;
+/// The place the game puts into the matrix (`GM_Obj_ChBase::Set_Transform`):
+/// the position, less the character's height over the ground (+0x3b4: 1000).
+const PLACE: u32 = 0x94;
 const YAW: u32 = 0xa4;
 const TURNING: u32 = 0x1cf;
 const TURN_FROM: u32 = 0x1dc;
@@ -101,7 +104,7 @@ const USER_INVERTED: u32 = 0x38f56c + 0x8;
 const DRAWN: f32 = 256.0;
 
 /// `GM_ObjBase::Set_TurnY(float)`; it leaves the matrix without its position,
-/// which `ERP_CalcMtx::Set_Translate` puts back (as `Main_StaTurn` does).
+/// which `ERP_CalcMtx::Set_Translate` puts back.
 const SET_TURN_Y: u32 = 0xf8d60;
 const SET_TRANSLATE: u32 = 0x17ac4;
 /// `GM_Ctrl_ObjScriptCh::Set_BlendEntryAct(long, long, float)`: the pose
@@ -126,6 +129,12 @@ static COUNTS: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
 /// steps, and the game would take the aim over in each gap.
 static MOUSE_HOLDS: AtomicU32 = AtomicU32::new(0);
 const HOLD_STEPS: u32 = 10;
+/// The mouse turned the aim last, not the stick (or W A S D): no lock-on, also
+/// with a still hand.
+static MOUSE_AIMS: AtomicBool = AtomicBool::new(false);
+/// `GM_CtrlLyt_Input`'s held word: the stick's four directions.
+const INPUT_HELD: u32 = 0x39299c + 0x28;
+const STICK: u32 = 0xf;
 /// The mouse's turns the weapon's model doesn't show yet (`fire`).
 static UNSEEN: Mutex<Unseen> = Mutex::new(Unseen { obj: 0, left: 0.0, up: 0.0, step: 0.0, pitch: (0.0, 0.0) });
 
@@ -244,13 +253,19 @@ pub fn step(h: &Host, c: &mut Cpu, frame: u64, p: u32, main: u32, state: u16) {
     let turns = counts != (0.0, 0.0) && matches!(state, AIM | SCOPE | LOCKED | FIRE);
     let holds = if turns { HOLD_STEPS } else { MOUSE_HOLDS.load(Ordering::Relaxed).saturating_sub(1) };
     MOUSE_HOLDS.store(holds, Ordering::Relaxed);
+    if turns {
+        MOUSE_AIMS.store(true, Ordering::Relaxed);
+    } else if matches!(state, AIM | SCOPE | LOCKED | FIRE) && h.rd32(INPUT_HELD) & STICK != 0 {
+        MOUSE_AIMS.store(false, Ordering::Relaxed);
+    }
+    let holds = holds > 0 || MOUSE_AIMS.load(Ordering::Relaxed);
     {
         let mut u = UNSEEN.lock().unwrap();
         *u = Unseen { left: u.step * crate::interp::unseen(), up: 0.0, step: 0.0, ..*u };
     }
     let Some(Parts { handler, obj, cam, mover, scope }) = parts else { return };
     let laser = h.rd32(p + LASER);
-    if holds > 0 && laser != 0 && h.rd8(laser + LASER_NEW) != 0 {
+    if holds && laser != 0 && h.rd8(laser + LASER_NEW) != 0 {
         h.wr8(laser + LASER_NEW, 0);
         if logging() {
             println!("aim: lock-on skipped, the mouse has the aim");
@@ -312,11 +327,14 @@ pub fn step(h: &Host, c: &mut Cpu, frame: u64, p: u32, main: u32, state: u16) {
     crate::interp::turned(left, up, at);
 }
 
-/// Turns the player's body to the left.
+/// Turns the player's body to the left. Its matrix keeps its place: during a
+/// shot the game hangs the camera on it, and `POSITION` (as `Main_StaTurn`
+/// puts it there) is 1000 higher: the camera went up or down by 4 of the drawn
+/// units and back whenever the mouse moved in some steps of a shot.
 fn turn_body(h: &Host, c: &mut Cpu, obj: u32, left: f32) {
     let yaw = wrap(rf(h, obj + YAW) + left);
     crate::guest_call(c, SET_TURN_Y, &[obj, yaw.to_bits()]);
-    crate::guest_call(c, SET_TRANSLATE, &[obj + MATRIX, obj + POSITION]);
+    crate::guest_call(c, SET_TRANSLATE, &[obj + MATRIX, obj + PLACE]);
     if h.rd8(obj + TURNING) != 0 {
         wf(h, obj + TURN_FROM, rf(h, obj + TURN_FROM) + left);
     }

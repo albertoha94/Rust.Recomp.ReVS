@@ -52,7 +52,7 @@ it yet, please report what you find. ❌ Not available.
 | Alone: switching to another window during play opens the pause dialog (the inventory closes first) | ✅ Tested (by script) |
 | Split-screen: pause for everyone, with a 3-2-1 before play goes on; player 1 can end the match for everyone; a lost controller or switching to another window pauses too | ⚠️ Not tested yet with real controllers |
 | Header: "Control scheme changed." and the scheme's icon when you switch between keyboard / mouse and a controller; "Control disconnected" when a controller is unplugged | ✅ Tested (message); ⚠️ unplugging not tested yet |
-| Aiming with the mouse while the weapon is raised: as far as the hand moves, at every frame rate; the game's lock-on waits while the mouse moves | ✅ Tested (by script); ⚠️ the feel with a real mouse not checked yet |
+| Aiming with the mouse while the weapon is raised: as far as the hand moves, at every frame rate; no lock-on while the mouse aims | ✅ Tested |
 | Mouse pointer hidden and kept in the window during play; free in the pause dialog, the inventory, after the match and when you switch to another window | ⚠️ Not tested yet with a real mouse |
 | Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
 | Help ("?") on Select / F1, moved to the top left under the title bar | ✅ Tested |

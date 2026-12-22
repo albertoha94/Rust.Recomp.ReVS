@@ -28,7 +28,7 @@ as before.
 | The mouse with the weapon down | Nothing. The view follows the character. |
 | How far the aim turns | As far as the hand moves: 0.04 degrees per mouse count at Normal, as in the RE4 port. No top speed, no acceleration, no smoothing. |
 | Settings | No new ones. The game's "Firearm Aim Speed" (for every weapon, the knife too) and "Inverted Controls" apply. |
-| The game's "Auto-aim function" (lock-on) | The mouse wins: none starts while it moves or for half a second after, and moving it ends one. Without the mouse nothing changes. |
+| The game's "Auto-aim function" (lock-on) | The mouse wins: none starts while the mouse has the aim, also with a still hand, and moving it ends one (2026-12-22, after the first hand test; before: only while it moved and half a second after). It is back as soon as W A S D or the stick aims. Without the mouse nothing changes. |
 | A controller in use | Moving the mouse in play does nothing: no aim, no "Control scheme changed.". A mouse button, the wheel or a key switches, and then the mouse aims. |
 | Split-screen | The mouse is player 1's, and only if player 1 plays with the keyboard. |
 | The pointer in play | Hidden and held at the window's centre, aiming or not. It comes back at the centre (of player 1's part) in every menu, and is let go when the window loses the focus. |

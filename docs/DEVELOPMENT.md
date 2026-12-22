@@ -1165,7 +1165,7 @@ With the weapon raised the aim turns as far as the mouse moved (`aim.rs`, from t
   (aim), 4 (scope), 5 (lock-on) and 6 (fire) and throws them away in any other. 0.04 degrees a count, times the chosen speed's part
   of Normal ([player +0xbc + 4n]: 150, 225, 450, 900, 1350), times the scope's field of view / 45 (always 45 here).
 - **What turns.** Yaw: object +0xa4 through `GM_ObjBase::Set_TurnY` 0xf8d60, then `ERP_CalcMtx::Set_Translate` 0x17ac4 (Set_TurnY
-  leaves the matrix without its position). Pitch: handler +0x150 (0-65536), the pose set with
+  leaves the matrix without its place; that is +0x94, not +0x88: see "The camera during a shot"). Pitch: handler +0x150 (0-65536), the pose set with
   `GM_Ctrl_ObjScript::Set_BlendEntryAct` 0x112a54. Scope: its camera's +0 / +4 (up and down stop at 15984), and the body and
   its pitch with it: the game sets those two from the scope only in the scope state, so after a turn and a shot in the same step
   the view went back to the old direction for the whole recoil. The drawing camera, its mover and the
@@ -1176,11 +1176,18 @@ With the weapon raised the aim turns as far as the mouse moved (`aim.rs`, from t
   along a measured path (`START_HEIGHT`, `START_AHEAD`). Through the scope the shot takes the drawing camera's look direction (+0x28), turned in `step`.
   Units: the line's muzzle and start go with the object's position (+0x88); the weapon's place and the camera with its matrix
   (+0x34), 256 times bigger; the drawn matrices of interp.rs are the position / 256.
+- **The camera during a shot** (fixed 2026-12-22; the user: "when i am shooting enemies the camera wobbles weirdly"). Aiming, the camera
+  hangs on the weapon's own place. At a shot the game keeps the weapon's place less the body matrix's (player +0xe8) and hangs the camera on
+  the body's matrix until the shot is over (`_Set_AimingCamIsAction` 0x13bae8). A character's matrix is put at +0x94 (`GM_Obj_ChBase::Set_Transform`
+  0xef384): the position +0x88 less +0x3b4 (1000). The mouse aim put it back at +0x88 (as `Main_StaTurn` does), so in the steps the mouse moved
+  the body counted as 1000 higher: the camera's height went up or down by up to 3.9 drawn units (eye height 17.7) and back at every shot in
+  which the hand started or stopped. Angles and hits were right all along. Measured by script at 20, 40 and 60 fps with irregular hand moves
+  and with the first two weapons of the three characters: height swings of 7.5 before, 0.2-0.9 after (what the raised weapon itself does).
 - **Fast turns at 40 / 60 fps** (`interp.rs`). A turn over about 25 degrees in a step counts as a cut, and a blend of matrix values
   fails near half a turn. `aim.rs` reports the mouse's turn (`turned`): it is taken away before the cut test and the blend, for the
   camera and the player's body, and put back in part. A real cut still fails the test.
 - **Lock-on** (the option "Auto-aim function", on by default; state 5). It starts in the aim state (0x1487ec) when the laser ([player +4]) +0x10 says
-  "another character than before". `step` clears that flag while the mouse moves and for 10 steps after; moving during a lock-on ends it with
+  "another character than before". `step` clears that flag while the mouse has the aim (`MOUSE_AIMS`: from its first move until W A S D or the stick aims) and for 10 steps after its last move; moving during a lock-on ends it with
   `_Change_State(player, 2)`. Not changed: the laser check runs for every picture, so at 40 / 60 fps the in-between pictures clear
   the flag before the game's step reads it, and lock-on starts far less often than at 20 fps.
 - **The pointer.** `hold_pointer` uses SDL's relative mode (raw counts, no Windows acceleration, the pointer held at the window's centre
