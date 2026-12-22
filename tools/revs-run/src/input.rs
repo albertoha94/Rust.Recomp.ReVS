@@ -24,7 +24,7 @@
 //!   shown: the mouse or either stick moves it, and over a button it takes
 //!   the selection box there. A / Enter / Space press the selected button (on a
 //!   slide-to-confirm bar A slides it); B / Esc / Backspace press the back
-//!   button (or the dialog's Cancel); on the main menu they close the game;
+//!   button (or the dialog's Cancel); on the main menu they ask "Quit game?";
 //!   Select (View) / F1 press the help button ("?"); other buttons touch
 //!   fixed menu points.
 //!
@@ -338,6 +338,9 @@ enum Scripted {
     Click(f32, f32),
     /// The mouse moved to a landscape point (no button).
     Move(f32, f32),
+    /// The mouse moves there with the left button down (after a `Click`'s
+    /// press: a drag).
+    Drag(f32, f32),
     /// The mouse moved by these counts (right, down), as during play.
     MouseMove(f32, f32),
 }
@@ -375,7 +378,8 @@ static KEY_SCRIPT: Mutex<Vec<(u64, Scripted, bool)>> = Mutex::new(Vec::new());
 /// Controller (SDL names): `Pad:a`, `Pad:leftshoulder`, `Pad:dpup`, ...;
 /// `Axis:leftx=0.9`, `Axis:lefttrigger=1` (held at that value).
 /// `Click:X,Y`: a click on a menu at that landscape point; `Move:X,Y`: the
-/// mouse moves there (at F1). `MouseMove:DX,DY`: it moves by so many counts
+/// mouse moves there (at F1); `Drag:X,Y`: it moves there with the left button
+/// down (between a `Click`'s press and release). `MouseMove:DX,DY`: it moves by so many counts
 /// (right, down) in every frame from F1 to before F2. `R30-R32`: frames
 /// after the first results opened (after all the plain ones).
 pub fn parse_keys(args: &[String]) {
@@ -396,6 +400,7 @@ pub fn parse_keys(args: &[String]) {
             "Wheel Down" => Some(Scripted::Wheel(-1)),
             "Focus Lost" => Some(Scripted::FocusLost),
             _ if name.starts_with("Click:") => name[6..].split_once(',').and_then(|(x, y)| Some(Scripted::Click(x.parse().ok()?, y.parse().ok()?))),
+            _ if name.starts_with("Drag:") => name[5..].split_once(',').and_then(|(x, y)| Some(Scripted::Drag(x.parse().ok()?, y.parse().ok()?))),
             _ if name.starts_with("Move:") => name[5..].split_once(',').and_then(|(x, y)| Some(Scripted::Move(x.parse().ok()?, y.parse().ok()?))),
             _ if name.starts_with("Pad:") => Button::from_string(&name[4..].to_ascii_lowercase()).map(Scripted::Pad),
             _ if name.starts_with("Axis:") => name[5..].split_once('=').and_then(|(a, v)| {
@@ -661,19 +666,31 @@ fn pause_everyone() {
 
 /// The keys while the match is paused for everyone (pauseui.rs): returns the
 /// hints. The screen's change made every key and button held then stale.
+///
+/// "Quit game?" on the main menu (pauseui.rs `ask_quit`) too: there the main
+/// menu's box stays where it was (it is back on it after Cancel), and F1 /
+/// View and Start do nothing.
 fn paused(s: &mut State, now: f64, dt: f32) -> Vec<crate::actions::Act> {
     use crate::pauseui;
-    s.focus = None;
-    s.screen_sig.clear();
-    s.in_paged = false;
+    let quit = pauseui::quitting();
+    if !quit {
+        s.focus = None;
+        s.screen_sig.clear();
+        s.in_paged = false;
+    }
     s.pause_held = true;
     s.wheel = 0;
+    // An A that answers here is not the pointer's press on the screen under
+    // it afterwards (a pointer press before, on the title, left `a_follow`
+    // on: Enter on "Quit game?"'s Cancel also pressed Local Match).
+    (s.a_follow, s.a_at) = (false, None);
     let fresh = |s: &State, p: &[Button], k: &[K]| {
         p.iter().any(|b| s.pad.contains(b) && !s.stale_pad.contains(b)) || k.iter().any(|k| s.keys.contains(k) && !s.stale_keys.contains(k))
     };
-    let picture = fresh(s, &[Button::Back], &[K::F1]);
+    let picture = fresh(s, &[Button::Back], &[K::F1]) && !quit;
     let a = fresh(s, &[Button::A], &[K::Return, K::KpEnter, K::Space]);
-    let b = fresh(s, &[Button::B, Button::Start], &[K::Escape, K::Backspace]) || s.right_mouse && !s.right_stale;
+    let backs: &[Button] = if quit { &[Button::B] } else { &[Button::B, Button::Start] };
+    let b = fresh(s, backs, &[K::Escape, K::Backspace]) || s.right_mouse && !s.right_stale;
     let (picture, a, b) = (pressed(&mut s.controls_held, picture), pressed(&mut s.a_held, a), pressed(&mut s.b_held, b));
     let menu = pauseui::menu();
     if !menu {
@@ -797,7 +814,7 @@ fn b_target(btns: &[Btn]) -> Option<&Btn> {
 }
 
 /// The main menu (Online Match / Local Match / Single Player), with no
-/// dialog over it: there B closes the game instead of going back to the
+/// dialog over it: there B asks "Quit game?" instead of going back to the
 /// title screen.
 fn main_menu(btns: &[Btn]) -> bool {
     let has = |n: &str| btns.iter().any(|b| b.name == n && b.enabled);
@@ -1040,6 +1057,14 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let (x, y, click) = match k {
             Scripted::Click(x, y) => (x, y, true),
             Scripted::Move(x, y) => (x, y, false),
+            Scripted::Drag(x, y) => {
+                let due = script_due(f, frame);
+                if let Some(g) = h.gfx.as_ref().filter(|_| due && down) {
+                    let (px, py, w, ht) = g.window.picture();
+                    events.push(Input::Mouse(1, px + x / 480.0 * w, py + y / 320.0 * ht));
+                }
+                return !due;
+            }
             Scripted::MouseMove(x, y) => {
                 let due = script_due(f, frame);
                 if due {
@@ -1272,7 +1297,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 (Scripted::Wheel(n), true) => s.wheel += n,
                 (Scripted::Wheel(_), false) => {}
                 (Scripted::FocusLost, d) => s.unfocused = d,
-                (Scripted::Click(..) | Scripted::Move(..) | Scripted::MouseMove(..), _) => {} // (above, with the window's events)
+                (Scripted::Click(..) | Scripted::Move(..) | Scripted::Drag(..) | Scripted::MouseMove(..), _) => {} // (above, with the window's events)
                 (Scripted::Pad(b), true) => {
                     s.pad.insert(b);
                 }
@@ -1299,7 +1324,11 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let mut btns = lyt::buttons();
     fit_keys(&mut btns);
     // The pause for everyone: a menu of the port's over the match.
-    crate::pauseui::update(now);
+    if crate::pauseui::update(now) {
+        if let Some(g) = h.gfx.as_mut() {
+            g.window.quit = true;
+        }
+    }
     let covers = crate::pauseui::covers();
     if covers {
         btns.clear();
@@ -1635,7 +1664,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let closes = screen == Screen::Inventory
             && ((s.pad.contains(&Button::Y) && !s.stale_pad.contains(&Button::Y)) || (s.keys.contains(&K::Tab) && !s.stale_keys.contains(&K::Tab)));
         // The right mouse button goes back too, except on the main menu
-        // (where B / Esc close the game) and not while still held from the
+        // (where B / Esc ask "Quit game?") and not while still held from the
         // screen before (aiming in the match, the results after it).
         let right = s.right_mouse && !s.right_stale && !main_menu(&btns);
         // A focus-loss pause closes the inventory first.
@@ -1645,11 +1674,14 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             crate::matchscr::close_help();
         } else if bk && !s.b_held {
             s.b_at = b_target(&btns).map(|b| b.centre());
+            // The main menu: "Quit game?" (pauseui.rs), never closed at
+            // once. A split-screen child passes it on its walk: nothing.
             if main_menu(&btns) {
-                println!("B on the main menu: closing the game");
                 s.b_at = None;
-                if let Some(g) = h.gfx.as_mut() {
-                    g.window.quit = true;
+                if crate::split::child().is_some() {
+                    println!("B on the main menu: nothing (a split-screen child)");
+                } else {
+                    crate::pauseui::ask_quit();
                 }
             }
         }

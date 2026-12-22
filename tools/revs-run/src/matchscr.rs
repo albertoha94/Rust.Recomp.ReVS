@@ -985,6 +985,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
     }
     if crate::lyt::raw_buttons().iter().any(|b| b.name == "BtnOffline") {
         crate::textures::want_faces(h);
+        crate::textures::want_windows(h);
         forget_place();
     }
 }

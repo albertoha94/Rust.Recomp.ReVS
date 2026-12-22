@@ -3,6 +3,20 @@
 The user's decisions about how the port is played, with their dates. How it is built: `docs/DEVELOPMENT.md`. The keys
 themselves: the "Controls" table in `README.md` and the F1 / View picture in a match (`controls.rs`).
 
+## Quit question (2026-12-21)
+
+Asked for: "Quit question first" (from the design review, B9). The spec is `out/plans/quit-question.md`, the mock
+`out/mocks/quit-question/` (both approved the same day: "Approve both").
+
+| Question | Decision |
+|---|---|
+| What asks | B / Esc / Backspace on the main menu: "Quit game?". Before, they closed the game at once. |
+| What doesn't ask | The window's X, Alt+F4 and Cmd+Q close the game at once, as before, in a match too, also with the question open. |
+| Right click on the main menu | Still nothing (right click never quits). |
+| Where the box starts | On Cancel, the safe answer. Only Yes closes; no number of B presses can. |
+| Look | The port's own question (the split pause's "End the match for everyone?"): the Yes slide bar over Cancel, re-titled, over the main menu dimmed to 25 % (darker than the pause's half). |
+| Split-screen children | B on their main menu does nothing; they close only with player 1's game. |
+
 ## Mouse aim (2026-12-21)
 
 Asked for: "design the game so i can aim with the mouse too". "Too": the mouse is added. W A S D and the controller aim

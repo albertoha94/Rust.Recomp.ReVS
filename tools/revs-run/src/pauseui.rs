@@ -3,6 +3,10 @@
 //! (the person who paused, and player 1), "Paused by P2" (everybody else),
 //! player 1's question before ending the match, or the countdown.
 //!
+//! The same question, re-titled, asks "Quit game?" on the main menu
+//! (`ask_quit`; out/plans/quit-question.md): B / Esc there no longer closes
+//! the game at once.
+//!
 //! input.rs gives it the keys and the pointer while it is up (`covers`); the
 //! game's buttons under it can't be pressed.
 
@@ -30,6 +34,8 @@ const ASK: Word = [
     "\u{4e3a}\u{6240}\u{6709}\u{4eba}\u{7ed3}\u{675f}\u{5bf9}\u{6218}\u{ff1f}",
     "\u{70ba}\u{6240}\u{6709}\u{4eba}\u{7d50}\u{675f}\u{5c0d}\u{6230}\u{ff1f}",
 ];
+/// The main menu's question (`ask_quit`).
+const QUIT: Word = ["Quit game?", "Quitter le jeu ?", "\u{bf}Salir del juego?", "\u{9000}\u{51fa}\u{6e38}\u{620f}\u{ff1f}", "\u{9000}\u{51fa}\u{904a}\u{6232}\u{ff1f}"];
 const YES: Word = ["Yes", "Oui", "S\u{ed}", "\u{662f}", "\u{662f}"];
 /// (The screen's name is the game's "Local Match".)
 const RETURNING: Word = [
@@ -70,8 +76,37 @@ const KNOB_WAY: f32 = 186.0;
 enum Look {
     Menu { title: String, go: String, end: bool },
     Told(Vec<String>),
-    Ask,
+    Ask(Asks),
     Count(u32),
+}
+
+/// The Yes / Cancel question: player 1's "End the match for everyone?" in
+/// the pause, or "Quit game?" on the main menu.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Asks {
+    End,
+    Quit,
+}
+
+impl Asks {
+    fn text(self) -> &'static str {
+        pick(match self {
+            Asks::End => &ASK,
+            Asks::Quit => &QUIT,
+        })
+    }
+}
+
+/// What is under the window: over a match the dim of the pause (the match
+/// shows through), over the main menu the game's own dialogs' dim (25 %
+/// brightness, black: the menu's green plates would show between Yes and
+/// Cancel; out/mocks/quit-question/handoff.md).
+fn dim(look: &Look) -> [f32; 4] {
+    match look {
+        Look::Count(_) => [0.0, 0.01, 0.02, 0.22],
+        Look::Ask(Asks::Quit) => [0.0, 0.0, 0.0, 0.75],
+        _ => [0.0, 0.01, 0.02, 0.5],
+    }
 }
 
 struct State {
@@ -88,10 +123,25 @@ struct State {
     drag: Option<f32>,
     /// Yes by key: the knob goes over by itself from then on.
     yes_at: Option<f64>,
+    /// "Quit game?" is open (`ask_quit`), and was answered Yes: the game
+    /// closes (`update`'s answer).
+    quit: bool,
+    close: bool,
 }
 
-static STATE: Mutex<State> =
-    Mutex::new(State { look: None, last: None, alpha: 0.0, now: 0.0, at: 0, asking: false, knob: 0.0, drag: None, yes_at: None });
+static STATE: Mutex<State> = Mutex::new(State {
+    look: None,
+    last: None,
+    alpha: 0.0,
+    now: 0.0,
+    at: 0,
+    asking: false,
+    knob: 0.0,
+    drag: None,
+    yes_at: None,
+    quit: false,
+    close: false,
+});
 
 fn with_number(w: &Word, p: u32) -> String {
     pick(w).replace('#', &(p + 1).to_string())
@@ -110,7 +160,7 @@ fn look(me: u32, phase: Phase, lost: u8, left: f64, asking: bool) -> Option<Look
         Phase::Ending => Look::Told(vec![pick(&RETURNING).into()]),
         Phase::Count => Look::Count((left.ceil() as u32).clamp(1, 3)),
         Phase::Stopped { .. } if lost >> me & 1 != 0 => Look::Told(YOURS_GONE.iter().map(|w| pick(w).into()).collect()),
-        Phase::Stopped { .. } if me == 0 && asking => Look::Ask,
+        Phase::Stopped { .. } if me == 0 && asking => Look::Ask(Asks::End),
         Phase::Stopped { who } => {
             // (Also if a controller drops out in somebody's pause: going on is
             // without that player then.)
@@ -131,18 +181,24 @@ fn look(me: u32, phase: Phase, lost: u8, left: f64, asking: bool) -> Option<Look
     })
 }
 
-/// Each pass, before the keys.
-pub fn update(now: f64) {
+/// Each pass, before the keys. True: "Quit game?" was answered Yes, the
+/// game closes now.
+pub fn update(now: f64) -> bool {
     let seen = pause8::seen();
     let mut s = STATE.lock().unwrap();
     let dt = (now - s.now).clamp(0.0, 0.1);
     s.now = now;
-    let new = seen.and_then(|(me, phase, lost, left)| look(me, phase, lost, left, s.asking));
+    let paused = seen.and_then(|(me, phase, lost, left)| look(me, phase, lost, left, s.asking));
+    // (The pause is never on the main menu; if it ever were, it comes first.)
+    if paused.is_some() {
+        s.quit = false;
+    }
+    let new = paused.or(s.quit.then_some(Look::Ask(Asks::Quit)));
     let menu = |l: &Option<Look>| matches!(l, Some(Look::Menu { .. }));
-    if menu(&new) && !menu(&s.look) && !s.asking && !matches!(s.look, Some(Look::Ask)) {
+    if menu(&new) && !menu(&s.look) && !s.asking && !matches!(s.look, Some(Look::Ask(_))) {
         s.at = 0;
     }
-    if !matches!(new, Some(Look::Ask)) {
+    if !matches!(new, Some(Look::Ask(_))) {
         (s.asking, s.yes_at, s.drag, s.knob) = (false, None, None, 0.0);
     }
     if seen.is_some_and(|v| v.0 == 0) {
@@ -158,9 +214,14 @@ pub fn update(now: f64) {
     }
     s.look = new;
     let step = (dt / FADE) as f32;
+    let was = s.alpha;
     s.alpha = if s.look.is_some() { (s.alpha + step).min(1.0) } else { (s.alpha - step).max(0.0) };
-    // (The picture after "Returning..." is the lobby's: gone at once.)
-    if s.look.is_none() && seen.is_none() {
+    if s.quit && was < 1.0 && s.alpha >= 1.0 {
+        println!("quit question: faded in at {now:.3} s");
+    }
+    // (The picture after "Returning..." is the lobby's: gone at once. "Quit
+    // game?" fades out over the main menu.)
+    if s.look.is_none() && seen.is_none() && s.last != Some(Look::Ask(Asks::Quit)) {
         s.alpha = 0.0;
     }
     if let Some(t) = s.yes_at {
@@ -168,9 +229,42 @@ pub fn update(now: f64) {
     }
     if s.yes_at.is_some() && s.knob >= 1.0 {
         s.yes_at = None;
-        drop(s);
-        pause8::end();
+        if s.quit {
+            println!("quit question: knob across at {now:.3} s, closing the game");
+            s.close = true;
+        } else {
+            drop(s);
+            pause8::end();
+            return false;
+        }
     }
+    std::mem::take(&mut s.close)
+}
+
+/// B / Esc / Backspace on the main menu: "Quit game?", the box on Cancel
+/// (the user's safe-answer rule). Again while it fades out: back from where
+/// the fade is. False if something else is up.
+pub fn ask_quit() -> bool {
+    let mut s = STATE.lock().unwrap();
+    if s.quit || s.look.as_ref().is_some_and(|l| *l != Look::Ask(Asks::Quit)) {
+        return false;
+    }
+    (s.quit, s.at, s.yes_at, s.drag, s.knob, s.close) = (true, 1, None, None, 0.0, false);
+    if s.look.is_none() {
+        // (The first picture already has it, faded in from where it is.)
+        s.look = Some(Look::Ask(Asks::Quit));
+        s.last = s.look.clone();
+    }
+    let t = s.now;
+    drop(s);
+    crate::split::sound(CHOSE);
+    println!("quit question: open at {t:.3} s");
+    true
+}
+
+/// "Quit game?" is up (its keys are its own: no F1, Start does nothing).
+pub fn quitting() -> bool {
+    STATE.lock().unwrap().quit
 }
 
 /// `SND_VS_SE_SWITCH`, `SND_VS_SE_CAUTION`, `SND_VS_SE_KETTEI`.
@@ -185,13 +279,13 @@ pub fn covers() -> bool {
 
 /// The person has something to choose (a pointer, hints).
 pub fn menu() -> bool {
-    matches!(STATE.lock().unwrap().look, Some(Look::Menu { .. } | Look::Ask))
+    matches!(STATE.lock().unwrap().look, Some(Look::Menu { .. } | Look::Ask(_)))
 }
 
 fn places(l: &Option<Look>) -> Vec<R> {
     match l {
         Some(Look::Menu { end, .. }) => (0..2 + *end as usize).map(entry).collect(),
-        Some(Look::Ask) => vec![YES_BAR, CANCEL],
+        Some(Look::Ask(_)) => vec![YES_BAR, CANCEL],
         _ => Vec::new(),
     }
 }
@@ -242,8 +336,8 @@ pub fn choose() {
             (Some(Look::Menu { .. }), 0) => Does::GoOn,
             (Some(Look::Menu { .. }), 1) => Does::Controls,
             (Some(Look::Menu { .. }), _) => Does::Ask,
-            (Some(Look::Ask), 0) => Does::Yes,
-            (Some(Look::Ask), _) => Does::Cancel,
+            (Some(Look::Ask(_)), 0) => Does::Yes,
+            (Some(Look::Ask(_)), _) => Does::Cancel,
             // Not this person's to decide.
             (Some(Look::Told(_)), _) if matches!(pause8::seen(), Some((_, Phase::Stopped { .. }, ..))) => Does::GoOn,
             _ => return,
@@ -254,7 +348,7 @@ pub fn choose() {
 
 /// B / Esc / Backspace / right click / Menu.
 pub fn go_back() {
-    run(if matches!(STATE.lock().unwrap().look, Some(Look::Ask)) { Does::Cancel } else { Does::GoOn });
+    run(if matches!(STATE.lock().unwrap().look, Some(Look::Ask(_))) { Does::Cancel } else { Does::GoOn });
 }
 
 fn run(d: Does) {
@@ -266,6 +360,28 @@ fn run(d: Does) {
         }
         return;
     }
+    let mut s = STATE.lock().unwrap();
+    if s.quit {
+        // "Quit game?": once the knob slides only the window's X stops it.
+        if s.yes_at.is_some() || s.close {
+            return;
+        }
+        match d {
+            Does::Cancel => {
+                (s.quit, s.yes_at, s.knob) = (false, None, 0.0);
+                println!("quit question: cancel");
+            }
+            Does::Yes => {
+                s.yes_at = Some(s.now);
+                println!("quit question: yes at {:.3} s", s.now);
+            }
+            _ => return,
+        }
+        drop(s);
+        crate::split::sound(CHOSE);
+        return;
+    }
+    drop(s);
     if pause8::deaf() {
         return;
     }
@@ -287,7 +403,10 @@ fn run(d: Does) {
 /// taken to the right end, as on the game's questions.
 pub fn mouse(phase: u32, at: (f32, f32)) {
     let mut s = STATE.lock().unwrap();
-    if matches!(s.look, Some(Look::Ask)) {
+    if s.quit && (s.yes_at.is_some() || s.close) {
+        return;
+    }
+    if matches!(s.look, Some(Look::Ask(_))) {
         let way = |x: f32, from: f32| ((x - from) / KNOB_WAY).clamp(0.0, 1.0);
         match (phase, s.drag) {
             (0, _) if contains([YES_BAR[0], YES_BAR[1], KNOB + 2.0, YES_BAR[3]], at) => {
@@ -301,6 +420,13 @@ pub fn mouse(phase: u32, at: (f32, f32)) {
             (3, Some(_)) => {
                 let yes = s.knob > 0.9;
                 (s.drag, s.knob) = (None, if yes { 1.0 } else { 0.0 });
+                if yes && s.quit {
+                    println!("quit question: yes (dragged), closing the game");
+                    s.close = true;
+                    drop(s);
+                    crate::split::sound(CHOSE);
+                    return;
+                }
                 drop(s);
                 if yes && !pause8::deaf() {
                     crate::split::sound(CHOSE);
@@ -312,7 +438,7 @@ pub fn mouse(phase: u32, at: (f32, f32)) {
         }
     }
     let hit = places(&s.look).iter().position(|r| contains(*r, at));
-    if let Some(i) = hit.filter(|&i| phase == 0 && !(i == 0 && matches!(s.look, Some(Look::Ask)))) {
+    if let Some(i) = hit.filter(|&i| phase == 0 && !(i == 0 && matches!(s.look, Some(Look::Ask(_))))) {
         s.at = i;
         drop(s);
         choose();
@@ -339,8 +465,7 @@ const DIGITS: [(f32, f32); 3] = [(173.5, 9.5), (186.7, 15.3), (203.3, 14.0)];
 pub fn ui() -> Vec<Ui> {
     let s = STATE.lock().unwrap();
     let Some(look) = s.last.as_ref().filter(|_| s.alpha > 0.0) else { return Vec::new() };
-    let dim = if matches!(look, Look::Count(_)) { 0.22 } else { 0.5 };
-    let mut ui = vec![Ui::Rect([0.0, 0.0, 480.0, 320.0], [0.0, 0.01, 0.02, dim])];
+    let mut ui = vec![Ui::Rect([0.0, 0.0, 480.0, 320.0], dim(look))];
     let mut window = |[x, y, w, h]: R, a: f32| ui.extend(back(x, y, w, h, [1.0, 1.0, 1.0, a], [0.0; 3]));
     match look {
         Look::Menu { title, go, end } => {
@@ -360,9 +485,9 @@ pub fn ui() -> Vec<Ui> {
                 ui.push(line(t, (240.0, y), 250.0, if i == 0 { TITLE } else { WHITE }));
             }
         }
-        Look::Ask => {
+        Look::Ask(asks) => {
             window([99.0, 66.0, 282.0, 112.0], 0.93);
-            ui.push(line(pick(&ASK), (240.0, 122.0), 250.0, WHITE));
+            ui.push(line(asks.text(), (240.0, 122.0), 250.0, WHITE));
             ui.push(Ui::Rect(YES_BAR, [0.0, 0.0, 0.0, 0.8]));
             ui.push(pic(Sheet::Windows, [212.0, 191.0, 253.0, 28.0], [113.0, 191.5, 253.0, 28.0], [1.0, 1.0, 1.0, 0.9]));
             ui.push(line(pick(&YES), (240.0, 205.5), 100.0, WHITE));
@@ -388,7 +513,7 @@ pub fn hints() -> Vec<crate::actions::Act> {
     use crate::actions::Act;
     match STATE.lock().unwrap().look {
         Some(Look::Menu { .. }) => vec![Act::Select, Act::Continue],
-        Some(Look::Ask) => vec![Act::Select, Act::Back],
+        Some(Look::Ask(_)) => vec![Act::Select, Act::Back],
         _ => Vec::new(),
     }
 }
@@ -426,8 +551,63 @@ mod tests {
     }
 
     #[test]
+    fn the_quit_dim_is_darker_than_the_pauses() {
+        assert_eq!(dim(&Look::Ask(Asks::Quit)), [0.0, 0.0, 0.0, 0.75]);
+        assert_eq!(dim(&Look::Ask(Asks::End)), [0.0, 0.01, 0.02, 0.5]);
+        assert_eq!(dim(&Look::Menu { title: String::new(), go: String::new(), end: true })[3], 0.5);
+        assert_eq!(dim(&Look::Count(3))[3], 0.22);
+    }
+
+    /// "Quit game?" (the one test that uses the shared state): it opens on
+    /// Cancel, B cancels, only Yes closes, and nothing stops the knob.
+    #[test]
+    fn the_quit_question() {
+        let at = |t: f64| update(t);
+        assert!(!at(0.0));
+        assert!(ask_quit());
+        assert!(!ask_quit(), "a second open while it is up");
+        assert!(!at(0.1));
+        assert!(covers() && quitting() && menu());
+        assert_eq!(focus(), Some(CANCEL));
+        assert_eq!(hints(), vec![crate::actions::Act::Select, crate::actions::Act::Back]);
+        // Enter on Cancel: closed, and it fades out (not gone at once).
+        choose();
+        assert!(!quitting());
+        assert!(!at(0.12));
+        assert!(!covers());
+        assert!(!ui().is_empty(), "fading out");
+        // B again while it fades: back, from where the fade is.
+        assert!(ask_quit());
+        assert!(!at(0.13));
+        assert_eq!(focus(), Some(CANCEL));
+        go_back();
+        assert!(!quitting());
+        for i in 0..20 {
+            assert!(!at(0.14 + i as f64 * 0.02));
+        }
+        assert!(ui().is_empty(), "faded out");
+        // Up, Enter: the knob takes 0.25 s; B in between doesn't stop it.
+        assert!(ask_quit());
+        assert!(!at(1.0));
+        step(-1);
+        assert_eq!(focus(), Some(YES_BAR));
+        choose();
+        assert!(!at(1.1));
+        go_back();
+        step(1);
+        assert!(quitting());
+        assert_eq!(focus(), Some(YES_BAR));
+        assert!(!at(1.2));
+        assert!(at(1.26), "closes once the knob is across");
+        assert!(!at(1.27), "once");
+        // (Left as it was found.)
+        let mut s = STATE.lock().unwrap();
+        (s.quit, s.look, s.last, s.alpha, s.yes_at, s.knob) = (false, None, None, 0.0, None, 0.0);
+    }
+
+    #[test]
     fn words_are_there_in_every_language() {
-        for w in [&PAUSED, &BY, &GO_ON, &WITHOUT, &CONTROLS, &END, &ASK, &YES, &RETURNING, &PAD_GONE, &YOURS_GONE[0], &YOURS_GONE[1]] {
+        for w in [&PAUSED, &BY, &GO_ON, &WITHOUT, &CONTROLS, &END, &ASK, &QUIT, &YES, &RETURNING, &PAD_GONE, &YOURS_GONE[0], &YOURS_GONE[1]] {
             crate::lang::tests::check(w);
         }
     }

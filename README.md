@@ -63,7 +63,7 @@ it yet, please report what you find. ❌ Not available.
 | Main menu logo: drawn sharp, from the title screen's logo | ✅ Tested |
 | Slide-to-confirm bars pressed with A / Enter | ✅ Tested |
 | Button badges (menus and inventory, shown while the controller is in use) | ✅ Tested |
-| B / Esc on the main menu closes the game | ✅ Tested |
+| B / Esc / Backspace on the main menu asks "Quit game?" (the box starts on Cancel; Yes slides across and closes the game). The window's X, Alt+F4 and Cmd+Q still close at once | ✅ Tested (by script) |
 | Launcher settings: Screen (full screen / window), Frames per second (60 / 40 / 20), Picture sharpness (automatic / 1x / 2x / 4x) | ⚠️ Not tested yet in the launcher |
 
 ### Local Match (2-4 players)

@@ -516,6 +516,13 @@ fn main() {
     args.retain(|a| !a.starts_with("--tap=") && !a.starts_with("--hold="));
     // --key=F1-F2:NAME: hold a key (SDL name) from frame F1 to F2.
     input::parse_keys(&args);
+    // REVS_CHILD_KEYS="F1-F2:NAME F1-F2:NAME" (tests): the split-screen
+    // children's own scripted keys (player 1's --key stay player 1's).
+    if child.is_some() {
+        if let Ok(v) = std::env::var("REVS_CHILD_KEYS") {
+            input::parse_keys(&v.split_whitespace().map(|k| format!("--key={k}")).collect::<Vec<_>>());
+        }
+    }
     args.retain(|a| !a.starts_with("--key="));
     // --shots=F1,F2,...: also save these frames, as <screenshot stem>_F.bmp.
     let shots: Vec<u64> = args

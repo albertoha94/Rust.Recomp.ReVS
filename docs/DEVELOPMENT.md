@@ -710,7 +710,8 @@ off. To compare it with the AI files on the user's own dumps:
 AI file).
 
 Main menu and title (2026-11-21): B / Esc / Backspace on the main menu (Online Match / Local Match / Single Player,
-no dialog open) closes the game instead of going back to the title screen (`input.rs`). The title screen's bottom
+no dialog open) closes the game instead of going back to the title screen (`input.rs`). Since 2026-12-21 they ask
+"Quit game?" first (see "Quit question" below). The title screen's bottom
 line reads "(c) CAPCOM 2011 . Recomp by albertoha94": the port copies the game's own copyright line into an empty
 band of the title sheet, adds the credit text after it (`tools/revs-run/assets/title_credit.png`, made by
 `tools/make-title-credit.ps1`), and points that layout part at the longer line, centred (`textures.rs`, `lyt.rs`).
@@ -1193,6 +1194,36 @@ With the weapon raised the aim turns as far as the mouse moved (`aim.rs`, from t
   moving target, also players 3 and 4), rockets and grenades fly where aimed; the keyboard and a controller give the
   angles of 0.4.3. Not checked: a real mouse (speed, capture and release, second monitor).
 
+## Quit question (2026-12-21)
+
+B / Esc / Backspace on the main menu ask "Quit game?" instead of closing the game (spec `out/plans/quit-question.md`, mock
+`out/mocks/quit-question/`, the user's decisions in `docs/DESIGN-CONTROLS.md`).
+
+- **One question, two uses** (`pauseui.rs`): `Look::Ask(Asks)` is either the split pause's "End the match for everyone?"
+  (`Asks::End`) or "Quit game?" (`Asks::Quit`, opened by `ask_quit`). Same window, Yes slide bar, Cancel, keys, fades and
+  sounds; the dim is `dim()`: black 0.75 over the main menu (the game's own dialogs' 25 % brightness), 0.5 over a match as
+  before. `update` returns true once the Yes knob is across; input.rs then sets `window.quit` (exit code 0).
+- **Opening** (input.rs, the B branch): `main_menu()` with no help open, a new press only (`b_held`). A split-screen child
+  does nothing there (prints "B on the main menu: nothing (a split-screen child)"). Right click still does nothing on the
+  main menu.
+- **While it is up** `covers()` is true, so `paused()` takes the keys: Up / Down, Enter / Space / A, Esc / Backspace / B /
+  right click cancel. For this question F1 / View and Start do nothing, and the main menu's box and screen signature are
+  kept, so Cancel puts the box back where it was. Once the knob slides nothing but the window's X stops it. A new B while it
+  fades out opens it again from where the fade is.
+- **The window's X / Alt+F4 / Cmd+Q** (SDL quit) close at once as before, also with the question up and in a match.
+- **Two fixes found on the way:** (1) the window and the Yes bar's strip are on `Sheet::Windows` (2d_cmn_00), which the
+  game hasn't uploaded on the main menu, so they weren't drawn: `textures::want_windows` loads the port's own copy from
+  Acv_Tex.bin on the main menu (as `want_faces`), and `sheet()` falls back to it. (2) Enter / A on Cancel also pressed
+  Local Match a moment later: `a_follow` (A with no box: press at the pointer, and follow it) was still on since the title's
+  Return, and the still-held A pressed at the pointer once the question was gone. `paused()` now clears `a_follow` / `a_at`
+  (the pause for everyone too).
+- Log lines: `quit question: open at T s`, `faded in at`, `yes at`, `knob across at T s, closing the game`, `cancel`,
+  `yes (dragged), closing the game`.
+- Checked by script (2026-12-21, hidden, Windows): the spec's 14 checks; the fade (0.15 s) and the knob (0.25 s) are the
+  same at 20, 30 and 60 fps; the split pause's question works and looks as before. Esc / B don't leave the title screen at
+  all, so "leaving the title with Esc held" was checked as Esc pressed during the change to the main menu and held across
+  it. Not checked: a real controller, sounds, macOS (Cmd+Q) and the Deck (Steam > Exit game).
+
 ## 8 players (0.4.2)
 
 A match can have 2-8 players (the Players control on Training's setup, kept in `<home>/port_players.txt`;
@@ -1552,6 +1583,8 @@ above.
 | `--key=R30-R32:NAME`, `REVS_PADS=R30:N:EVENT` | times counted from the opening of the first results (a match's length differs from run to run); `--key` ones come after all plain ones |
 | `--key=F1-F2:Click:X,Y` | a left click on a menu at a landscape point, through the real events' path |
 | `--key=F1-F2:Move:X,Y` | the mouse moves to a landscape point at F1 (shows the menu pointer) |
+| `--key=F1-F2:Drag:X,Y` | at F1 the mouse moves there with the left button down (between a `Click`'s press and release: a drag, e.g. a slide bar's knob) |
+| `REVS_CHILD_KEYS="F1-F2:NAME ..."` | the split-screen children's own `--key` script (their frames); player 1's `--key` stay player 1's |
 | `--key=F1-F2:MouseMove:DX,DY` | the mouse moves by so many counts (right, down) in every frame from F1 to before F2, as during play (mouse aim) |
 | `REVS_AIMLOG=1` | at every player step: the state, the mouse's counts, yaw and pitch, the weapon line's and the camera's direction, the scope; each shot's line; lock-ons held off |
 | `REVS_CHAR=N[,N2...]` | autonav chooses your character before each match: Training's setup (`--gk-auto=single`) or the host's lobby (`--gk-auto=host`): your portrait, Next N times from the one shown, OK |

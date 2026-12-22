@@ -425,8 +425,17 @@ pub fn sheet(s: Sheet) -> Option<(u32, f32, f32)> {
             _ => None,
         };
     }
-    let tex = LIVE.lock().unwrap().iter().rev().find(|l| l.0 == s)?.1;
     let size = SHEETS.iter().find(|e| e.0 == s)?.2;
+    let live = LIVE.lock().unwrap().iter().rev().find(|l| l.0 == s).map(|l| l.1);
+    let tex = match live {
+        Some(tex) => tex,
+        // (The game's own first, when it is there: the same picture.)
+        None if s == Sheet::Windows => match *WINDOWS.lock().unwrap() {
+            Faces::Ready(tex) => tex,
+            _ => return None,
+        },
+        None => return None,
+    };
     Some((tex, size.0, size.1))
 }
 
@@ -439,21 +448,37 @@ enum Faces {
     Failed,
 }
 static FACES: Mutex<Faces> = Mutex::new(Faces::No);
+/// The port's copy of the windows sheet (`2d_cmn_00`): the game uploads it on
+/// some screens only, not on the main menu, where "Quit game?" (pauseui.rs)
+/// is drawn with it.
+static WINDOWS: Mutex<Faces> = Mutex::new(Faces::No);
 
 /// Loads the port's copy of the character select sheet (2d_mychara_00.mct in
 /// the game's Acv_Tex.bin; with the same replacement or enlarging as the
 /// game's upload gets), from the main menu on; later passes upload it.
 pub fn want_faces(h: &mut crate::Host) {
-    let mut f = FACES.lock().unwrap();
+    want_own(h, &FACES, "2d_mychara_00.mct", "the character select sheet");
+}
+
+/// Loads the port's copy of the windows sheet (`2d_cmn_00.mct`), as
+/// `want_faces` (the main menu on).
+pub fn want_windows(h: &mut crate::Host) {
+    want_own(h, &WINDOWS, "2d_cmn_00.mct", "the windows' sheet");
+}
+
+/// A sheet of the game's, read from Acv_Tex.bin by the port (`file`), loaded
+/// into `own` over the next passes.
+fn want_own(h: &mut crate::Host, own: &Mutex<Faces>, file: &str, what: &str) {
+    let mut f = own.lock().unwrap();
     match &*f {
         Faces::No => {
             let Some(d) = h.fs.bundle_file("Acv_Tex.bin") else {
-                println!("textures: no Acv_Tex.bin for the faces");
+                println!("textures: no Acv_Tex.bin for {what}");
                 *f = Faces::Failed;
                 return;
             };
-            let Some((fmt, w, ht, data)) = crate::mcts::flat_file(&d, "2d_mychara_00.mct") else {
-                println!("textures: no character select sheet in Acv_Tex.bin");
+            let Some((fmt, w, ht, data)) = crate::mcts::flat_file(&d, file) else {
+                println!("textures: no {file} in Acv_Tex.bin");
                 *f = Faces::Failed;
                 return;
             };
@@ -480,7 +505,7 @@ pub fn want_faces(h: &mut crate::Host) {
                 Err(_) => None,
             };
             let (Some((w, ht, px)), Some(g)) = (got, h.gfx.as_mut()) else {
-                println!("textures: the character select sheet couldn't be read");
+                println!("textures: {what} couldn't be read");
                 *f = Faces::Failed;
                 return;
             };
@@ -495,7 +520,7 @@ pub fn want_faces(h: &mut crate::Host) {
                 upload_big(&mut *g, w, ht, &px);
                 gl21::PixelStorei(gl21::UNPACK_ALIGNMENT, align);
                 gl21::BindTexture(gl21::TEXTURE_2D, bound as u32);
-                println!("textures: the faces' sheet, {w} x {ht}");
+                println!("textures: {what} (the port's copy), {w} x {ht}");
                 *f = Faces::Ready(tex);
             }
         }
