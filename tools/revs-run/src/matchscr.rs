@@ -975,6 +975,14 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
             for f in ENTER_COMS {
                 crate::guest_call(c, f, &[this]);
             }
+            // The match's own count of players is set only when the session is
+            // made (`ConnectTraining`, as the screen opens). Lowered after
+            // that, it stayed above the characters on the stage, and
+            // `GM_CtrlMain::_CheckPCObjects` then stops every character of
+            // the match at each step (T pose; the clock and the HUD go on).
+            if let Some(net) = protocol(c) {
+                crate::guest_call(c, crate::split::SET_GAME_PLAYERS, &[net, crate::eight::players()]);
+            }
         }
     }
     if guest() {

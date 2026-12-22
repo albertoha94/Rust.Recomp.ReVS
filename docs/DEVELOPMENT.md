@@ -1296,7 +1296,13 @@ Matches with 4 players behave as before.
   the `Players` patch) and `updateState` (0x198854, COM 1-3 again with their right characters), as its `OnInit` does.
   Until 2026-12-21 only `updateState` was called: with the number raised past the one the screen had opened with (4 -> 8),
   the new players 5-8 had no record, so the match had their score rows but not them, and loaded Chris for each; the next
-  time the screen opened they were there. What is
+  time the screen opened they were there.
+  Then `SetGamePlayers` (0x75d8c) with the new number: the match's own count of players (`GetGamePlayers`) is otherwise
+  set only when Local Match is entered (`ConnectTraining`, 0xac1b8). Until 2026-12-21 a number lowered after that (or 8
+  switched to Team) left it above the characters on the stage, and `GM_CtrlMain::_CheckPCObjects` (0x15131c), which
+  wants every player's character at each step, stopped all of them: T pose, no controls, while the clock, the HUD and
+  the inventory went on. In a log, `0 animation frames blended` is the mark of such a match. Raised, the count
+  stayed too low (a mine looks only at that many players). What is
   made once (the network handlers, the label and rank pictures) is therefore always made for 8. The game uploads its
   label sheet when it first draws from it: its list is drawn once with the colour mask off. The faces are the port's
   own copy of `2d_mychara_00.mct` (textures.rs `want_faces`), loaded on the main menu. Local Match bots get
