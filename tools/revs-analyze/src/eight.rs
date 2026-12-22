@@ -217,7 +217,7 @@ const OB_B2: u32 = OBJBOX_B2 - 0x2c2;
 const OBJBOX_ACCESS: &[(u32, u32)] = &[
     (0x78be0, OB_W1), (0x78de4, OB_W1), (0x79b24, OB_W1), (0x79be8, OB_W1),
     (0xe9dc4, OB_W1), (0xe9e30, OB_W1), (0xeb5c4, OB_W1), (0xeb9bc, OB_W1),
-    (0xed0ec, OB_B1), (0xed128, OB_W1), (0xef800, OB_W1), (0xf08e0, OB_B1),
+    (0xecbd4, OB_W1 + 4 * BOX_SHIFT), (0xed0ec, OB_B1), (0xed128, OB_W1), (0xef800, OB_W1), (0xf08e0, OB_B1),
     (0xf08f8, OB_W1), (0xf2fbc, OB_W1), (0xf34a4, OB_W1), (0xf44d4, OB_W1),
     (0xf4a40, OB_W1), (0xf93fc, OB_B1), (0xf940c, OB_W1), (0xf9498, OB_B1),
     (0xf94a8, OB_W1), (0xf95a4, OB_B1), (0xf95b4, OB_W1), (0xf9628, OB_B1),
@@ -367,6 +367,10 @@ const BOX_RANGES: &[(u32, u32)] = &[
     (0xfe180, 0x24), (0xfe730, 0x24), (0xfedbc, 0x24), (0xff228, 0x24),
     // A bullet's hit box (+0x148) - 36 <= 10: another bullet (GM_Hdl_BullBase::_Main_Move_Shot).
     (0xfc7e8, 0x24),
+    // A grenade's hit box == 7, the stage: only then the game looks at the ground's slope (through the stage's
+    // object: 0xecbd4 in OBJBOX_ACCESS), and only on a floor does the grenade lose speed
+    // (GM_Obj_Bullet::_MainMove_Gren). Unmoved it slid on at full speed.
+    (0xecba8, 7),
     // Fixtures box - 8 through other registers: GM_CtrlSub_MvtHandler::_Check_Cond_Trg_Floor
     // ((box - 8) < 28: a fixture), FieldAct_ComNormal::_Main_Task_DoorQuickOpen, _DoorOpen,
     // _LadderDown (handler index).

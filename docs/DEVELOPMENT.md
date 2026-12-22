@@ -1241,7 +1241,7 @@ Matches with 4 players behave as before.
 
 ### How it works
 
-- **Code patches** (`tools/revs-analyze/src/patches.rs`, list in `eight.rs` `patches()`): 924, always applied,
+- **Code patches** (`tools/revs-analyze/src/patches.rs`, list in `eight.rs` `patches()`): 926, always applied,
   whatever the player count. Each changes one instruction's C line and must match exactly once, or `recompile`
   stops. Kinds: `Const` (a constant: offset, size, bound), `Ea` (a number added to the address an instruction reads
   or writes), `At` (the runner's `rc_at` is called before the instruction and may change registers), `Field` (a
@@ -1285,6 +1285,12 @@ Matches with 4 players behave as before.
   `OwnerToPeer` 0xec920): player 5's were nobody's, 6-8's players 1-3's; eight.rs answers for 5-8. A blast is sent
   as the window's own player with its owner + 1 in 3 bits (player 8's lost): the owner is noted at `Set_RangeDamage`
   (msg8.rs `blast_owner`) and used where the Damage it answers with is read; between windows it is the tag's third byte.
+- **Grenades on the floor** (fixed 2026-12-22; the user: "when it reaches the floor it seems to keep on sliding"). A grenade that
+  touches something asks whether it is the stage (box 7, now 11: `_MainMove_Gren` 0xecba8) and then takes the ground's slope from the
+  stage's object (box 7's place in the ObjBox table, read directly: 0xecbd4); on a floor the handler (`_Main_Move_Gren` 0xfb9dc) divides its speed by 1.5 every step. Both were missed when the boxes moved (with only
+  the compare right, the slope read is garbage: it slides on all the same, and a flash grenade no longer goes off on contact), so since 0.4 every grenade slid on at 800 a step until it blew up, with any number of players. Found by a sweep of all
+  compares of a hit box (+0x148) and all direct reads of the ObjBox tables: in `GM_Obj_ChBase::_Main_Move` two more are unmoved (0xef748 == 7 the stage, 0xef770 <= 6 a
+  character), not changed yet.
 - **Hits between a guest and the host's bots** (Local Match, split-screen): a guest sends its Attack or Damage for a
   computer player inside a `BioVS_PrtAiData` (type 2: the player in a whole byte, the length, then the message, whose
   own players still have 2 bits). The tag tells about the message inside (msg8.rs `inside`); before, a guest's hits
