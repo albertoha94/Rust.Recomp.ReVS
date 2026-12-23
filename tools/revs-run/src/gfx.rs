@@ -32,6 +32,21 @@ pub fn render_scale() -> i32 {
     RENDER_SCALE.get().copied().unwrap_or(1)
 }
 
+/// The depth buffer made when the game asks for `asked`. It asks for 16 bits,
+/// with its near plane at 1 and the far one at 2000: far away that is steps of
+/// a few units, and what lies close to a wall (the castle's windows) shows
+/// through it in stripes that move with the camera. 24 bits have none left:
+/// the same picture as 32 bits float, pixel for pixel, on all stages.
+pub fn depth_format(asked: u32) -> u32 {
+    const DEPTH_COMPONENT16: u32 = 0x81a5;
+    const DEPTH_COMPONENT24: u32 = 0x81a6;
+    if asked == DEPTH_COMPONENT16 {
+        DEPTH_COMPONENT24
+    } else {
+        asked
+    }
+}
+
 /// Enough scale for a full-screen picture on a `w` x `h` desktop: its 3:2
 /// picture height over the game's 320, rounded up (1080p: 4, 1440p: 5,
 /// 4K: 7), at most 8.
@@ -1597,7 +1612,7 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
                 0
             }
             "glRenderbufferStorageOES" => {
-                g.RenderbufferStorageOES(a[0], a[1], int(2) * render_scale(), int(3) * render_scale());
+                g.RenderbufferStorageOES(a[0], depth_format(a[1]), int(2) * render_scale(), int(3) * render_scale());
                 0
             }
             "glFramebufferRenderbufferOES" => {
@@ -1701,6 +1716,16 @@ fn log_draw(base: *mut u8, count: u32, ty: u32, idx: u32, idx_in_buffer: bool, m
 
 #[cfg(test)]
 mod tests {
+    /// Only the 16-bit depth buffer changes; colour buffers stay as asked.
+    #[test]
+    fn depth_buffer_has_24_bits() {
+        use super::depth_format;
+        assert_eq!(depth_format(0x81a5), 0x81a6);
+        for other in [0x81a6, 0x8058, 0x8056, 0x8d62] {
+            assert_eq!(depth_format(other), other);
+        }
+    }
+
     #[test]
     fn overlay_goes_with_its_screen() {
         use super::Overlay;

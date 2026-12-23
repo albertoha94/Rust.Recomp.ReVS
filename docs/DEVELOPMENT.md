@@ -1155,6 +1155,18 @@ ex 0x110; in both the window is (0,-1)-(1920,1080) and its client area the whole
 edges drawn); Alt+Enter gives the framed 960 x 640 window back and full screen again the same style. Whether Snipping
 Tool, Game Bar and OBS now show over it was not tried here (no visible runs): the user tries it.
 
+## Far windows with moving stripes: 24-bit depth (2026-12-22)
+
+The user: "when I aim at the far windows of the castle, they seem to jitter". The dark "planks" over them were stripes of the wall:
+the game asks for a 16-bit depth buffer (`CreateEGLHandle` 0x284ec, 0x81a5) with near 1 and far 2000 (`GM_CtrlMain_Camera::Set_Start`
+0x118b70), draws with `GL_LEQUAL` and never uses a polygon offset. `gfx.rs` `depth_format` makes it 24 bits, for every stage, menu, split-screen
+part and render scale (the same cause and fix as RE4's church windows). The game's data is fine: with 24 bits nothing is left to fight.
+The iPhone's PowerVR chip works depth out per tile more finely than the buffer asked for, which would hide it there (not checked on a device).
+
+Checked on one frozen moment with a scripted camera, the depth buffer switched between the pictures (temporary code): 192 views
+on the 3 stages, 26 with stripes at 16 bits (15 in the castle), and 24 bits equal to 32 bits float in every pixel. The stripes
+don't depend on the render scale (1, 2, 4, 8) or on the blending between steps.
+
 ## Pickups fill your stacks (2026-12-22)
 
 The user: with a full stack and one with room, another grenade "creates another 'new' grenade item, it should instead add up". The
