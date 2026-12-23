@@ -1485,6 +1485,14 @@ Matches with 4 players behave as before.
   records' team bytes in `LocalConnect::StartGame` / `Frame`; players 2-4's through a loop the first patch list had
   missed (found by a free-for-all watch run): their bytes went to the old records, so COMs kept `EntryAI`'s 2 and 3
   and team B's total stayed 0 (fixed in 0.4, 5 `Ea` sites).
+- **The partner's panel** (team battle, under the team scores: name, weapon in hand, ammo, health mark) read three
+  fields at the records' old place (`SLYT_PlayerBoard::Init` 0x4a0ac, `_UpdateTeamMateStatus` 0x4a1b8 / 0x4a298), all 0
+  there: "Chris", the ammo case and 000 for every partner, person or COM (0.4.2; the user, 2026-12-22). `PARTNER_PANEL`.
+  COMs carry a case of their own and tell it as people do (`Equipment` 0x21 at each weapon, `NumOfBullet` 0x22 at each
+  shot and reload), so the panel shows their real rounds in the gun. A static sweep of the game code for reads of the
+  records' old place (registers followed as linear forms; it finds 284 of the 293 known sites again) found no other but the
+  online matchmaking's (`BioVS_Matching` 0x1a1834, 0x1a1884, 0x1a2xxx, 0x1a5xxx, 0x1a6xxx, `BioVS_NetworkCustom::IsOK` 0xe6fa0), which
+  no port screen is known to reach (read, not run): left alone.
 - **Languages** (`REVS_LANG` 0-1 English, 2 French, 3 Spanish, 4-5 Chinese). For COM 4+ the game reads text
   0x156 + i past its 3 COM names and copies it into a 0x40-byte stack buffer before `EntryAI`; Spanish's long texts
   there smashed the stack (Training with 8 players stopped). `com_text_id` (at `Get_Game`'s entry) has them read

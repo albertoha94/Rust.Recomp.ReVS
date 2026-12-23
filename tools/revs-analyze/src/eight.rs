@@ -172,7 +172,15 @@ const ACCESS: &[(u32, u32)] = &[
     // (Local Match), `BioVS_NetworkCustom::doWaitEntry` (2) and `StartGame`.
     // Missed, they went to the old records and the COMs kept `EntryAI`'s 2, 3.
     (0xaaba4, REC), (0xabebc, REC), (0xe7760, REC), (0xe7830, REC), (0xe7f98, REC),
+    // Team battle only too: the partner's panel under the team scores (PARTNER_PANEL).
+    (PARTNER_PANEL[0], REC), (PARTNER_PANEL[1], REC), (PARTNER_PANEL[2], REC),
 ];
+
+/// The partner's panel reads the partner's record: the character (its name) in
+/// `SLYT_PlayerBoard::Init`, the weapon in hand and its ammo in
+/// `_UpdateTeamMateStatus`. Missed in 0.4.2, it read the old records, all 0:
+/// "Chris", the ammo case, 000.
+const PARTNER_PANEL: [u32; 3] = [0x4a0ac, 0x4a1b8, 0x4a298];
 
 /// `_BioVS_ProtocolBase`'s network entries (+0x14, 0x38 each) already have
 /// room for 8 (its constructor clears 0x1c0 bytes, `GetNumOfEntries` counts
@@ -620,4 +628,24 @@ pub fn patches() -> Vec<crate::patches::Patch> {
         v.extend(reads.iter().flat_map(|r| r.iter()).map(|&at| Patch::Field { at, wide: true }));
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::patches::Patch;
+
+    /// Everything the partner's panel shows comes from the moved records, and
+    /// no instruction is moved twice.
+    #[test]
+    fn partner_panel_reads_the_moved_records() {
+        let list = patches();
+        for at in PARTNER_PANEL {
+            let adds: Vec<u32> = list.iter().filter_map(|p| if let Patch::Ea { at: a, add } = *p { (a == at).then_some(add) } else { None }).collect();
+            assert_eq!(adds, [RECORDS - RECORDS_OLD], "{at:#x}");
+        }
+        let mut sites: Vec<u32> = ACCESS.iter().map(|a| a.0).collect();
+        sites.sort();
+        assert!(sites.windows(2).all(|w| w[0] != w[1]));
+    }
 }
