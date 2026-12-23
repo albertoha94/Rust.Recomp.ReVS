@@ -19,14 +19,27 @@ A release must never hold game code, so the runner is split in two:
   bundled `revs-analyze` (functions for the game and the three libraries, `recompile`), rewrites `images.json` with
   paths relative to `--out` (the runner resolves relative paths against the build folder), compiles the C with the
   bundled clang (`-O2 -ffp-contract=off -DRC_NATIVE -DRC_DLL`, 8 at a time) and links `rc_game.dll`. It prints
-  `progress <0..1> <text>` lines for RecompLauncher and logs to `<out>/prepare.log`. Without `--ipa` it reuses the
-  kept `game.ipa`. It writes `rc_game.version` next to the DLL; run again by the same release with the same `.ipa`,
+  `progress <0..1> <text>` lines for RecompLauncher and logs to `<out>/prepare.log`. Without `--ipa` it
+  finds the file itself (below). It writes `rc_game.version` next to the DLL; run again by the same release with the same `.ipa`,
   it keeps the DLL and only does the images. Last, it runs `revs-run <out> --prepare-textures` (`src/esrgan.rs`):
   every 2D and 3D image from the `.ipa` to `textures/dump` (`mcts.rs`), the ones in `tools/textures.txt` 4x with
   the bundled Real-ESRGAN into `textures/load` (the models and names of `tools/upscale-textures.ps1`; small ones
   first; no console window), `textures/upscaled.txt` written, `dump` deleted. The manifest's `prepare.done` lists
   `upscaled.txt`, so RecompLauncher runs setup again until it exists. If Real-ESRGAN fails on the first image (no
   Vulkan), the marker says `real-esrgan: off` and the built-in upscaler does the 2D images at run time.
+- **Setup by hand (issue #2):** `revs-prepare` without `--ipa` picks the `.ipa` in `src/find.rs`: a file given as a
+  plain argument (Windows passes a dropped file so), else the kept `game.ipa`, else the first `*.ipa` in `--out` or
+  next to the program that passes `ipa::check_game`. This happens before anything of an earlier setup is removed. A
+  kept `game.ipa` that fails the check stops setup, with a message: it may be the player's own file, so it is only
+  replaced when a file is given with `--ipa` or dropped. The copy is made as `game.ipa.tmp` and renamed, so a copy cut
+  short never looks finished. `revs-run` without a folder uses `game` next to it if setup made the game there
+  (`main.rs` `default_folder`; `dll` builds only), else `build` as before.
+- **Double-clicked programs** (`revs-analyze/src/console.rs` `hold_window`): both wait for Enter before the window
+  closes (setup always, `revs-run` when it can't start), only without any `--option`, with input, output and errors all
+  on a real terminal, and when that window is theirs alone (Windows: the only process on a console that isn't hidden;
+  Linux: leader of the terminal's session, not over SSH; macOS: never, Terminal keeps its window). A launcher must
+  therefore go on passing at least one `--option`. On Linux a double-click may give no terminal at all: the message is
+  then only in `game/prepare.log`.
 - `tools/release/trim-llvm-mingw.py` cuts llvm-mingw down to clang, lld and the 17 headers / 13 libraries a probe
   build of the runtime uses (133 MB, 50 MB zipped). `tools/release/package.py --realesrgan=<folder>` copies
   `realesrgan-ncnn-vulkan.exe`, `vcomp140.dll` and the two models setup uses (`x4plus`, `x4plus-anime`; checked by

@@ -415,9 +415,19 @@ fn unknown_args(args: &[String]) -> Vec<&String> {
     args.iter().skip(1).filter(option).chain(args.iter().skip(1).filter(|a| !option(a)).skip(1)).collect()
 }
 
+/// The folder used when none is given: `game` next to the program if setup
+/// (revs-prepare) made the game there, else `build` (developer use).
+/// `library`: the file setup makes; None in developer builds, which have the
+/// game linked in.
+fn default_folder(exe_dir: Option<&Path>, library: Option<&str>) -> PathBuf {
+    let set_up = |g: &PathBuf| library.is_some_and(|l| g.join(l).is_file()) && g.join("recomp/images.json").is_file();
+    exe_dir.map(|d| d.join("game")).filter(set_up).unwrap_or_else(|| PathBuf::from("build"))
+}
+
 fn main() {
     crash::install();
     let mut args: Vec<String> = std::env::args().collect();
+    let all_args: Vec<String> = args[1..].to_vec();
     let strict = args.iter().any(|a| a == "--strict");
     args.retain(|a| a != "--strict");
     // --watchdog=N: after N seconds, say what the last OS call was and stop
@@ -601,7 +611,15 @@ fn main() {
         println!("unknown option, ignored: {a:?}");
     }
     args.retain(|a| !a.trim_start().starts_with("--"));
-    let build = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("build"));
+    let folder_given = args.get(1).map(PathBuf::from);
+    if let Some(f) = folder_given.as_ref().filter(|f| f.is_file()) {
+        // Such as the .ipa dropped on this program instead of on the setup.
+        eprintln!("{} is a file, not the folder the setup makes. For your copy of the game (.ipa), start revs-prepare: it sets the game up.", f.display());
+        revs_analyze::console::hold_window(&all_args);
+        std::process::exit(1);
+    }
+    let exe = std::env::current_exe().ok();
+    let build = folder_given.clone().unwrap_or_else(|| default_folder(exe.as_deref().and_then(Path::parent), game::LIBRARY));
     // A relative build folder that isn't in the current folder: look next to
     // the project this exe was built in (target/release/ -> ../../).
     let build = if build.is_relative() && !build.join("recomp/images.json").exists() {
@@ -616,7 +634,12 @@ fn main() {
     textures::init(&build, dump_textures, upscale);
     esrgan::init(&build);
     if let Err(e) = game::load(&build) {
+        if folder_given.is_none() {
+            eprintln!("The game isn't ready to play. Start revs-prepare first: it sets the game up from your own copy (.ipa).");
+            eprintln!("It takes a few minutes. Then start revs-run again.\n");
+        }
         eprintln!("{e}");
+        revs_analyze::console::hold_window(&all_args);
         std::process::exit(1);
     }
     // Hooks and REVS_TRACE_FN marks go into the game's coverage table (needs the game loaded).
@@ -1345,6 +1368,22 @@ mod tests {
         assert!(super::unknown_args(&args(&["revs-run", "build"])).is_empty());
         assert!(super::unknown_args(&args(&["revs-run"])).is_empty());
         assert_eq!(super::unknown_args(&args(&["revs-run", "--playres=8", "build", "extra"])).len(), 2);
+    }
+
+    #[test]
+    fn folder_without_an_argument() {
+        let d = std::env::temp_dir().join(format!("revs-run-folder-{}", std::process::id()));
+        let game = d.join("game");
+        std::fs::create_dir_all(game.join("recomp")).unwrap();
+        let pick = |lib| super::default_folder(Some(&d), lib);
+        let build = std::path::PathBuf::from("build");
+        std::fs::write(game.join("recomp/images.json"), "[]").unwrap();
+        assert_eq!(pick(Some("rc_game.dll")), build, "setup not finished");
+        std::fs::write(game.join("rc_game.dll"), "").unwrap();
+        assert_eq!(pick(Some("rc_game.dll")), game);
+        assert_eq!(pick(None), build, "developer build");
+        assert_eq!(super::default_folder(None, Some("rc_game.dll")), build);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// The launcher's settings (A5): each one's first choice starts the game

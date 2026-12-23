@@ -99,12 +99,16 @@ version (such as 1.10.20) or isn't the unedited game.
 
 - **RecompLauncher:** install the game, pick your `.ipa` when it asks, let setup finish, then Play. Saves go in the
   launcher's data folder.
-- **By hand:** unzip the release, then run:
+- **By hand:**
+  1. Unzip the whole release into a folder of its own.
+  2. Put your `.ipa` in that folder, next to `revs-prepare.exe` (or in a folder called `game` there). Any name will do,
+     as long as it ends in `.ipa`.
+  3. Double-click `revs-prepare.exe` and wait until it says "set up" (a few minutes). Dropping the `.ipa` onto
+     `revs-prepare.exe` works too. If something is missing, the window says what to do.
+  4. Double-click `revs-run.exe` to play. Saves go in `game/home`.
 
-  ```
-  revs-prepare.exe --ipa=<your .ipa>
-  revs-run.exe game
-  ```
+  After updating (unzip the new release over the old one), start `revs-prepare.exe` again; it needs no `.ipa` then. From
+  a command line: `revs-prepare.exe --ipa=<your .ipa>`, then `revs-run.exe`, with the options below if you want any.
 
   `revs-prepare` makes the `game` folder: a copy of your `.ipa`, maps, `rc_game.dll` (the recompiled game) and
   `textures/load` (the upscaled images; `textures/upscaled.txt` says setup finished them). It's yours only: never
@@ -152,7 +156,7 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 | `--gk-peer=HOST` | Local Match: also announce the session to HOST, another computer. Only useful up to v0.2.2: no port window can join a session from another computer now |
 | `--split=N` | split-screen with N players (2-4) straight away, past the Local Match screen (for tests) |
 | `--import-save=<folder>` | copy a touchHLE save (`jp.co.capcom.biovsus` or its `Documents`) into the port, then start |
-| `--home=DIR` | save folder (default `build/home`) |
+| `--home=DIR` | save folder (default: `home` in the game's folder: `game/home` for a release, `build/home` for a build of your own) |
 | `--upscale=off` | draw the game's 2D images as they are (no built-in enlargement) |
 | `--colors=P1:Red,P3:Teal` | these players always wear these colours (for tests) |
 | `--dump-textures` | save the game's 2D images to `build/textures/dump` |

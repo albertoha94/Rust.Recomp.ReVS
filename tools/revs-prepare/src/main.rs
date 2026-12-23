@@ -2,7 +2,11 @@
 //! the game on the player's PC from their own .ipa. A release holds no game
 //! code; this makes it, and it never leaves that PC.
 //!
-//!   revs-prepare --ipa=<game.ipa> [--out=<folder>] [--jobs=N] [--cc=<compiler>]
+//!   revs-prepare [--ipa=<game.ipa>] [--out=<folder>] [--jobs=N] [--cc=<compiler>]
+//!   revs-prepare <game.ipa>      (a file dropped on the program: the same as --ipa)
+//!
+//! Without either (find.rs): the copy kept in --out, else the first .ipa in
+//! --out or next to this exe that is the supported game, whatever its name.
 //!
 //! Next to this exe, the release has revs-analyze(.exe), dylibs/ (touchHLE's
 //! open-source ARM libraries), runtime/ (rc_runtime.c, rc_cpu.h) and, on
@@ -15,11 +19,13 @@
 //!   textures/load/           the game's images upscaled with Real-ESRGAN (realesrgan/ next to
 //!                            this exe), by `revs-run --prepare-textures`
 //!   textures/upscaled.txt    written last: setup is finished when it exists
-//! The generated C and object files are deleted at the end. Without --ipa, the
-//! copy kept in --out is used (a new release can rebuild without the .ipa).
+//! The generated C and object files are deleted at the end.
 //!
 //! Progress goes to stdout as `progress <0..1> <text>` lines (the launcher shows
 //! them); everything else also goes to <out>/prepare.log. Exit code 0 = done.
+//! Double-clicked, it waits for Enter at the end (revs_analyze::console).
+
+mod find;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -59,9 +65,17 @@ fn progress(f: f64, text: &str) {
 }
 
 fn main() {
-    if let Err(e) = run() {
+    // Not `args()`: that stops at a file name that isn't valid Unicode.
+    let os_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let args: Vec<String> = os_args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let files: Vec<PathBuf> = os_args.iter().zip(&args).filter(|(_, a)| !a.is_empty() && !a.starts_with('-')).map(|(a, _)| PathBuf::from(a)).collect();
+    let result = run(&args, &files);
+    if let Err(e) = &result {
         eprintln!("setup failed: {e}");
         log(&format!("setup failed: {e}"));
+    }
+    revs_analyze::console::hold_window(&args);
+    if result.is_err() {
         std::process::exit(1);
     }
 }
@@ -70,18 +84,31 @@ fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().find_map(|a| a.strip_prefix(&format!("--{name}=")).map(str::to_string))
 }
 
-fn run() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+/// `files`: the arguments that aren't options (a dropped .ipa).
+fn run(args: &[String], files: &[PathBuf]) -> Result<(), String> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("usage: revs-prepare --ipa=<game.ipa> [--out=<folder>] [--jobs=N] [--cc=<compiler>]");
+        println!("usage: revs-prepare [--ipa=<game.ipa>] [--out=<folder>] [--jobs=N] [--cc=<compiler>]");
+        println!("Without --ipa: a file dropped on it, or the .ipa in the game folder or next to this program.");
         return Ok(());
     }
     let exe_dir = std::env::current_exe().map_err(|e| e.to_string())?.parent().unwrap().to_path_buf();
-    let out = arg(&args, "out").map(PathBuf::from).unwrap_or_else(|| exe_dir.join("game"));
+    let out = arg(args, "out").map(PathBuf::from).unwrap_or_else(|| exe_dir.join("game"));
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let out = std::fs::canonicalize(&out).map_err(|e| e.to_string())?;
     *LOG.lock().unwrap() = std::fs::File::create(out.join("prepare.log")).ok();
     log(&format!("revs-prepare {} {}", env!("CARGO_PKG_VERSION"), args.join(" ")));
+
+    // Before anything is taken away: with no file to use, what is set up stays.
+    let given = arg(args, "ipa").filter(|s| !s.is_empty()).map(PathBuf::from);
+    let by_hand = given.is_none();
+    let ipa = match given {
+        Some(ipa) => Some(ipa),
+        None => {
+            let found = find::find(&out, &exe_dir, files, &revs_analyze::ipa::check_game)?;
+            found.notes.iter().for_each(|n| say(n));
+            found.ipa
+        }
+    };
 
     // The setup is finished only when the library and the upscaled images
     // exist: take the old markers away first. A library this same release
@@ -91,7 +118,7 @@ fn run() -> Result<(), String> {
     let _ = std::fs::remove_file(&marker);
     let stamp = out.join("rc_game.version");
     let built = format!("revs-prepare {}", env!("CARGO_PKG_VERSION"));
-    let keep = arg(&args, "ipa").filter(|s| !s.is_empty()).is_none_or(|ipa| same_file(Path::new(&ipa), &out.join("game.ipa")))
+    let keep = ipa.as_ref().is_none_or(|ipa| same_file(ipa, &out.join("game.ipa")))
         && dll.is_file()
         && std::fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == built);
     if keep {
@@ -99,7 +126,7 @@ fn run() -> Result<(), String> {
     } else {
         let _ = std::fs::remove_file(&stamp);
         let _ = std::fs::remove_file(&dll);
-        build(&args, &exe_dir, &out, &dll)?;
+        build(args, ipa.as_deref(), &exe_dir, &out, &dll)?;
         std::fs::write(&stamp, &built).map_err(|e| e.to_string())?;
     }
 
@@ -112,29 +139,39 @@ fn run() -> Result<(), String> {
     }
     progress(1.0, "Done");
     say(&format!("set up: {}", dll.display()));
+    if by_hand {
+        let default = std::fs::canonicalize(exe_dir.join("game")).is_ok_and(|g| g == out);
+        let folder = if default { String::new() } else { format!(" \"{}\"", find::shown(&out)) };
+        say(&format!("Start the game with {}{folder}", run.file_name().unwrap().to_string_lossy()));
+    }
     Ok(())
 }
 
 /// Steps 1-6: the player's copy, the libraries, mapping, recompiling,
-/// compiling and linking `dll`.
-fn build(args: &[String], exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), String> {
+/// compiling and linking `dll`. `ipa`: the file to copy to game.ipa; None: the
+/// copy already there (checked by find.rs).
+fn build(args: &[String], ipa: Option<&Path>, exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), String> {
     // 1. The player's copy.
     progress(0.0, "Checking your copy of the game");
     let kept = out.join("game.ipa");
-    match arg(args, "ipa").filter(|s| !s.is_empty()) {
-        Some(ipa) => {
-            let ipa = PathBuf::from(ipa);
-            if !ipa.is_file() {
-                return Err(format!("{} not found", ipa.display()));
-            }
-            // Before copying anything: the port only works with one game version.
-            revs_analyze::ipa::check_game(&ipa).map_err(|e| format!("{}: {e}", ipa.display()))?;
-            if std::fs::canonicalize(&ipa).ok() != std::fs::canonicalize(&kept).ok() {
-                std::fs::copy(&ipa, &kept).map_err(|e| format!("copying {}: {e}", ipa.display()))?;
-            }
+    if let Some(ipa) = ipa {
+        if !ipa.is_file() {
+            return Err(format!("{} not found", ipa.display()));
         }
-        None if kept.is_file() => {}
-        None => return Err("no game given: pass --ipa=<your Resident_Evil_Mercenaries_VS._1.10.10_ios_4.2.ipa>".into()),
+        // Before copying anything: the port only works with one game version.
+        revs_analyze::ipa::check_game(ipa).map_err(|e| format!("{}: {e}", ipa.display()))?;
+        if std::fs::canonicalize(ipa).ok() != std::fs::canonicalize(&kept).ok() {
+            // Through another name: a copy that stops halfway (full disk,
+            // window closed) never looks like a game.ipa.
+            let tmp = out.join("game.ipa.tmp");
+            let mut copied = std::fs::copy(ipa, &tmp);
+            if copied.is_ok() && std::fs::rename(&tmp, &kept).is_err() {
+                // Such as a virus scanner still reading the new file.
+                copied = std::fs::copy(ipa, &kept);
+            }
+            let _ = std::fs::remove_file(&tmp);
+            copied.map_err(|e| format!("copying {}: {e}", ipa.display()))?;
+        }
     }
 
     // 2. touchHLE's libraries, copied next to it so the folder stands on its own.

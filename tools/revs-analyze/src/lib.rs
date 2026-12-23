@@ -3,6 +3,7 @@
 //! RULE: these read the user's own .ipa at run time. Nothing derived from
 //! the game is stored in this repository.
 
+pub mod console;
 pub mod icon;
 pub mod image;
 pub mod ipa;

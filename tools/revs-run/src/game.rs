@@ -15,6 +15,8 @@ mod imp {
         fn rc_trap(c: *mut Cpu, addr: u32, why: u32);
         static mut rc_cov: [u8; 0x200000];
     }
+    /// The game library setup makes: none here, the game is linked in.
+    pub const LIBRARY: Option<&str> = None;
     pub fn load(_build: &std::path::Path) -> Result<(), String> {
         Ok(())
     }
@@ -67,6 +69,8 @@ mod imp {
     } else {
         "librc_game.so"
     };
+
+    pub const LIBRARY: Option<&str> = Some(FILE);
 
     pub fn load(build: &Path) -> Result<(), String> {
         let path = build.join(FILE);
