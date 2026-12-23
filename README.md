@@ -53,7 +53,8 @@ it yet, please report what you find. ❌ Not available.
 | Split-screen: pause for everyone, with a 3-2-1 before play goes on; player 1 can end the match for everyone; a lost controller or switching to another window pauses too | ⚠️ Not tested yet with real controllers |
 | Header: "Control scheme changed." and the scheme's icon when you switch between keyboard / mouse and a controller; "Control disconnected" when a controller is unplugged | ✅ Tested (message); ⚠️ unplugging not tested yet |
 | Aiming with the mouse while the weapon is raised: as far as the hand moves, at every frame rate; no lock-on while the mouse aims | ✅ Tested |
-| Mouse pointer hidden and kept in the window during play; free in the pause dialog, the inventory, after the match and when you switch to another window | ⚠️ Not tested yet with a real mouse |
+| Mouse pointer hidden and kept in the window during play; free in the pause dialog, the inventory, after the match and when you switch to another window | ✅ Tested; ⚠️ a second monitor not tested yet |
+| Ammo and grenades you pick up fill the stacks you carry before they take a new slot | ✅ Tested |
 | Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
 | Help ("?") on Select / F1, moved to the top left under the title bar | ✅ Tested |
 | Online Match greyed on the main menu (not pressable by controller, keyboard or mouse) | ✅ Tested |
@@ -63,7 +64,7 @@ it yet, please report what you find. ❌ Not available.
 | Main menu logo: drawn sharp, from the title screen's logo | ✅ Tested |
 | Slide-to-confirm bars pressed with A / Enter | ✅ Tested |
 | Button badges (menus and inventory, shown while the controller is in use) | ✅ Tested |
-| B / Esc / Backspace on the main menu asks "Quit game?" (the box starts on Cancel; Yes slides across and closes the game). The window's X, Alt+F4 and Cmd+Q still close at once | ✅ Tested (by script) |
+| B / Esc / Backspace on the main menu asks "Quit game?" (the box starts on Cancel; Yes slides across and closes the game). The window's X, Alt+F4 and Cmd+Q still close at once | ✅ Tested (Windows) |
 | Launcher settings: Screen (full screen / window), Frames per second (60 / 40 / 20), Picture sharpness (automatic / 1x / 2x / 4x) | ⚠️ Not tested yet in the launcher |
 
 ### Local Match (2-4 players)
@@ -286,7 +287,7 @@ match). In menus the D-pad, the left stick, the arrows or W A S D move the selec
 Enter / Space press it, and B / Esc / the right mouse button go back; the pointer shows when the mouse moves. In a match,
 F1 / View shows these pictures:
 
-![Keyboard and mouse controls](https://github.com/user-attachments/assets/fa777ae6-9833-4ea5-b5ca-40e57ce94890)
+![Keyboard and mouse controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.4.3/controls_keyboard_mouse.png)
 
 ![Controller controls](https://github.com/user-attachments/assets/91579ae9-5fd2-43db-ac84-f7b9c2219bac)
 
