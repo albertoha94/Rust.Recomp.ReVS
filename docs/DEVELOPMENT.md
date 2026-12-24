@@ -1557,7 +1557,9 @@ Matches with 4 players behave as before.
   During a walk only the mouse's finger reaches the game (`touch::claimed`), so the walk's slide to Yes uses it
   (`input::slide_with`; until 2026-12-20 it used the stick's and the picture stayed dark when everyone else's program had
   closed). Three tries of 2 s, or 12 s for the whole way back; then `split::by_hand`: the window shows the game again and
-  player 1 answers the question.
+  player 1 answers the question. A click that starts a walk lets the mouse's finger go at its first pass (`input::pump`,
+  2026-12-24): the button's release is dropped during a walk, and the finger, still taken, swallowed the walk's first
+  press; the split-screen then never started by mouse (0.4.2, 0.4.3: back to the Match screen after 30 s).
   Create Session has no `BtnSel2` in Team. eight.rs `to_session` / `to_alone` carry stage, type, people and characters
   between COMMON +0x3f0.. (Training) and UserData +0x40e.. (Local Match, read when -10 is pressed). Create Session sets 2
   people for Team (0xa2e68): `SET_JOIN_PEOPLE` makes it as many as joined. A child takes no presses before its lobby.

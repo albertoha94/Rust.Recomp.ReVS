@@ -260,6 +260,8 @@ struct State {
     b_at: Option<(f32, f32)>,
     /// The mouse press started on the hidden back button: ignored to the end.
     mouse_blocked: bool,
+    /// The menus were being walked at the last pass (`split::busy`).
+    walked: bool,
     last: f64,
     /// X was down on the last pass (a swipe starts on the press).
     swipe_held: bool,
@@ -1216,6 +1218,14 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     // The menus are walked behind the Match screen's kept picture (split.rs):
     // only Cancel does something.
     let busy = crate::split::busy();
+    if busy && !s.walked && touch::is_down(h, touch::MOUSE) {
+        // A click on OK started it. The walk presses with
+        // the mouse's finger and the button's release is dropped below: the
+        // finger goes up now, or the walk's first press would do nothing.
+        let (x, y) = s.pointer;
+        touch::finger_at(h, c, touch::MOUSE, 3, x, y);
+    }
+    s.walked = busy;
     if busy {
         events.retain(|e| {
             if matches!(e, Input::Key(K::Escape | K::Backspace, true, _) | Input::RightMouse(true)) {
