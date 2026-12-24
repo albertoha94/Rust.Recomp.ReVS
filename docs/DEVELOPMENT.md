@@ -1047,7 +1047,8 @@ After the third test by hand (2026-12-03):
 - Lobby: player 1's focus starts on the map (`BtnSel`) on entering it.
 - `--sound-test` (soundtest.rs): F9 / F10 / F11 step through and play the `SND_VS_SE_*` interface sounds (0-16, 41,
   43, 44), named on a panel at the top, to pick the join screen's sounds by ear.
-- `--fast-join` (passed on to the children; the launcher setting `fast_join`, On first; flow.rs `boot_turbo`, until
+- Fast join (the default since 2026-12-24; until 0.4.3 only with `--fast-join`, which the launcher gave and a plain start
+  didn't; `--slow-join` turns it off, passed on to the children: the launcher setting `fast_join` Off; flow.rs `boot_turbo`, until
   the jump to Join Session's search, -303; nothing is on the network before it): the copy's game steps run back to back (uikit.rs: the `onTick` timer is due
   at once, no in-between frames), and `CMN_Timer::GetMilliSeconds()` returns 60000 when called from
   `Bio4_CTTask_CompanyAttract`'s `_Frame_Company` / `_Frame_Mascot` / `_Frame_HI` (task 3: company logo, mascot,
@@ -1076,7 +1077,7 @@ After the third test by hand (2026-12-03):
 - Help windows opened by the game itself: with player 2's save (home_p2, older than player 1's) a screen's
   first visit opens its Help window (`BtnAH` and a second `BtnBack` on top): the Local Match menu (-282), the
   session list (-307) and the lobby, where it hid the OK. Players 2-4 got stuck behind them (with or without
-  `--fast-join`). autonav taps the Help window's BtnBack whenever `BtnAH` shows for a joining player (before
+  the fast join). autonav taps the Help window's BtnBack whenever `BtnAH` shows for a joining player (before
   "in the lobby, done"); after that the player closes it with their controller.
 
 | Switch | |
@@ -1793,6 +1794,9 @@ Rust panic and, on Windows, a fault nobody handled print the same events. All of
   (Local Match) or 3 (Coin Shoot), makes `me()` player 1. The question is "End the match?" (`ASK_ALONE`), a lost
   controller only shows its notice, and the pause disc stays the game's. In Coin Shoot "End match" makes `Frame_Pause`
   answer 0, as Yes on the game's dialog did (`QUITTING`): task 39, then the main menu (flow.rs).
+- **Joining is silent** (audio.rs, split.rs `silent`): while player 1's game walks the menus into or out of a session its
+  effects aren't heard from 0.35 s on, until the last press rang out. `REVS_AUDIOLOG=1` prints when effects play and
+  whether they are heard. Players 2-4 are silent until they are in the lobby (`shown`).
 
 - **Player 1's part decides** (`Core`: playing, stopped by somebody, countdown, ending). Guests ask (`Ask`) and do what it
   says: GameKit frame `Pause` (13), from player 1 `[0, phase, who, controllers gone, went on without, question open, ms left]`,

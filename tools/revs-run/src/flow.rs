@@ -35,7 +35,7 @@
 //! - The rematch question is answered Yes for every player without showing
 //!   it: its jump becomes the Yes's.
 //!
-//! - `--fast-join` (split-screen players 2-4): until Join Session's search
+//! - Split-screen players 2-4 join fast (not with `--slow-join`): until Join Session's search
 //!   (-303, nothing on the network before it) the copy's game steps run back
 //!   to back (uikit.rs) and the company logo screens' and fades' timers (real
 //!   time) read as long past; autonav.rs taps through the menus with short
@@ -98,37 +98,38 @@ const CLOSE_CONNECTION: u32 = 0xaac18;
 /// The lobby's leave question.
 const LEAVE_QUESTION: i32 = -288;
 
-/// `--fast-join` (split-screen players 2-4): the logos and the title rushed,
+/// Split-screen players 2-4 join fast: the logos and the title rushed,
 /// the menus tapped through quickly.
-static FAST_JOIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FAST_JOIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-pub fn set_fast_join() {
-    FAST_JOIN.store(true, std::sync::atomic::Ordering::Relaxed);
+/// `--slow-join`.
+pub fn set_slow_join() {
+    FAST_JOIN.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn fast_join() -> bool {
     FAST_JOIN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// `--fast-join`: the title has been left (for the main menu).
+/// Fast join: the title has been left (for the main menu).
 static PAST_TITLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// `--fast-join`: the title has been left (later screens without buttons are
+/// Fast join: the title has been left (later screens without buttons are
 /// not the title).
 pub fn past_title() -> bool {
     PAST_TITLE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// `--fast-join`: Join Session's search was reached.
+/// Fast join: Join Session's search was reached.
 static AT_SEARCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// `--fast-join`: the search's session list showed.
+/// Fast join: the search's session list showed.
 static AT_LIST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Join Session's search (Local Match menu, Join Session).
 const JOIN_SEARCH: i32 = -303;
 /// Its session list.
 const JOIN_LIST: i32 = -306;
 
-/// `--fast-join` player 2-4 on the logos, the title or the menus before
+/// Fast join player 2-4 on the logos, the title or the menus before
 /// Join Session's search (nothing on the network yet), and on the search
 /// itself once player 1's session is found (the game shows "Searching..." for
 /// ~120 steps, 6 s, however soon it finds one): uikit.rs runs game steps back
@@ -151,7 +152,7 @@ pub const TIMER_MS: u32 = 0x712b8;
 const SKIPPED_WAITS: [(u32, u32); 3] = [(0x519d0, 0x5313c), (0x548d8, 0x548d8 + 1044), (0x1a784, 0x1a784 + 660)];
 
 /// At `TIMER_MS`'s entry: true (r0 = a minute) to skip it, for a boot wait of
-/// a `--fast-join` player 2-4.
+/// a fast joining player 2-4.
 pub fn on_timer_ms(c: &mut Cpu) -> bool {
     let lr = c.r[14];
     if !boot_turbo() || !SKIPPED_WAITS.iter().any(|&(a, b)| (a..b).contains(&lr)) {

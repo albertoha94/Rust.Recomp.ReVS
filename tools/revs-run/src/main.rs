@@ -495,7 +495,7 @@ fn main() {
         autonav::enable_if_off(autonav::Mode::Assist);
     }
     // Options the split-screen children get too.
-    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=") || *a == "--fast-join" || *a == "--mute").cloned().collect();
+    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=") || *a == "--slow-join" || *a == "--mute").cloned().collect();
     // --child=N --split-frame=NAME:WxH: started by player 1's --split, as
     // player N (split.rs; not for use by hand).
     let child: Option<u32> = args.iter().find_map(|a| a.strip_prefix("--child=")?.parse().ok());
@@ -581,12 +581,13 @@ fn main() {
     // --sfx-only: sound effects, no music (split-screen players 2-4).
     let sfx_only = args.iter().any(|a| a == "--sfx-only");
     args.retain(|a| a != "--sfx-only");
-    // --fast-join (split-screen players 2-4): straight to the session list
-    // (flow.rs).
-    if args.iter().any(|a| a == "--fast-join") {
-        flow::set_fast_join();
+    // Split-screen players 2-4 go straight to the session list (flow.rs);
+    // --slow-join: at a player's pace. (--fast-join: up to 0.4.3 it had to be
+    // asked for, launchers still give it.)
+    if args.iter().any(|a| a == "--slow-join") {
+        flow::set_slow_join();
     }
-    args.retain(|a| a != "--fast-join");
+    args.retain(|a| a != "--fast-join" && a != "--slow-join");
     // --sound-test: a panel to hear the game's interface sounds (soundtest.rs).
     if args.iter().any(|a| a == "--sound-test") {
         soundtest::enable();

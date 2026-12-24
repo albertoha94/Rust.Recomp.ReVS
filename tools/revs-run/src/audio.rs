@@ -80,6 +80,8 @@ pub struct Audio {
     /// Game frames (resampled) not yet sent.
     pending: Vec<(i16, i16)>,
     phase: f64,
+    /// Effects aren't heard until then (split.rs `silent`).
+    silent_until: f64,
     players: Vec<Player>,
     pub frames_out: u64,
     pub peak: i16,
@@ -103,6 +105,7 @@ impl Audio {
             sample_time: 0.0,
             pending: Vec::new(),
             phase: 0.0,
+            silent_until: 0.0,
             players: Vec::new(),
             frames_out: 0,
             peak: 0,
@@ -247,6 +250,14 @@ fn render_game(h: &mut Host, c: &mut Cpu, n: u32) {
     }
 }
 
+/// The longest a menu press rings on (seconds).
+const RINGS: f64 = 1.5;
+
+fn logging() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("REVS_AUDIOLOG").is_some())
+}
+
 /// Feeds the output: called from the run loop on every pass.
 pub fn pump(h: &mut Host, c: &mut Cpu) {
     if h.audio.out.is_none() && !h.audio.failed {
@@ -277,9 +288,27 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
             }
         }
         let take = h.audio.pending.len().min(n as usize);
+        let loud = h.audio.pending[..take].iter().map(|s| s.0.saturating_abs().max(s.1.saturating_abs())).max().unwrap_or(0) > 300;
+        // (The walk's last press rings on in the lobby: until it is over.)
+        let (walk, now) = (crate::split::silent(), h.ui.now());
+        if walk {
+            h.audio.silent_until = now + RINGS;
+        } else if !loud {
+            h.audio.silent_until = 0.0;
+        }
+        let silent = now < h.audio.silent_until;
+        if logging() {
+            let state = (loud, silent || !crate::split::shown());
+            static WAS: std::sync::Mutex<(bool, bool)> = std::sync::Mutex::new((false, false));
+            if std::mem::replace(&mut *WAS.lock().unwrap(), state) != state {
+                println!("audio: {now:.2} s effects {}, {}", if loud { "playing" } else { "quiet" }, if state.1 { "not heard" } else { "heard" });
+            }
+        }
         for (m, s) in mix.iter_mut().zip(h.audio.pending.drain(..take)) {
-            m.0 += s.0 as i32;
-            m.1 += s.1 as i32;
+            if !silent {
+                m.0 += s.0 as i32;
+                m.1 += s.1 as i32;
+            }
         }
     }
     // Music.

@@ -1036,6 +1036,15 @@ pub fn busy() -> bool {
     JOIN.lock().unwrap().path != Way::No
 }
 
+/// Seconds of the walk with sound: the press that began it.
+const HEARD: f64 = 0.35;
+
+/// ... and the game's sounds are of buttons nobody pressed: not heard.
+pub fn silent() -> bool {
+    let j = JOIN.lock().unwrap();
+    j.path != Way::No && j.now - j.since > HEARD
+}
+
 /// ... on the way into a session.
 pub fn going_out() -> bool {
     JOIN.lock().unwrap().path == Way::Out

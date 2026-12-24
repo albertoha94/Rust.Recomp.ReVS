@@ -29,8 +29,8 @@
       "help": "On: the other players' games rush through the company logos, the title and the menus to your session. Off: they go through them at a player's pace (slower).",
       "in": "args",
       "choices": [
-        { "label": "On", "args": ["--fast-join"] },
-        { "label": "Off", "args": [] }
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--slow-join"] }
       ]
     },
     {

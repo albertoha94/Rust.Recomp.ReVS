@@ -286,7 +286,7 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
         let now = h.ui.now();
         let mut next = now + 0.25;
         let mut fired = false;
-        // `--fast-join` (split-screen players 2-4, flow.rs): until Join
+        // Fast join (split-screen players 2-4, flow.rs): until Join
         // Session's search, game steps run back to back instead of 20 a
         // second, so the logos, the title and the menus go by at once (the
         // copy is hidden and silent).

@@ -153,7 +153,7 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 | `--scale=N` | render scale 1-8 (default: from your screen; 1 = the original look) |
 | `--mute` | no sound |
 | `--sfx-only` | sound effects, no music (split-screen players 2-4 get it) |
-| `--fast-join` | split-screen: players 2-4 rush through the logos and the title, then through the menus to player 1's session (the launcher's "join fast" setting, on by default) |
+| `--slow-join` | split-screen: players 2-4 go through the logos, the title and the menus at a player's pace; without it they rush to player 1's session (the launcher's "join fast" setting, on by default) |
 | `--players=N` | players in a match, 2-8, for this run only (normally you pick it on the Local Match screen, which remembers it; 4, the game's own, at first). A Team match stays 4 (2 against 2: the game's teams are pairs) |
 | `--sound-test` | a panel to hear the game's interface sounds: F9 / F10 previous / next, F11 again |
 | `--player=N` | start as player N: own save (`build/home_pN`), "PLAYER N" in the title, controller N, in a window. It was for playing a Local Match in several windows; since v0.3.2 they can't join each other: use split-screen |
@@ -205,8 +205,8 @@ Up to 4 players on one PC, each with their own part of one window.
    presses a key, they go on with the keyboard and that controller is free to join.
 3. Player 1 picks stage, type, number and the computer players' characters, then presses **OK**. The screen splits after
    about 6 seconds ("Starting split-screen..."; Back cancels). The other parts show "Player 2 is joining..." until their
-   game is ready. With `--fast-join` (the launcher's "Split-screen: players 2-4 join fast", on by default) that takes
-   about 3 seconds instead of about 25.
+   game is ready, about 7 seconds later (about 25 with `--slow-join`, the launcher's "Split-screen: players 2-4 join
+   fast" off). Nothing of the menus they pass is heard.
 4. Everyone picks their character and colour on their own row, then **OK**. **B** or CANCEL takes it back. Player 1's OK
    shows who it still waits for ("Waiting for P2"). Player 1 can also pick the computer players' characters and colours,
    the stage, and in a Team match who plays with whom, and change the number of players (2 to 8, never fewer than the

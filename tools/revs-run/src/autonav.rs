@@ -241,7 +241,7 @@ const SETTLE_FRAMES: u64 = 20;
 /// watch change (the title, the session list) are tapped again this often.
 const TITLE_FROM: u64 = 150;
 const RETRY_EVERY: u64 = 60;
-/// `--fast-join` (split-screen players 2-4, flow.rs): the title is tapped as
+/// Fast join (split-screen players 2-4, flow.rs): the title is tapped as
 /// soon as it shows and again this often, and a screen needs only
 /// FAST_SETTLE frames before a tap.
 const FAST_RETRY: u64 = 8;
@@ -519,7 +519,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
         return;
     }
     let dropped = s.mode == Mode::Join && s.joined && names.contains(&"BtnOK") && crate::gamekit::connected_peers() == 0;
-    // (The title: no buttons, the main menu not seen; with --fast-join the
+    // (The title: no buttons, the main menu not seen; with the fast join the
     // main menu is never seen, and the title's own jump says it was left.)
     let title = names.is_empty() && !s.seen_menu && !(fast() && crate::flow::past_title());
     let retried = title || (names.contains(&"BtnUpdate") && !names.contains(&"BtnSel1")) || dropped;
