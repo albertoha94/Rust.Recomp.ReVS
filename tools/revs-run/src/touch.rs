@@ -228,6 +228,13 @@ pub fn finger(h: &mut Host, c: &mut Cpu, id: usize, phase: u32, pt: (f32, f32)) 
 /// and release don't reach the game either.
 static CLAIMED: [std::sync::atomic::AtomicBool; FINGERS] = [const { std::sync::atomic::AtomicBool::new(false) }; FINGERS];
 
+/// The mouse, or A at the selection box: they press selectors. (B's finger is
+/// on the hidden back button and the triggers have fixed points: both are where
+/// character select has its selectors.)
+fn presses(id: usize) -> bool {
+    matches!(id, MOUSE | crate::input::FIRST)
+}
+
 /// True if this event is the port's, not the game's: a press the port takes
 /// (colorui.rs), and the finger's moves and release after it.
 fn claimed(h: &Host, id: usize, phase: u32, at: (f32, f32)) -> bool {
@@ -242,12 +249,13 @@ fn claimed(h: &Host, id: usize, phase: u32, at: (f32, f32)) -> bool {
     }
     // (While the menus are walked behind a kept picture only the walk, the
     // mouse's finger, presses: autonav.rs.)
-    if phase == 0 && !is_down(h, id) && (id != MOUSE && crate::split::busy() || crate::colorui::press(at) || crate::matchscr::press(at) || crate::split::blocks(at)) {
+    if phase == 0 && !is_down(h, id) && (id != MOUSE && crate::split::busy() || presses(id) && crate::ctlpage::press(at) || crate::colorui::press(at, presses(id)) || crate::matchscr::press(at) || crate::split::blocks(at)) {
         flag.store(true, Relaxed);
     }
     let mine = flag.load(Relaxed);
     if phase == 3 {
         flag.store(false, Relaxed);
+        crate::selector::lift(crate::selector::By::Mouse);
     }
     mine
 }

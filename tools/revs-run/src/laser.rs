@@ -110,6 +110,7 @@ pub fn step(d: i32) {
             println!("laser: can't save {}: {e}", f.display());
         }
     }
+    crate::matchscr::change_sound();
     println!("laser: {}", COLOURS[c].0);
 }
 

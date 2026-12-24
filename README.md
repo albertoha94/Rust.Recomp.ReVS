@@ -169,13 +169,14 @@ A match can have 2 to 8 players instead of the game's 4. Open **Local Match** on
 and with others on this PC. Computer players fill the match up to the number you pick.
 
 - **Players** (top right) and **Match Type** (top left; Free For All or Team): Q / E or LB / RB with the selection box on
-  it, Enter / A, the mouse on its arrows, or the mouse wheel over it. The game remembers the number; Reset Data puts it
+  it, Enter / A for the next value, a click on its arrows, or the mouse wheel over it. Hold Q / E to go on through the
+  numbers. A dark arrow means there is no value further that way. The game remembers the number; Reset Data puts it
   back to 4. Stage, type and characters are kept until you close the game.
 - The list shows everyone in two columns (2-4 players: one). Select your row or a computer player's to pick the character.
 - **OK** starts the match. With people joined it splits the screen first (see "New feature: Split-screen").
 - Each row has the player's colour ball: what they will wear in the match.
-- Stage select, character select and the results: Q / E or LB / RB turn the pages (the bar shows "Page"; on a
-  colour bar they change the colour).
+- Stage select, character select and the results: Q / E or LB / RB turn the pages (the bar shows "Page"; on Color
+  and Laser Sight they change the value).
 - With 2 or 3 players, Total Results and Player Kills show their rows in the middle of the frame.
 - Alone, "End the mission and return to the Local Match screen?" in the pause dialog ends the match and comes back to
   this screen (no results, no records).
@@ -255,16 +256,16 @@ Each one starts in its original outfit:
 | Jill | 🔵 Blue |
 | Wesker | ⚫ Black |
 
-- **Character select:** the bar under the character's picture shows the colour (◀ ● GREEN ▶). Click or tap its
-  arrows, or move the selection box onto it, then press LB / RB (Q / E), or A (Enter) for the next colour. The
-  character's picture shows the colour too.
+- **Character select:** **Color**, left of OK, shows the colour, and **Laser Sight**, right of OK, the colour of your
+  laser sight. Click the arrows, turn the mouse wheel over it, or move the selection box onto it and press LB / RB
+  (Q / E), or A (Enter) for the next colour. The character's picture shows the colour too.
 - **Lobby:** a colour ball on the top right corner of each player's portrait. With the selection box on a
   portrait, LB / RB (Q / E) step that player's colour back / on: your own, and for player 1 the COMs' too.
 - **Results and records:** the match result pages (Total Results, Player Kills...) show each player's ball on their
   portrait; Coin Shoot's stage records show the colour worn when each record was set (records set before this
   shows the character's own colour), kept in `port_records.txt` in the save folder.
 - **COM players:** in split-screen, player 1 can pick the colour of every COM: LB / RB (Q / E) on its row, or
-  select the row to open character select for it, then use the colour bar. Colours others wear are skipped. Every COM
+  select the row to open character select for it, then use Color. Colours others wear are skipped. Every COM
   without a picked colour wears its character's default colour, or the next one in
   the table above that nobody else in the match wears, whatever their character. Every Local Match window shows the
   same colours. Picked colours last until the split-screen closes. Playing alone you pick the COMs' characters, not their colours.
@@ -321,8 +322,8 @@ hand, ammo reloads, healing items are used at once. Dark items can't be used now
 in hand, or press B / Esc / the right mouse button, and nothing is used. The match goes on meanwhile, and you can walk.
 
 Mouse aim goes by the game's own options (main menu > the wrench > Game Settings > Controls): "Firearm Aim Speed" sets
-how far the aim turns for a move of the hand, with every weapon, and "Inverted Controls" swaps up and down. With the
-weapon down the mouse does nothing. In split-screen the mouse is player 1's, if player 1 plays with the keyboard.
+how far the aim turns for a move of the hand, with every weapon, and "Inverted Controls" swaps up and down. On that page,
+with the selection box on a speed: left / right, Q / E or LB / RB change it. With the weapon down the mouse does nothing. In split-screen the mouse is player 1's, if player 1 plays with the keyboard.
 
 ## Language
 

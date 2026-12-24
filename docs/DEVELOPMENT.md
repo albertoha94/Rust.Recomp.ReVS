@@ -761,7 +761,7 @@ character the outfit hash, the starting colour (shown as the original texture) a
 - Menus (`colorui.rs`): the lobby is told by its portrait buttons `BtnChara1P`..`4P`, each character by its
   portrait's area on the sheet (42 x 28, x / 42 = character; the button's other pictures are skipped); character
   select by `ImgChara` (x / 158 = character) with `BtnPrev` / `BtnNext`. The port draws the lobby balls and the
-  colour bar itself (`gfx.rs` `Ui`), after the game's picture.
+  selectors themselves (`gfx.rs` `Ui`), after the game's picture.
 - Colour balls (UI stage 4, 2026-11-24; `colorui.rs` `ball`): a dark outline, a teal rim (the game's frame teal), then
   the colour in layers lit from the top left (45 % at the foot, full, a lifted highlight and a white glint). On the
   top right corner of each portrait picture (the picture's own rectangle from `lyt.rs`: buttons are taller), 5.5
@@ -972,9 +972,9 @@ Version 0.3.2, split-screen Local Match (2026-11-28; first planned as 0.3.0):
   +0xac..+0xb8, the appearance at prim +8). A hook on `ERP_Prim::Draw` (0x1a3b8) called from `LaserSite::Draw`
   (return address 0x15a33c) writes the chosen colour (the game's alpha kept) before each draw. A window only makes a
   LaserSite for its own player (COM players have none, the others' beams aren't drawn), so the choice is the
-  window's own, saved in `<home>/port_laser.txt`, never sent. The bar is `PortLaser` on character select next to
-  `PortColor` (colorui.rs), shown only when character select is for your own player. The bars are 98 wide (x 100
-  and 282) with the page number between them (x 202 to 278, "1 / 3", drawn by colorui.rs from the character): the
+  window's own, saved in `<home>/port_laser.txt`, never sent. Its selector is `PortLaser` on character select, right of
+  the OK (`PortColor` is left of it; colorui.rs, "Selectors" below), shown only when character select is for your own
+  player. The page number (x 202 to 278, "1 / 3") is drawn by colorui.rs from the character: the
   game's counter (`InfoPageNow`, `MessSlash`, `InfoPageMax`, a panel and its backing, y 262 to 284) sat on the
   raised OK (252 to 296), and its digits are dark grey (unreadable moved off the OK), so lyt.rs `page_counter`
   hides it.
@@ -992,8 +992,6 @@ After the first test by hand (2026-12-03):
 - Range: `LaserSite::Entry(float)` (0x159764) sets the range (+0x124 hit distance, +0x128 limit); the player's gives
   20000 (0x148ca8). `Set_LaserParam` makes the beam `min(hit, limit)` long and the dot shows only on a hit, so a beam
   aimed at a far player stopped short. The hook gives 100000.
-- Character select bars: LB / RB (Q / E) change the focused bar (left / right moved focus nowhere: the two bars share
-  a row), the actions bar shows "Color"; together the bars span x 100-380, the box above them.
 - Name entry: a key's touch area (`BtnChara1`..`26`, 58 x 94) reaches far above its picture (44 x 35), so the
   selection box sat across two rows; such keys are taken as their picture (`input::fit_keys`). The bottom row's
   pictures (123 / Space) are drawn at y 258, over the Z row (244-279): not changed.
@@ -1384,6 +1382,32 @@ B / Esc / Backspace on the main menu ask "Quit game?" instead of closing the gam
   all, so "leaving the title with Esc held" was checked as Esc pressed during the change to the main menu and held across
   it. Not checked: a real controller, sounds, macOS (Cmd+Q) and the Deck (Steam > Exit game).
 
+## Selectors (2026-12-24)
+
+Every value one steps through looks and works like the two on the game's Control Settings page: a strip with the name, under
+it the value between two arrow buttons. Spec `out/plans/selectors.md`, mocks `out/mocks/selectors/` (variant A).
+
+- **`selector.rs`** is the element: `ui(&Selector)` gives its parts (arrows from the plates' sheet, strips from the windows'
+  sheet, both the game's own as loaded; any width from about 110), `hit` what a press lands on, `light` / `lift` / `lit` the
+  arrow shown pressed (while held, 0.1 s at least). `live: false` is one that can't be changed: no arrows, never the box.
+- **Who uses it:** matchscr.rs (Match Type, Players), colorui.rs (Color, Laser Sight). `matchscr::change_sound` plays the
+  game's sound for a changed value (9) once a pass; nothing changed, no sound.
+- **Input** (input.rs): `selector_at`, `is_selector`, `step_value`, `game_button` are the one place that knows them all. LB / RB
+  (Q / E) step; held, only values in order go on (Players, the aim speeds). Both held: nothing. The box moves by
+  `matchscr::step` and `colorui::step_box`. Only the mouse's and A's finger press selectors (`touch::presses`): the hidden
+  `BtnBack` of character select (39,281), where B's finger goes, is on Color, and the trigger's fixed point (441,281) on Laser
+  Sight.
+- **The stage's plate** on the Match screen is 192 wide instead of 250: `matchscr::narrow_stage` moves the game's own parts at
+  every draw (button, touch areas, plates, picture, name, and `GrpStage` for the other parts of a split-screen).
+- **Control Settings** (`ctlpage.rs`): the page stays the game's (`Bio4_CTTask_ControllerSettingA::Render` 0xf7f8; its two
+  `LYT_Cmp_Counter` at +0x10, +0x14). In the button list each pair of arrows (`Inc`, `Dec`) is one selector (`PortAimGun`,
+  `PortAimKnife`). A step sends the game's button its own events (`LYT_CmpProduct::postEvent` 0x33838: 0 down, 1 up on it), so
+  the game changes, saves and sounds. The arrow at an end is grey (picture colour +0xac = 0x6b6b6bff) and sends nothing. A button's
+  pictures are at +0x90 (`Wait`) and +0x94 (`Press`). The game writes the save on the page's OK, as before.
+- **Checked** (hidden runs, Windows): keyboard, mouse and scripted controller on every selector; one sound per change; both ends;
+  Team; colours others wear; a computer player; Coin Shoot; split-screen 2 to 4; all five languages with the three stage names;
+  1280x800; the page from OK to the match. Not checked: a real controller, a real mouse, Mac, Deck.
+
 ## Quick inventory (2026-12-23)
 
 Hold RB / Space: the game's quick-equip list (`GM_CtrlLyt_QuickEqp`), `quick.rs`. The port draws it and asks the game's own
@@ -1575,9 +1599,9 @@ Matches with 4 players behave as before.
   and Option go as the page starts to leave, so at the jump `single_page` didn't know it. The page is now noted every
   pass (`flow::pass`) and remembered until the next jump.
 - **Page keys and the bars** (input.rs `page_screen`, actions.rs `Act::Page`; mock `out/mocks/bars-results`, approved
-  2026-12-20): on stage select, on character select with the box off its colour bars, and on the results, Q / E press
+  2026-12-20): on stage select, on character select with the box off its selectors, and on the results, Q / E press
   the bumpers' touch points (`MENU`), where the page arrows are, as LB / RB do. The bar ends with "Q / E Page" /
-  "LB RB Page" there (en Page, fr Page, es Página, zh 换页 / 換頁). On a colour bar Q / E stay the colour ("Color").
+  "LB RB Page" there (en Page, fr Page, es Página, zh 换页 / 換頁). On a selector Q / E change it ("Change").
   The results' bar is Select and Page only: with Help and OK as well it reached OK (x 160) in Spanish and Chinese,
   and lyt.rs would have pushed OK into the page counter; F1 / View and Start still work there.
 - **Results with 2-3 players** (rows8.rs `fewer`, `centred_shift`, option B of the same mock): the frame stays and

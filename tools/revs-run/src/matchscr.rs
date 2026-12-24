@@ -41,6 +41,7 @@ use crate::gles::gl21compat_raw as gl21;
 use crate::lang::{pick, Word};
 use crate::lyt::{Btn, Kind};
 use crate::notice::Scheme;
+use crate::selector::{self, By, Icon, Selector};
 use crate::textures::Sheet;
 use crate::{Cpu, Host};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -50,12 +51,12 @@ type R = [f32; 4];
 
 /// The Players control's name in the button list.
 pub const PLAYERS: &str = "PortPlayers";
-const PLAYERS_BAR: R = [388.0, 58.0, 84.0, 19.0];
+const PLAYERS_BAR: R = [354.0, 58.0, 120.0, 19.0];
 /// The Match Type control's.
 pub const TYPE: &str = "PortType";
-const TYPE_BAR: R = [8.0, 58.0, 84.0, 19.0];
+const TYPE_BAR: R = [6.0, 58.0, 120.0, 19.0];
 /// The selection box on the stage and on OK.
-const STAGE_BOX: R = [103.0, 39.5, 274.0, 43.0];
+const STAGE_BOX: R = [138.0, 39.5, 204.0, 43.0];
 const OK_BOX: R = [162.5, 260.0, 155.0, 28.0];
 /// A ready guest's CANCEL: the selection box, and the picture.
 const CANCEL_BOX: R = [371.0, 261.0, 78.0, 26.0];
@@ -417,7 +418,9 @@ fn step_players(d: i32, wrap: bool) -> bool {
         return false;
     }
     let n = crate::eight::chosen();
-    let to = stepped(n, d, wrap, MIN.max(crate::split::people()));
+    // (In the lobby: also those started with --split, who never joined here.)
+    let people = if lobby() { crate::split::players() } else { 1 }.max(crate::split::people());
+    let to = stepped(n, d, wrap, MIN.max(people));
     if to == n || !up() || guest() {
         return false;
     }
@@ -446,6 +449,12 @@ pub fn step_value(name: &str, d: i32, held: bool) {
 
 /// The change is to be heard.
 static SOUND: AtomicBool = AtomicBool::new(false);
+
+/// A value changed (any selector of the port's): the game's sound for it, at
+/// the next pass.
+pub fn change_sound() {
+    SOUND.store(true, Relaxed);
+}
 
 // ---- The screen ----
 
@@ -822,8 +831,10 @@ pub fn press(at: (f32, f32)) -> bool {
     if !up() {
         return false;
     }
-    if contains(TYPE_BAR, at) && !lobby() {
-        step_type();
+    if let Some(d) = selector::hit(TYPE_BAR, at).filter(|_| !lobby()) {
+        if step_type() && d != 0 {
+            selector::light(TYPE, d, By::Mouse);
+        }
         return true;
     }
     let mark = view(|v| (v.on != On::Guest).then(|| marks_at(v, at)))
@@ -837,14 +848,10 @@ pub fn press(at: (f32, f32)) -> bool {
         // (The game's "?" isn't drawn.)
         return true;
     }
-    if contains(PLAYERS_BAR, at) && !guest() {
-        let x = (at.0 - PLAYERS_BAR[0]) / PLAYERS_BAR[2];
-        if x < 0.3 {
-            step_players(-1, false);
-        } else if x > 0.7 {
-            step_players(1, false);
-        } else {
-            step_players(1, true);
+    if let Some(d) = selector::hit(PLAYERS_BAR, at).filter(|_| !guest()) {
+        // (The value itself: the next, after the last the first.)
+        if step_players(if d == 0 { 1 } else { d }, d == 0) && d != 0 {
+            selector::light(PLAYERS, d, By::Mouse);
         }
         return true;
     }
@@ -1099,6 +1106,7 @@ pub fn draw(h: &Host, c: &mut Cpu) -> bool {
     let seen = |o: u32| o != 0 && h.rd8(o + 0x51) != 0;
     let Some(info) = crate::lyt::find(h, root, "Sub_lytCMPLInfo", 0) else { return false };
     let wait = crate::lyt::find(h, root, "GrpMessWait", 0);
+    narrow_stage(h, root);
     if !seen(info) {
         // After Cancel the game has the lobby's OK on again a step before
         // its list: it waits for the list.
@@ -1253,6 +1261,65 @@ pub fn draw(h: &Host, c: &mut Cpu) -> bool {
     }
     true
 }
+
+/// The stage's plate makes room for the selectors beside it: 192 points wide
+/// (250 in the game's layout), its picture and frame with it, the name in the
+/// middle of what is free. Another person's part has only a grey plate with
+/// the name (`GrpStage`).
+fn narrow_stage(h: &Host, root: u32) {
+    // (Every place a part keeps: event_prompt in lyt.rs.)
+    let place = |o: u32, x: i32, w: Option<i32>| {
+        for k in [0x30, 0x3c, 0x58, 0x64] {
+            h.wr32(o + k, x as u32);
+        }
+        for k in [0x44, 0x6c].into_iter().filter(|_| w.is_some()) {
+            h.wr32(o + k, w.unwrap() as u32);
+        }
+    };
+    let name = |o: u32, middle: i32| place(o, middle - h.rd32(o + 0x44) as i32 / 2, None);
+    let plate = |o: u32| place(o, 146, Some(200));
+    let kids = |o: u32| -> Vec<u32> {
+        let (n, k) = (h.rd32(o + 0x18), h.rd32(o + 0xc));
+        if k == 0 || n > 32 { Vec::new() } else { (0..n).map(|i| h.rd32(k + 4 * i)).filter(|&k| k != 0).collect() }
+    };
+    let width = |o: u32| h.rd32(o + 0x44) as i32;
+    let button = crate::lyt::find(h, root, "BtnSel", 0);
+    let own = button.is_some_and(|b| h.rd8(b + 0x51) != 0);
+    if let Some(b) = button {
+        place(b, 138, Some(204));
+        for (k, v) in [138, 39, 204, 44].into_iter().enumerate() {
+            h.wr32(b + 0xb0 + 4 * k as u32, v);
+            h.wr32(b + 0xc4 + 4 * k as u32, v);
+        }
+        for o in kids(b) {
+            if crate::lyt::name_of(h, o).starts_with("Title") {
+                name(o, STAGE_NAME);
+                continue;
+            }
+            place(o, 138, Some(208));
+            for p in kids(o) {
+                match width(p) {
+                    48 => place(p, 138, None),
+                    42 => place(p, 141, None),
+                    200.. => plate(p),
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(g) = crate::lyt::find(h, root, "GrpStage", 0) {
+        plate(g);
+        for o in kids(g) {
+            match crate::lyt::name_of(h, o).as_str() {
+                "MessSel" => name(o, if own { STAGE_NAME } else { 246 }),
+                _ if width(o) >= 200 => plate(o),
+                _ => {}
+            }
+        }
+    }
+}
+/// The middle of the stage's name, right of its picture.
+const STAGE_NAME: i32 = 256;
 
 /// A part and all in it `solid` times as solid; gives what they had.
 fn fade_parts(h: &Host, o: u32, solid: f32) -> Vec<(u32, u32)> {
@@ -2079,52 +2146,25 @@ const FREE: Word = ["Free For All", "Match \u{e0} mort", "Solo", "单人", "單�
 const TEAM: Word = ["Team", "\u{c9}quipe", "Equipo", "团队", "團隊"];
 const TWO_TWO: Word = ["2 against 2", "2 contre 2", "2 contra 2", "2 对 2", "2 對 2"];
 
-/// The Match Type control; `live`: it can be changed (not once split).
+/// The Match Type selector; `live`: it can be changed (not once split).
 fn type_ui(team: bool, live: bool) -> Vec<Ui> {
-    let [x, y, w, bh] = TYPE_BAR;
-    let (cx, cy) = (x + w / 2.0, y + bh / 2.0);
-    let text = if live { WHITE } else { DIM };
-    let mut ui = vec![centred(pick(&TYPE_WORD), (cx, 49.5), 16.0, text), Ui::Rect(TYPE_BAR, [0.0, 0.0, 0.0, 0.65])];
-    ui.extend(outline(TYPE_BAR, TEAL.map(|v| v * if live { 1.0 } else { 0.45 }), 1.0));
-    if live {
-        ui.extend(arrows(TYPE_BAR, TEAL, TEAL));
-    }
-    let word = pick(if team { &TEAM } else { &FREE });
-    ui.push(centred(word, (cx, cy), fitting(word, 18.0, if live { 52.0 } else { 76.0 }), text));
-    ui
+    let value = pick(if team { &TEAM } else { &FREE });
+    selector::ui(&Selector { at: TYPE_BAR, id: TYPE, name: Some(pick(&TYPE_WORD)), value, icon: Icon::None, left: true, right: true, live })
 }
 
-/// The arrows at a control's ends.
-fn arrows([x, y, w, h]: R, l: [f32; 3], r: [f32; 3]) -> [Ui; 2] {
-    let cy = y + h / 2.0;
-    [
-        Ui::Tri([(x + 5.0, cy), (x + 13.0, cy - 5.5), (x + 13.0, cy + 5.5)], l),
-        Ui::Tri([(x + w - 5.0, cy), (x + w - 13.0, cy - 5.5), (x + w - 13.0, cy + 5.5)], r),
-    ]
-}
-
-/// The Players control: the word, the bar with its arrows, who plays.
-/// `live`: it can be changed (by player 1); `team`: always 4.
+/// The Players selector, and under it who plays. `live`: it can be changed (by
+/// player 1); `team`: always 4.
 fn players_ui(n: u32, live: bool, people: u32, team: bool) -> Vec<Ui> {
     let live = live && !team;
-    let [x, y, w, bh] = PLAYERS_BAR;
-    let (cx, cy) = (x + w / 2.0, y + bh / 2.0);
-    let text = if live { WHITE } else { DIM };
-    let mut ui = vec![centred(pick(&PLAYERS_WORD), (cx, 49.5), 16.0, text), Ui::Rect(PLAYERS_BAR, [0.0, 0.0, 0.0, 0.65])];
-    let k = if live { 1.0 } else { 0.45 };
-    ui.extend(outline(PLAYERS_BAR, TEAL.map(|v| v * k), 1.0));
-    if live {
-        let col = |end: bool| TEAL.map(|v| if end { v * 0.33 } else { v });
-        ui.extend(arrows(PLAYERS_BAR, col(n <= MIN.max(people)), col(n >= MAX)));
-    }
-    ui.push(centred(&n.to_string(), (cx, cy), 18.0, text));
+    let (left, right) = (n > MIN.max(people), n < MAX);
+    let mut ui = selector::ui(&Selector { at: PLAYERS_BAR, id: PLAYERS, name: Some(pick(&PLAYERS_WORD)), value: &n.to_string(), icon: Icon::None, left, right, live });
     let line = match people {
         _ if team => pick(&TWO_TWO).to_string(),
         1 => format!("{} + {} {}", pick(&YOU), n - 1, pick(&COM)),
         p if p >= n => format!("{p}{}", pick(&PEOPLE)),
         p => format!("{p}{} + {} {}", pick(&PEOPLE), n - p, pick(&COM)),
     };
-    ui.push(centred(&line, (cx, 86.5), 16.0, if live { SMALL_LINE } else { DIM }));
+    ui.push(centred(&line, (PLAYERS_BAR[0] + PLAYERS_BAR[2] / 2.0, 86.8), fitting(&line, 16.0, 118.0), if live { SMALL_LINE } else { DIM }));
     ui
 }
 

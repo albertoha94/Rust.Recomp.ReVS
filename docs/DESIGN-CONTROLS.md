@@ -54,6 +54,24 @@ i can move around". Spec `out/plans/quick-inventory.md`, mock `out/mocks/quick-i
 | While it is open | The match goes on. Walking, turning, dodge and dash work; fire, aim, knife, interact, reload and heal don't, and the mouse doesn't aim. |
 | Shown while closed | A small RB / Space key under the weapon circle. |
 
+## Selectors (2026-12-24)
+
+Asked for: every selector in the format of the game's Control Settings page. Spec `out/plans/selectors.md`, mocks
+`out/mocks/selectors/` (variant A approved 2026-12-23).
+
+| Question | Decision |
+|---|---|
+| Which | Match Type and Players (Match screen), Color and Laser Sight (character select), the two aim speeds (Control Settings). |
+| Selection box | One box around the whole value line, on Control Settings too. |
+| Q / E, LB / RB, mouse wheel | The value before / after. Held, Q / E and LB / RB go on through Players and the aim speeds. |
+| Enter, A, a click on the value | The next value; after the last the first, except the aim speeds. |
+| Click on an arrow | One step. |
+| Left / Right | Move the box; on Control Settings, where nothing is beside a selector, they change the value. |
+| No value further that way | That arrow is dark and does nothing, without a sound. |
+| It can't be changed (Players in Team, everything in the other players' parts) | No arrows, dimmed, the box passes over it. |
+| Sound | The game's own for a changed value, once per change. |
+| The bar with the box on a selector | "Change" with its keys, no "Select". |
+
 ## Language (2026-12-23)
 
 | Question | Decision |

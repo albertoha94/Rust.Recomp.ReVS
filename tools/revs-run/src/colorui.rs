@@ -2,38 +2,38 @@
 //!
 //! - Lobby: a colour ball on the top right corner of each player's portrait;
 //!   LB / RB (Q / E) change the colour of the portrait the selection box is on.
-//! - Character select: a bar "◀ ● GREEN ▶" at the foot of the character's
-//!   picture, left of the page number (drawn here, "1 / 3": the game's sat on
-//!   the OK). Tap or click its arrows; or move the
-//!   D-pad focus onto it, then LB / RB (Q / E) change the colour (A: the next).
+//! - Character select: a selector "Color" (selector.rs) left of the OK, and
+//!   the page number (drawn here, "1 / 3": the game's sat on the OK). Click its
+//!   arrows, or turn the wheel over it; or move the selection box onto it, then
+//!   LB / RB (Q / E) change the colour (A: the next).
 //!   The picture itself shows the colour too (textures.rs `show_art`).
-//! - Character select, next to it: the laser sight's colour, "◀ ━● GREEN ▶"
-//!   (laser.rs), the same way. Only for your own player (COM players have no
+//! - Character select, right of the OK: "Laser Sight" (laser.rs), the same way. Only for your own player (COM players have no
 //!   laser sight).
 //!
-//! The bar changes the colour of the player whose lobby portrait was pressed
+//! The selector changes the colour of the player whose lobby portrait was pressed
 //! last (pressing a portrait opens character select for that player, a COM
 //! one too), else yours. Training's setup has the same portrait buttons but no
-//! colours: choosing for a COM there, character select shows no bars. The screens are told apart by their own layout
+//! colours: choosing for a COM there, character select shows no selectors. The screens are told apart by their own layout
 //! parts: the lobby has the portraits `BtnChara1P`..`4P` (the character by
 //! the portrait's picture on the sheet, 42 points per character), character
 //! select has `ImgChara` (158 points per character) and `BtnPrev` / `BtnNext`.
 
 use crate::gfx::{label_width, Ui};
+use crate::lang::{pick, Word};
 use crate::lyt::{self, Btn, Kind};
 use crate::recolor;
+use crate::selector::{self, By, Icon, Selector};
 use crate::Host;
 use std::sync::Mutex;
 
-/// The bar, landscape points.
-pub const BAR: [f32; 4] = [100.0, 236.0, 98.0, 19.0];
+/// The colour's selector (its value line), landscape points.
+pub const BAR: [f32; 4] = [8.0, 265.0, 142.0, selector::H];
 /// Its name in the D-pad focus list (input.rs).
 pub const BAR_NAME: &str = "PortColor";
-/// The laser colour bar, right of it (under the items). Together they span
-/// the width of the game's box above them (x 100 to 380), with the page
-/// number between them (the game's counter sat on the OK: lyt.rs hides it).
-pub const LASER_BAR: [f32; 4] = [282.0, 236.0, 98.0, 19.0];
-/// The page number ("1 / 3"), between the bars.
+/// The laser sight's, on the other side of the OK.
+pub const LASER_BAR: [f32; 4] = [330.0, 265.0, 142.0, selector::H];
+/// The page number ("1 / 3"), under the character's box (the game's counter
+/// sat on the OK: lyt.rs hides it).
 const PAGE_BOX: [f32; 4] = [202.0, 236.0, 76.0, 19.0];
 pub const LASER_BAR_NAME: &str = "PortLaser";
 /// Width of one character's picture on the lobby portraits' sheet and on the
@@ -41,7 +41,11 @@ pub const LASER_BAR_NAME: &str = "PortLaser";
 const PORTRAIT_W: u32 = 42;
 const PORTRAIT_H: u32 = 28;
 const ART_W: u32 = 158;
-/// The bar's frame, the game's menu green, and its bright edge.
+/// Their names on the screen. (Chinese: the game's font lacks the letters of
+/// "colour" and of "laser" as the simplified script writes it.)
+const COLOUR_WORD: Word = ["Color", "Couleur", "Color", "换色", "換色"];
+const LASER_WORD: Word = ["Laser Sight", "Laser", "L\u{e1}ser", "雷射", "雷射"];
+/// The page number's frame, the game's menu green, and its bright edge.
 const TEAL: [f32; 3] = [0.33, 0.78, 0.68];
 const TEAL_HI: [f32; 3] = [0.66, 0.97, 0.88];
 /// Lobby ball radius (points).
@@ -83,7 +87,16 @@ pub fn lobby_step(slot: usize, d: i32) {
         return;
     }
     let Some(ch) = recolor::lobby_char(slot) else { return };
-    recolor::pick(slot, ch, recolor::next_colour(slot, ch, d));
+    change(slot, ch, d);
+}
+
+/// The next colour nobody else wears (none: no change, no sound).
+fn change(slot: usize, ch: usize, d: i32) {
+    let to = recolor::next_colour(slot, ch, d);
+    if to != recolor::colour_of(slot, ch) {
+        recolor::pick(slot, ch, to);
+        crate::matchscr::change_sound();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -215,23 +228,13 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
         // SAFETY: called on the game's thread, whose GL context is current.
         unsafe { crate::textures::show_art(Some((ch, colour))) };
         let name = recolor::names()[colour].clone();
-        let cy = bar_frame(&mut ui, BAR);
-        let size = 13.0;
-        let tw = label_width(&name, size);
-        let left = BAR[0] + BAR[2] / 2.0 - (12.0 + 5.0 + tw) / 2.0;
-        ui.extend(ball((left + 6.0, cy), 4.5, recolor::swatch(colour)));
-        ui.push(Ui::Label((left + 17.0, cy), name, size, [0.93, 0.93, 0.89, 1.0]));
+        // (Both go round: no ends.)
+        let look = |at, id, name, value, icon| selector::ui(&Selector { at, id, name: Some(name), value, icon, left: true, right: true, live: true });
+        ui.extend(look(BAR, BAR_NAME, pick(&COLOUR_WORD), &name, Icon::Ball(recolor::swatch(colour))));
         page_number(&mut ui, ch);
         if s.edit.is_none_or(|e| e == recolor::local_player()) {
             let (name, rgb) = crate::laser::COLOURS[crate::laser::choice()];
-            let cy = bar_frame(&mut ui, LASER_BAR);
-            let tw = label_width(name, size);
-            let left = LASER_BAR[0] + LASER_BAR[2] / 2.0 - (16.0 + 5.0 + tw) / 2.0;
-            // A beam ending in a dot.
-            ui.push(Ui::Rect([left, cy - 0.75, 12.0, 1.5], [rgb[0], rgb[1], rgb[2], 0.8]));
-            ui.push(Ui::Circle((left + 13.0, cy), 3.0, [rgb[0], rgb[1], rgb[2], 1.0]));
-            ui.push(Ui::Circle((left + 13.0, cy), 1.3, [1.0, 1.0, 1.0, 0.9]));
-            ui.push(Ui::Label((left + 21.0, cy), name.to_string(), size, [0.93, 0.93, 0.89, 1.0]));
+            ui.extend(look(LASER_BAR, LASER_BAR_NAME, pick(&LASER_WORD), name, Icon::Laser(rgb)));
             s.laser = true;
         } else {
             s.laser = false;
@@ -254,17 +257,6 @@ fn page_number(ui: &mut Vec<Ui>, ch: usize) {
     let page = format!("{} / {}", ch + 1, recolor::characters());
     let pw = label_width(&page, size);
     ui.push(Ui::Label((PAGE_BOX[0] + (PAGE_BOX[2] - pw) / 2.0, PAGE_BOX[1] + PAGE_BOX[3] / 2.0), page, size, [0.93, 0.93, 0.89, 1.0]));
-}
-
-/// A bar's backing, frame and arrows; returns its middle's y.
-fn bar_frame(ui: &mut Vec<Ui>, r: [f32; 4]) -> f32 {
-    let [x, y, w, h] = r;
-    let cy = y + h / 2.0;
-    ui.push(Ui::Rect(r, [0.0, 0.0, 0.0, 0.65]));
-    ui.push(Ui::Frame(r, TEAL, 1.0));
-    ui.push(Ui::Tri([(x + 5.0, cy), (x + 13.0, cy - 5.5), (x + 13.0, cy + 5.5)], TEAL));
-    ui.push(Ui::Tri([(x + w - 5.0, cy), (x + w - 13.0, cy - 5.5), (x + w - 13.0, cy + 5.5)], TEAL));
-    cy
 }
 
 /// Character portraits in rows (`ImgIconChara1`..`5`, 40 x 26, the
@@ -372,19 +364,55 @@ pub fn buttons() -> Vec<Btn> {
     v
 }
 
+/// The selector at `at`, for the wheel.
+pub fn value_at(at: (f32, f32)) -> Option<&'static str> {
+    let s = STATE.lock().unwrap();
+    if s.screen != Screen::Select {
+        None
+    } else if contains(BAR, at) {
+        Some(BAR_NAME)
+    } else {
+        Some(LASER_BAR_NAME).filter(|_| s.laser && contains(LASER_BAR, at))
+    }
+}
+
+/// Where the selection box goes from `from` on character select: the page
+/// arrows, and under them the selectors with OK between them. None: by the
+/// places on the screen; `Some(None)`: nowhere.
+pub fn step_box<'a>(list: &[&'a Btn], from: &Btn, dir: (i32, i32)) -> Option<Option<&'a Btn>> {
+    let to = neighbour(&from.name, dir).filter(|_| STATE.lock().unwrap().screen == Screen::Select)?;
+    if to.is_empty() {
+        return Some(None);
+    }
+    list.iter().copied().find(|b| b.name == to).map(Some)
+}
+
+fn neighbour(from: &str, dir: (i32, i32)) -> Option<&'static str> {
+    Some(match (from, dir) {
+        ("BtnOK", (-1, 0)) => BAR_NAME,
+        ("BtnOK", (1, 0)) => LASER_BAR_NAME,
+        (BAR_NAME, (1, 0)) | (LASER_BAR_NAME, (-1, 0)) => "BtnOK",
+        (BAR_NAME, (0, -1)) | ("BtnNext", (-1, 0)) => "BtnPrev",
+        (LASER_BAR_NAME, (0, -1)) | ("BtnPrev", (1, 0)) => "BtnNext",
+        ("BtnPrev", (0, 1)) => BAR_NAME,
+        ("BtnNext", (0, 1)) => LASER_BAR_NAME,
+        (BAR_NAME | LASER_BAR_NAME, _) => "",
+        _ => return None,
+    })
+}
+
 /// One of the port's bars (by its focus name).
 pub fn is_bar(name: &str) -> bool {
     name == BAR_NAME || name == LASER_BAR_NAME
 }
 
-/// LB / RB on one of the port's bars (by its focus name). True: it was one.
-pub fn step_bar(name: &str, d: i32) -> bool {
+/// One step of one of the port's bars (by its focus name).
+pub fn step_bar(name: &str, d: i32) {
     match name {
         BAR_NAME => step(d),
         LASER_BAR_NAME => crate::laser::step(d),
-        _ => return false,
+        _ => {}
     }
-    true
 }
 
 /// The colour bar: the next (+1) or previous (-1) colour.
@@ -394,7 +422,7 @@ pub fn step(d: i32) {
         let Some(ch) = s.sel_ch.filter(|_| s.screen == Screen::Select) else { return };
         (s.edit.unwrap_or_else(recolor::local_player), ch)
     };
-    recolor::pick(slot, ch, recolor::next_colour(slot, ch, d));
+    change(slot, ch, d);
 }
 
 /// Character select will be for player `slot` (matchscr.rs: Training's rows
@@ -417,8 +445,9 @@ pub fn set_lobby_edit(slot: usize) {
 }
 
 /// A finger or click going down at `at` (landscape points), before the game
-/// sees it. True: it is the port's (the game must not get it).
-pub fn press(at: (f32, f32)) -> bool {
+/// sees it. True: it is the port's (the game must not get it). `selectors`: it
+/// may press those (touch.rs).
+pub fn press(at: (f32, f32), selectors: bool) -> bool {
     let screen = {
         let mut s = STATE.lock().unwrap();
         if matches!(s.screen, Screen::Lobby | Screen::Setup) {
@@ -434,15 +463,42 @@ pub fn press(at: (f32, f32)) -> bool {
         }
         s.screen
     };
-    // The left arrow's third goes back; the rest (the centre too: A) on.
-    let d = |r: [f32; 4]| if at.0 < r[0] + r[2] * 0.3 { -1 } else { 1 };
-    if screen == Screen::Select && contains(BAR, at) {
-        step(d(BAR));
-        return true;
+    let Some(name) = value_at(at).filter(|_| selectors && screen == Screen::Select) else { return false };
+    let part = selector::hit(if name == BAR_NAME { BAR } else { LASER_BAR }, at).unwrap_or(0);
+    if part != 0 {
+        selector::light(name, part, By::Mouse);
     }
-    if screen == Screen::Select && STATE.lock().unwrap().laser && contains(LASER_BAR, at) {
-        crate::laser::step(d(LASER_BAR));
-        return true;
+    // (The value itself, A too: the next one.)
+    step_bar(name, if part == 0 { 1 } else { part });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words() {
+        [COLOUR_WORD, LASER_WORD].iter().for_each(crate::lang::tests::check);
     }
-    false
+
+    #[test]
+    fn the_box_on_character_select() {
+        let btn = |name: &str| Btn { name: name.into(), root: String::new(), kind: Kind::Button, enabled: true, rect: [0.0; 4], pics: Vec::new() };
+        assert_eq!(neighbour("BtnOK", (-1, 0)), Some(BAR_NAME));
+        assert_eq!(neighbour(BAR_NAME, (1, 0)), Some("BtnOK"));
+        assert_eq!(neighbour(BAR_NAME, (0, -1)), Some("BtnPrev"));
+        assert_eq!(neighbour("BtnNext", (0, 1)), Some(LASER_BAR_NAME));
+        // The left end: it stays there.
+        assert_eq!(neighbour(BAR_NAME, (-1, 0)), Some(""));
+        assert_eq!(neighbour("BtnOK", (0, -1)), None);
+        STATE.lock().unwrap().screen = Screen::Select;
+        let all = ["BtnOK", BAR_NAME, "BtnPrev", "BtnNext"].map(btn);
+        let list: Vec<&Btn> = all.iter().collect();
+        assert_eq!(step_box(&list, &all[0], (-1, 0)).flatten().map(|b| b.name.as_str()), Some(BAR_NAME));
+        assert!(matches!(step_box(&list, &all[1], (0, 1)), Some(None)));
+        // A COM has no laser selector: by the places.
+        assert!(step_box(&list, &all[0], (1, 0)).is_none());
+        STATE.lock().unwrap().screen = Screen::Other;
+    }
 }

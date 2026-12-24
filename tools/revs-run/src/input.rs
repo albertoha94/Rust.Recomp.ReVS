@@ -45,6 +45,7 @@ use crate::colorui;
 use crate::gfx::{Badge, Ui};
 use crate::lyt::{self, Btn, Kind};
 use crate::notice::{self, Scheme};
+use crate::selector::{self, By};
 use crate::touch;
 use crate::window::Input;
 use crate::{Cpu, Host};
@@ -56,7 +57,7 @@ use std::sync::Mutex;
 /// Finger of the virtual stick (gameplay) and of the swipe (menus).
 const STICK: usize = 2;
 /// Fingers of the buttons: FIRST + index in the layout's table.
-const FIRST: usize = 3;
+pub(crate) const FIRST: usize = 3;
 /// Finger of the help button (Select / F1), after the menu table's.
 const HELP: usize = FIRST + 2 + 6;
 
@@ -1134,6 +1135,41 @@ fn hold(h: &mut Host, c: &mut Cpu, id: usize, down: bool, at: (f32, f32)) {
     }
 }
 
+/// The button is a selector: a value to step through (selector.rs).
+fn is_selector(name: &str) -> bool {
+    crate::matchscr::is_value(name) || colorui::is_bar(name) || crate::ctlpage::is_value(name)
+}
+
+/// The selector at `at` that can be changed now.
+fn selector_at(at: (f32, f32)) -> Option<&'static str> {
+    crate::matchscr::value_at(at).or_else(|| colorui::value_at(at)).or_else(|| crate::ctlpage::value_at(at))
+}
+
+/// Steps it; `held`: not the first step of a held button (only values in order
+/// go on then).
+fn step_value(name: &str, d: i32, held: bool) {
+    if crate::ctlpage::is_value(name) {
+        crate::ctlpage::step(name, d);
+    } else if colorui::is_bar(name) {
+        if !held {
+            colorui::step_bar(name, d);
+        }
+    } else {
+        crate::matchscr::step_value(name, d, held);
+    }
+}
+
+/// The game's own button that tells a picture has the button `name`.
+fn game_button(name: &str) -> &str {
+    if crate::ctlpage::is_value(name) {
+        "Inc"
+    } else if colorui::is_bar(name) {
+        "BtnOK"
+    } else {
+        crate::matchscr::game_button(name)
+    }
+}
+
 /// Window events and scripted taps: called by the run loop on every pass.
 pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let mut guard = STATE.lock().unwrap();
@@ -1298,7 +1334,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 if p == 0 {
                     let at = touch::window_to_landscape(h, x, y).unwrap_or((-1.0, -1.0));
                     let btns = lyt::buttons();
-                    s.mouse_blocked = back_button(&btns).is_some_and(|b| b.contains(at));
+                    // (A selector can be over it: that press is its own.)
+                    s.mouse_blocked = selector_at(at).is_none() && back_button(&btns).is_some_and(|b| b.contains(at));
                     if btns.iter().any(|b| b.name == "BtnHelp" && b.enabled && b.contains(at)) {
                         s.help_pressed_at = now;
                     }
@@ -1436,7 +1473,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     } else {
         Screen::Gameplay
     };
-    // The port's colour menus (lobby chips, the character select bar).
+    // The port's colour menus (lobby chips, character select's selectors).
     let port_ui = colorui::frame(h, &btns, screen == Screen::Menu);
     btns.extend(colorui::buttons());
     let inventory_opened = screen == Screen::Inventory && s.screen != Some(Screen::Inventory);
@@ -1664,8 +1701,22 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             s.nav_next = now + if nav != s.nav { NAV_DELAY } else { NAV_REPEAT };
             if let Some(from) = cur {
                 let l = ((nav.0 * nav.0 + nav.1 * nav.1) as f32).sqrt();
-                // (The Match screen: fixed neighbours.)
-                cur = if crate::matchscr::up() { crate::matchscr::step(&list, from, nav) } else { step(&list, from, nav.0 as f32 / l, nav.1 as f32 / l) }.or(cur);
+                // (The Match screen and character select: fixed neighbours.)
+                cur = if crate::ctlpage::is_value(&from.name) && nav.1 == 0 {
+                    // Alone on its line: left / right change it.
+                    if nav != s.nav {
+                        selector::light(&from.name, nav.0, By::Key);
+                    }
+                    crate::ctlpage::step(&from.name, nav.0);
+                    cur
+                } else if crate::matchscr::up() {
+                    crate::matchscr::step(&list, from, nav)
+                } else if let Some(to) = colorui::step_box(&list, from, nav) {
+                    to
+                } else {
+                    step(&list, from, nav.0 as f32 / l, nav.1 as f32 / l)
+                }
+                .or(cur);
             } else {
                 cur = top(&list);
             }
@@ -1686,12 +1737,11 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let focused = cur.cloned();
         // LB / RB (Q / E) on a lobby portrait: that player's colour, one per press.
         let portrait = focused.as_ref().filter(|b| crate::matchscr::colour_row(&b.name)).and_then(|b| colorui::portrait_slot(&b.name));
-        // A character select colour bar has the focus.
-        let value = focused.as_ref().map(|b| b.name.as_str()).filter(|n| crate::matchscr::is_value(n)).map(str::to_string);
-        let players = value.is_some();
-        let bar = players || focused.as_ref().is_some_and(|b| colorui::is_bar(&b.name));
+        // A selector has the focus (selector.rs).
+        let value = focused.as_ref().map(|b| b.name.as_str()).filter(|n| is_selector(n)).map(str::to_string);
+        let bar = value.is_some();
         // Screens whose LB / RB (and Q / E) turn pages: stage select,
-        // character select with the box off its colour bars, the results.
+        // character select with the box off its selectors, the results.
         let results = pages && s.results_since.is_some();
         let page_screen = crate::matchscr::stage_page() || results || pages && !bar && portrait.is_none();
         let lb = s.pad.contains(&Button::LeftShoulder) || s.keys.contains(&K::Q);
@@ -1704,31 +1754,27 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 colorui::lobby_step(slot, 1);
             }
         }
-        // LB / RB (Q / E) on a character select bar (outfit or laser
-        // colour): the previous / next colour. The D-pad moves between the
-        // bars like between buttons.
-        if let Some(b) = focused.as_ref().filter(|_| bar) {
-            if lb && !s.lb_held {
-                colorui::step_bar(&b.name, -1);
-            }
-            if rb && !s.rb_held {
-                colorui::step_bar(&b.name, 1);
-            }
-        }
-        // The Match screen's type and number: held, the number goes on (and
-        // stops at its ends).
+        // LB / RB (Q / E) on a selector: the previous / next. Held, the
+        // number of players and the aim speeds go on (and stop at their ends).
         if let Some(name) = value.as_ref().filter(|_| lb != rb) {
-            let first = if lb { !s.lb_held } else { !s.rb_held };
+            let (first, d) = if lb { (!s.lb_held, -1) } else { (!s.rb_held, 1) };
+            if first {
+                selector::light(name, d, By::Key);
+            }
             if first || now >= s.value_next {
                 s.value_next = now + if first { NAV_DELAY } else { NAV_REPEAT };
-                crate::matchscr::step_value(name, if lb { -1 } else { 1 }, !first);
+                step_value(name, d, !first);
             }
         }
-        // The wheel over it (or with the box on it, the pointer hidden).
+        if !lb && !rb && nav.0 == 0 {
+            selector::lift(By::Key);
+        }
+        // The wheel over one (or with the box on it, the pointer hidden).
         let wheel = std::mem::take(&mut s.wheel);
-        let under = if s.pointer_shown { crate::matchscr::value_at(s.pointer).map(str::to_string) } else { value };
+        let under = if s.pointer_shown { selector_at(s.pointer).map(str::to_string) } else { value };
         if let Some(name) = under.filter(|_| wheel != 0) {
-            crate::matchscr::step_value(&name, wheel.signum(), false);
+            selector::light(&name, wheel.signum(), By::Wheel);
+            step_value(&name, wheel.signum(), false);
         }
         if let Some(b) = &focused {
             crate::matchscr::at(&b.name);
@@ -1823,7 +1869,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             use crate::actions::Act;
             if s.auto_help && focused.is_none() {
                 acts.push(Act::Close);
-            } else if players {
+            } else if bar {
                 acts.push(Act::Change);
             } else if !list.is_empty() {
                 acts.push(Act::Select);
@@ -1851,8 +1897,6 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             }
             if portrait.is_some() && colorui::in_lobby() {
                 acts.insert(1, Act::Colour);
-            } else if bar && !players {
-                acts.push(Act::Colour);
             } else if results {
                 // The results: Select and Page only (with Help and OK too
                 // the bar reached OK; F1 / View and Start still work).
@@ -1878,7 +1922,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             // Start presses OK where it is (the actions bar may have moved it up).
             let ok = btns.iter().find(|b| b.name == "BtnOK" && b.enabled).map(|b| b.centre());
             let bumper = |bd: &Bind| bd.pad.iter().any(|p| matches!(p, Button::LeftShoulder | Button::RightShoulder));
-            // Stage select, character select (box not on a colour bar) and
+            // Stage select, character select (box not on a selector) and
             // the results: Q / E turn the pages, as LB / RB do.
             let page_key = |bd: &Bind| {
                 page_screen
@@ -1899,7 +1943,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         }
         if let Some(b) = &focused {
             focus_rect = Some(b.rect);
-            box_on = lyt::button_at(crate::matchscr::game_button(&b.name));
+            box_on = lyt::button_at(game_button(&b.name));
         }
         // The Match screen fades with the game's list: the box and the
         // actions bar go and come with it, as they were.
