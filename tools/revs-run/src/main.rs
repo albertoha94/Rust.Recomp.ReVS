@@ -45,6 +45,7 @@ mod lyt;
 mod mcts;
 mod recolor;
 mod split;
+mod texload;
 mod textures;
 mod tweaks;
 mod flow;
@@ -1237,6 +1238,7 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     }
     if addr == RENDER {
         tweaks::each_frame(host());
+        texload::tidy();
         eight::each_frame(host());
         crash::test(host(), &mut *c);
         RENDER_APP.store((*c).r[0], std::sync::atomic::Ordering::Relaxed);

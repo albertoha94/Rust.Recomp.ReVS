@@ -993,6 +993,24 @@ fn paint(key: (usize, bool, u32, u32), parts: &[Part], size: f64, look: Look, px
     }
 }
 
+/// Texture `key` is a character's outfit.
+pub fn is_outfit(key: u64) -> bool {
+    recipes().chars.iter().any(|c| c.hash == key)
+}
+
+/// Works out the pixels outfit `key` covers ahead of its first `apply`
+/// (texload.rs, on a thread), from its image as loaded.
+pub fn prepare_outfit(key: u64, w: u32, h: u32, px: &[u8]) {
+    let Some(ch) = recipes().chars.iter().position(|c| c.hash == key) else { return };
+    let (c, at) = (&recipes().chars[ch], (ch, false, w, h));
+    let have = |s: &Option<HashMap<_, _>>| s.as_ref().is_some_and(|m| m.contains_key(&at));
+    if have(&CACHE.lock().unwrap()) {
+        return;
+    }
+    let pixels = std::sync::Arc::new(prepare(&c.parts, c.size, w as usize, h as usize, px));
+    CACHE.lock().unwrap().get_or_insert_with(HashMap::new).entry(at).or_insert(pixels);
+}
+
 /// Recolours an RGBA image of the outfit (any size) in place.
 pub fn apply(v: Variant, w: u32, h: u32, px: &mut [u8]) {
     let r = recipes();

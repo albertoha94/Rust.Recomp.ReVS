@@ -821,6 +821,9 @@ static LOAD_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
 const LOAD_GRID: Grid = Grid { orig_mid: 67.0, orig_step: 42.0, mid: 56.5, step: 21.0 };
 
 pub fn on_load_render(h: &Host) {
+    if frame(h).wrapping_sub(LOAD_FRAME.load(Relaxed)) > 1 {
+        crate::texload::match_loading(h);
+    }
     LOAD_FRAME.store(frame(h), Relaxed);
 }
 

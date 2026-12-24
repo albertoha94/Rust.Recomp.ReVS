@@ -1304,6 +1304,36 @@ With the weapon raised the aim turns as far as the mouse moved (`aim.rs`, from t
   moving target, also players 3 and 4), rockets and grenades fly where aimed; the keyboard and a controller give the
   angles of 0.4.3. Not checked: a real mouse (speed, capture and release, second monitor).
 
+## Loading a match (2026-12-23)
+
+From OK on the Match screen to the match. Timed by the log (`REVS_BTNLOG=1`: OK's tap to the first
+`Sub_lytHealthBar`), `REVS_STEPLOG=60` shows the long steps.
+
+| Part (alone, 8 players) | Time | Who |
+|---|---|---|
+| "Beginning mission", its fade | 1.4 s | the game's own pace |
+| Loading screen at full light (`BioVS_Hdl_LocLoad`) | 0.6 s | the game: about 1 s at least (`_Frame_Loading` state 1, its timer) |
+| Its fade-out (`Bio4_DispCtrl::SetFadeOut`, 500 ms, called at 0x54aec) | 0.6 s | the game |
+| Black: `_SendGameStart` until everyone is ready, then task 25 | 0.6 s | the game |
+| Black: the match's first drawn step, images to GL | 0.4-0.7 s | one step, the picture stands still |
+
+- **Players 5-8 were waited for (since 0.4.2; a match alone with more than 4 players): 10 s in every match.**
+  `Bio4_CTTask_DataLoad::_SendGameStart` (0x5332c) starts the match when `BioVS_Protocol::IsReady()` (0x75b18) says that
+  every player up to the count at +0x154c is in and has 4 in the words at +0x14fc, or after 200 steps. The words of
+  players 5-8 stay 1: they are the computer's and nobody reports them. `eight.rs` `is_ready` answers for players 2-4
+  only. In Local Match the count stays the game's 4, so it never waited there; people who still load are waited for as
+  before.
+- **The enlarged images were read in the match's first step** (1.3 to 3 s with the picture standing still; a stage's is
+  4096 x 4096). `texload.rs` reads them on up to 4 threads from the loading screen's first frame, with the outfits'
+  colour pixels (`recolor.rs` `prepare_outfit`); `textures.rs` takes them at the upload. The lists there (stage,
+  outfits, always) come from what each stage's first step uploaded: a wrong or missing entry only costs time. What is
+  left 8 s after the last use is let go.
+- `png_read` unfilters each row where it lands, whole pixels at once: 4096 x 4096 in 0.27 s instead of 0.5, and without
+  a second 64 MB buffer.
+- To keep the loading screen up until the match shows: the last full picture is the one before `SetFadeOut` (return
+  address 0x54af0); `Gfx::kept` holds a picture while the game draws on unseen; the match is there at the first frame
+  that draws `Sub_lytHealthBar`.
+
 ## Quit question (2026-12-21)
 
 B / Esc / Backspace on the main menu ask "Quit game?" instead of closing the game (spec `out/plans/quit-question.md`, mock

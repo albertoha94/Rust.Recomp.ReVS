@@ -170,7 +170,8 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
     let variant = outfit.and_then(|o| o.variant);
     let mut tex_w = w;
     if let Some(path) = st.load.get(&key) {
-        match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| png_read(&b)) {
+        let ahead = crate::texload::take(key);
+        match ahead.map_or_else(|| std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| png_read(&b)), Ok) {
             Ok((w2, h2, mut px)) => {
                 if key == crate::esrgan::MENU_FONT && crate::split::child().is_none() {
                     // Still the game's own image: the file isn't uploaded yet.
@@ -1507,6 +1508,59 @@ pub(crate) fn png_write(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The enlarged files of these images, for those that have one.
+pub fn enlarged(keys: impl Iterator<Item = u64>) -> Vec<(u64, PathBuf)> {
+    let st = STATE.lock().unwrap();
+    let Some(st) = st.as_ref() else { return Vec::new() };
+    keys.filter_map(|k| Some((k, st.load.get(&k)?.clone()))).collect()
+}
+
+/// Undoes a PNG row's filter in place. `above`: the row over it, finished
+/// (empty: the first one, as if all 0). RGBA rows take whole pixels at once.
+fn unfilter(f: u8, bpp: usize, above: &[u8], row: &mut [u8]) {
+    let first = above.is_empty();
+    // Four bytes at once, each on its own: sum, and mean rounded down.
+    let add = |a: u32, b: u32| ((a & 0x7f7f_7f7f) + (b & 0x7f7f_7f7f)) ^ ((a ^ b) & 0x8080_8080);
+    let mean = |a: u32, b: u32| (a & b) + (((a ^ b) & 0xfefe_fefe) >> 1);
+    let get = |p: &[u8]| u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+    match (f, bpp) {
+        (0, _) => {}
+        (2, _) => row.iter_mut().zip(above).for_each(|(v, u)| *v = v.wrapping_add(*u)),
+        (1, 4) => {
+            let mut a = 0;
+            for p in row.chunks_exact_mut(4) {
+                a = add(get(p), a);
+                p.copy_from_slice(&a.to_le_bytes());
+            }
+        }
+        (3, 4) if !first => {
+            let mut a = 0;
+            for (p, u) in row.chunks_exact_mut(4).zip(above.chunks_exact(4)) {
+                a = add(get(p), mean(a, get(u)));
+                p.copy_from_slice(&a.to_le_bytes());
+            }
+        }
+        _ => {
+            for x in 0..row.len() {
+                let a = if x >= bpp { row[x - bpp] as i32 } else { 0 };
+                let u = if first { 0 } else { above[x] as i32 };
+                let c = if x >= bpp && !first { above[x - bpp] as i32 } else { 0 };
+                let pred = match f {
+                    1 => a,
+                    3 => (a + u) / 2,
+                    4 => {
+                        let p = a + u - c;
+                        let (pa, pb, pc) = ((p - a).abs(), (p - u).abs(), (p - c).abs());
+                        if pa <= pb && pa <= pc { a } else if pb <= pc { u } else { c }
+                    }
+                    _ => 0,
+                };
+                row[x] = row[x].wrapping_add(pred as u8);
+            }
+        }
+    }
+}
+
 /// PNG (8-bit RGB or RGBA, not interlaced) -> (w, h, RGBA8).
 pub(crate) fn png_read(b: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     use std::io::Read;
@@ -1531,33 +1585,16 @@ pub(crate) fn png_read(b: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         (8, 6, 0) => 4,
         _ => return Err(format!("unsupported PNG (depth {depth}, colour type {ct}, interlace {lace})")),
     };
-    let mut raw = Vec::new();
-    flate2::read::ZlibDecoder::new(&idat[..]).read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    // Row by row, each unfiltered where it lands (a stage's image is 64 MB).
     let s = w as usize * bpp;
-    if raw.len() < (s + 1) * h as usize {
-        return Err("image data cut short".into());
-    }
+    let mut z = flate2::bufread::ZlibDecoder::new(&idat[..]);
     let mut px = vec![0u8; s * h as usize];
-    for y in 0..h as usize {
-        let f = raw[y * (s + 1)];
-        for x in 0..s {
-            let v = raw[y * (s + 1) + 1 + x];
-            let a = if x >= bpp { px[y * s + x - bpp] as i32 } else { 0 };
-            let u = if y > 0 { px[(y - 1) * s + x] as i32 } else { 0 };
-            let c = if x >= bpp && y > 0 { px[(y - 1) * s + x - bpp] as i32 } else { 0 };
-            let pred = match f {
-                1 => a,
-                2 => u,
-                3 => (a + u) / 2,
-                4 => {
-                    let p = a + u - c;
-                    let (pa, pb, pc) = ((p - a).abs(), (p - u).abs(), (p - c).abs());
-                    if pa <= pb && pa <= pc { a } else if pb <= pc { u } else { c }
-                }
-                _ => 0,
-            };
-            px[y * s + x] = v.wrapping_add(pred as u8);
-        }
+    let mut above = &mut [][..];
+    for row in px.chunks_exact_mut(s.max(1)) {
+        let mut f = [0u8];
+        z.read_exact(&mut f).and_then(|_| z.read_exact(row)).map_err(|e| format!("image data: {e}"))?;
+        unfilter(f[0], bpp, above, row);
+        above = row;
     }
     if bpp == 3 {
         px = px.chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
@@ -1720,6 +1757,40 @@ mod tests {
         let (w, h, back) = super::png_read(&super::png_write(5, 3, &px)).unwrap();
         assert_eq!((w, h), (5, 3));
         assert_eq!(back, px);
+    }
+
+    /// Every row filter, with 3 and 4 bytes a pixel, against its definition.
+    #[test]
+    fn png_filters() {
+        for bpp in [3usize, 4] {
+            let n = 7 * bpp;
+            let rows: Vec<Vec<u8>> = (0..11).map(|y| (0..n).map(|x| (x * x * 31 + y * 97 + x * y * 13) as u8).collect()).collect();
+            for f in 0..5u8 {
+                for y in 0..rows.len() {
+                    let none = vec![0u8; n];
+                    let (row, up) = (&rows[y], if y > 0 { &rows[y - 1] } else { &none });
+                    let left = |r: &Vec<u8>, x: usize| if x >= bpp { r[x - bpp] as i32 } else { 0 };
+                    let mut got: Vec<u8> = (0..n)
+                        .map(|x| {
+                            let (a, b, c) = (left(row, x), up[x] as i32, left(up, x));
+                            let near = |v: i32| (a + b - c - v).abs();
+                            let pred = match f {
+                                0 => 0,
+                                1 => a,
+                                2 => b,
+                                3 => (a + b) / 2,
+                                _ if near(a) <= near(b) && near(a) <= near(c) => a,
+                                _ if near(b) <= near(c) => b,
+                                _ => c,
+                            };
+                            row[x].wrapping_sub(pred as u8)
+                        })
+                        .collect();
+                    super::unfilter(f, bpp, if y > 0 { up } else { &[] }, &mut got);
+                    assert_eq!(&got, row, "filter {f}, {bpp} bytes, row {y}");
+                }
+            }
+        }
     }
 
     #[test]

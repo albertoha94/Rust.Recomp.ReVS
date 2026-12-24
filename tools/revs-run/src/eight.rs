@@ -829,7 +829,37 @@ pub fn on_players8(payload: Vec<u8>) {
 /// `_BioVS_PrtUnreliableSend::Send`: msg8.rs `fix_send_mask`.
 const MSG_SEND: u32 = 0xa1c90;
 
-pub const HOOKS: [u32; 58] = [SET_JOIN_PEOPLE, LOC_CHAR_GET, LOC_CHAR_SET, SET_MY_CHAR, PEER_TO_OWNER, OWNER_TO_PEER, CH_RANGE_DAMAGE_POS, ENTRY_AI, NAME_UNCODE, SHOW_MESSAGE, BARREL_EXPLODE, FIX_AIM_DAMAGE, FIX_RANGE_DAMAGE, FIX_NORMAL_MAIN, FIX_SET_STATE, CH_RANGE_DAMAGE, TRAP_ENTRY, TRA_CHANGE, TRA_CHAR_GET, TRA_CHAR_SET, TRA_RESET, CREATE_CH_RPC, DATA_DTOR, DATA_TERM, DATA_TERM_EXTRA, DATA_PURGE_TEX, FIX_ENTRY, MINE_SET_OWNER, MINE_GET_OWNER, MINE_EXPLODE, MSG_SEND, LOAD_SEND, LOAD_RECV, RPC_SET_CH, PL_SET_CH, MVT_ENTRY, CH_USE_MDL, SET_MARKER, GET_LANGUAGE, CH_DRAW, HIT_GUN, PLAYER_TO_BOX, UPDATE_LOOK, FIX_OBJ_STATE, GET_RPC_PLAYER_NO, GET_RPC_IDX, BOX_TO_PLAYER, GET_USE_BOX_ID, RPC_INIT, TRA_CHAR_ID, FIELD_CTOR, OBJBOX_CTOR, GET_EVE_HANDLER, EVE_CLEAR, SCORE_LIST_DRAW, ROW_DRAW, KILL_PLAYER, ADD_SCORE];
+/// `BioVS_Protocol::IsReady() const`: every other player has loaded the match
+/// (asked each step by the player who hosts it, `_SendGameStart`; a match
+/// alone too). While it says no the match waits, at most 200 steps (10 s).
+const IS_READY: u32 = 0x75b18;
+/// A player's word in the protocol's table once they are ready.
+const READY: u32 = 4;
+/// The protocol's `IsEntry(player)` (virtual) and its number of players.
+const IS_ENTRY_SLOT: u32 = 0x18;
+const COUNT: u32 = 0x154c;
+
+/// Every other player among the game's four is in and ready: the game's own
+/// answer. Players 5-8 are left out: they are always the computer's, loaded
+/// with this window's own load, and nobody ever reports them ready, so with
+/// more than 4 players every match waited the full 10 seconds.
+fn all_ready(count: u32, mut entry: impl FnMut(u32) -> bool, mut word: impl FnMut(u32) -> u32) -> bool {
+    (1..count.min(4)).all(|p| entry(p) && word(p) == READY)
+}
+
+fn is_ready(h: &mut Host, c: &mut Cpu) -> bool {
+    let net = c.r[0];
+    let count = h.rd32(net + COUNT);
+    if !layout() || count <= 4 {
+        return false;
+    }
+    let entry = h.rd32(h.rd32(net) + IS_ENTRY_SLOT);
+    let ready = all_ready(count, |p| crate::guest_call(c, entry, &[net, p]) != 0, |p| h.rd32(net + revs_analyze::eight::FLAGS + 4 * p));
+    c.r[0] = ready as u32;
+    true
+}
+
+pub const HOOKS: [u32; 59] = [IS_READY, SET_JOIN_PEOPLE, LOC_CHAR_GET, LOC_CHAR_SET, SET_MY_CHAR, PEER_TO_OWNER, OWNER_TO_PEER, CH_RANGE_DAMAGE_POS, ENTRY_AI, NAME_UNCODE, SHOW_MESSAGE, BARREL_EXPLODE, FIX_AIM_DAMAGE, FIX_RANGE_DAMAGE, FIX_NORMAL_MAIN, FIX_SET_STATE, CH_RANGE_DAMAGE, TRAP_ENTRY, TRA_CHANGE, TRA_CHAR_GET, TRA_CHAR_SET, TRA_RESET, CREATE_CH_RPC, DATA_DTOR, DATA_TERM, DATA_TERM_EXTRA, DATA_PURGE_TEX, FIX_ENTRY, MINE_SET_OWNER, MINE_GET_OWNER, MINE_EXPLODE, MSG_SEND, LOAD_SEND, LOAD_RECV, RPC_SET_CH, PL_SET_CH, MVT_ENTRY, CH_USE_MDL, SET_MARKER, GET_LANGUAGE, CH_DRAW, HIT_GUN, PLAYER_TO_BOX, UPDATE_LOOK, FIX_OBJ_STATE, GET_RPC_PLAYER_NO, GET_RPC_IDX, BOX_TO_PLAYER, GET_USE_BOX_ID, RPC_INIT, TRA_CHAR_ID, FIELD_CTOR, OBJBOX_CTOR, GET_EVE_HANDLER, EVE_CLEAR, SCORE_LIST_DRAW, ROW_DRAW, KILL_PLAYER, ADD_SCORE];
 /// `GM_CtrlMain_EventHandler::_AddScore(long)` (REVS_EIGHT_SCORES).
 const ADD_SCORE: u32 = 0x12aa7c;
 fn scores_log() -> bool {
@@ -1028,6 +1058,10 @@ pub fn team() -> bool {
 pub fn set_players(n: u32) {
     PLAYERS.store(n.clamp(2, revs_analyze::eight::MAX_PLAYERS), std::sync::atomic::Ordering::Relaxed);
 }
+/// The stage (0-2) of the match being loaded.
+pub fn stage(h: &Host) -> usize {
+    h.rd8(if h.rd8(COMMON + VS_MODE) == TRAINING_MODE { TRA_STAGE_AT } else { VS_STAGE_AT }) as usize
+}
 /// The number chosen (`set_players`), whatever is being played now.
 pub fn chosen() -> u32 {
     PLAYERS.load(std::sync::atomic::Ordering::Relaxed)
@@ -1192,6 +1226,7 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
             }
             false
         }
+        IS_READY => is_ready(h, c),
         LOC_CHAR_GET | LOC_CHAR_SET | SET_MY_CHAR => lobby_com_select(c, addr),
         ENTRY_AI => {
             entry_ai(h, c);
@@ -2031,6 +2066,17 @@ mod tests {
     fn named(one: &str, n: u32) -> String {
         let v: Vec<u16> = one.encode_utf16().collect();
         String::from_utf16(&super::numbered(&v, n)).unwrap()
+    }
+
+    /// The match waits for the people (players 2-4), never for players 5-8.
+    #[test]
+    fn only_the_first_four_are_waited_for() {
+        let ready = |count, words: [u32; 8]| super::all_ready(count, |p| words[p as usize] != 0, |p| words[p as usize]);
+        assert!(ready(8, [0, 4, 4, 4, 0, 0, 0, 0]));
+        assert!(ready(6, [0, 4, 4, 4, 1, 3, 0, 0]));
+        assert!(!ready(8, [0, 4, 3, 4, 4, 4, 4, 4]), "player 3 still loads");
+        assert!(!ready(5, [0, 4, 4, 0, 4, 0, 0, 0]), "player 4 isn't in yet");
+        assert!(ready(2, [0, 4, 0, 0, 0, 0, 0, 0]));
     }
 
     #[test]
