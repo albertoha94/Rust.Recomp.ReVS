@@ -232,6 +232,8 @@ pub fn jumped(menu: bool) {
     if menu {
         ENDED.store(false, Relaxed);
         LEAVING.store(false, Relaxed);
+        LAST_STEP.store(0, Relaxed);
+        STATE.lock().unwrap().live = false;
         if ALONE.swap(false, Relaxed) {
             // (QUITTING stays: the match is still drawn once.)
             STATE.lock().unwrap().core = Core::START;
@@ -306,10 +308,22 @@ pub fn go_on() -> Answer {
     press(Ask::GoOn)
 }
 
+/// When the match last ran a step (`now`'s bits); it does while it stands.
+static LAST_STEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Without a step for this long (seconds) it is no longer on.
+const GONE: f64 = 1.0;
+
+/// The match is on. `live` keeps its last value after it, so the lobby
+/// paused when the window lost the focus (user, 2026-12-24).
+fn in_match() -> bool {
+    let last = f64::from_bits(LAST_STEP.load(Relaxed));
+    last > 0.0 && now() - last < GONE
+}
+
 /// Player 1's part: the window lost the focus.
 pub fn focus_lost() {
     let mut g = STATE.lock().unwrap();
-    if g.live && me() == Some(0) {
+    if g.live && in_match() && me() == Some(0) {
         println!("pause: the window lost the focus");
         g.core.focus_lost(now());
     }
@@ -455,6 +469,9 @@ fn ending_step(h: &Host, c: &mut Cpu) -> bool {
 
 /// At the entry of a HOOKS function; true: the game's own is skipped.
 pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) -> bool {
+    if addr == MIS_FRAME {
+        LAST_STEP.store(now().to_bits(), Relaxed);
+    }
     if addr == MIS_FRAME && !QUITTING.load(Relaxed) {
         let one = crate::split::child().is_none() && crate::split::players() <= 1 && crate::gamekit::connected_peers() == 0;
         ALONE.store(one && [TRAINING, COIN_SHOOT].contains(&h.rd8(VS_MODE)), Relaxed);

@@ -1673,6 +1673,10 @@ Matches with 4 players behave as before.
   still had the session at Coin Shoot's match start (+4 made, its places, "VERSUS"; `BioVS_CommonData` identical).
   `BioVS_LocalConnect::Close()` (0xaac18) is now called where the port leaves the Match screen for the main menu,
   and again when Coin Shoot opens. The Match screen keeps its number (its own file) and connects again when opened.
+- **Coin Shoot's players 5-8** (eight.rs `players`, 2026-12-24): after a match with more than 4, Coin Shoot had P5 and P8 of
+  it: `Close()` clears the game's four places, and the count was still the Match screen's. With VS mode 3 `players()` is 4,
+  read from the game each time (Local Match sets its own mode before it connects). Seen in the log: Coin Shoot must not
+  print `eight: own models of ...`.
 - **OK above the bar from the first picture** (lyt.rs `select_ok`, `coin_stage`, 2026-12-20): lyt.rs moved a button
   up only once the actions bar reached it (`clear_bar`); a page's first picture still had the last screen's bar, so
   OK showed at the game's y 280 for a picture and then jumped to 252 (and on the Match screen's stage page it jumped
@@ -1802,6 +1806,9 @@ Rust panic and, on Windows, a fault nobody handled print the same events. All of
   (Local Match) or 3 (Coin Shoot), makes `me()` player 1. The question is "End the match?" (`ASK_ALONE`), a lost
   controller only shows its notice, and the pause disc stays the game's. In Coin Shoot "End match" makes `Frame_Pause`
   answer 0, as Yes on the game's dialog did (`QUITTING`): task 39, then the main menu (flow.rs).
+- **Only in a match** (2026-12-24): `State::live` kept its value after one, so the split lobby paused when the window lost the
+  focus (Coin Shoot left through the pause, then player 2 joined). `focus_lost` also needs a match step in the last second
+  (`in_match`), and leaving for a menu clears `live`.
 - **Joining is silent** (audio.rs, split.rs `silent`): while player 1's game walks the menus into or out of a session its
   effects aren't heard from 0.35 s on, until the last press rang out. `REVS_AUDIOLOG=1` prints when effects play and
   whether they are heard. Players 2-4 are silent until they are in the lobby (`shown`).

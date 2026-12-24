@@ -964,6 +964,7 @@ static IN_LOCAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// (the session's, guests too). 1: Team.
 const COMMON: u32 = 0x391620;
 const VS_MODE: u32 = 0x34;
+const COIN_SHOOT_MODE: u8 = 3;
 /// Its value in Training (`SetVSMode(4)`).
 const TRAINING_MODE: u8 = 4;
 /// The match is Training's (noted with `IN_LOCAL`).
@@ -1027,9 +1028,11 @@ fn update_team(h: &Host) {
 /// Local Match: never fewer than the people in it (`set_people`; a guest has
 /// the number from player 1's window); players 5-8 are the host's computer
 /// players, and their messages carry them to the other windows (msg8.rs tags,
-/// `LOAD_SEND`). Team: always 4.
+/// `LOAD_SEND`). Team: always 4. Coin Shoot: the game's own 4 places (its
+/// player and three empty ones), never the number of the Match screen: players
+/// 5-8 of the match before stood in it (user, 2026-12-24).
 pub fn players() -> u32 {
-    if !layout() {
+    if !layout() || crate::host().rd8(COMMON + VS_MODE) == COIN_SHOOT_MODE {
         return 4;
     }
     let n = chosen();
