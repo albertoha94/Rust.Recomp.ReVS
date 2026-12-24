@@ -561,7 +561,10 @@ Game font and actions bar (UI stage 2, 2026-11-24; `font.rs`, `actions.rs`, `tex
   (1bf4a893a5c6de2e from row 0, 0322a99c508b1037 from row 494). Sizes are given for the European font; `CHINESE_SIZES`
   turns them into the Chinese letters' (25 is 19, the game's own size). The game uploads a half when it first draws a
   letter from it; `font::pump` uploads a missing half with the game's `__mceTexture_createGLTexture` (0x310334) and sets
-  its filter. Its Latin letters are a third wider than the European font's: check English texts of the port in Chinese
+  its filter. The rows below the last letters (494-511 of a half) are whatever was in memory, so a half's hash changes each
+  time the font is loaded: `pump` takes the GL name from the game's texture (+0x4c, its first word) instead (2026-12-23;
+  before, the port's words were missing after changing to Chinese a second time). Its Latin letters are a third wider
+  than the European font's: check English texts of the port in Chinese
   too (the corner message shrinks to `CORNER_W`).
 - The port's own words (`lang.rs`: `Word`, `pick`) are in the game's five languages: the actions bar and the Match screen.
   A unit test checks that each language has the word and that the game's font has its letters (the list in the test comes
@@ -1180,6 +1183,40 @@ Checked on one frozen moment with a scripted camera, the depth buffer switched b
 on the 3 stages, 26 with stripes at 16 bits (15 in the castle), and 24 bits equal to 32 bits float in every pixel. The stripes
 don't depend on the render scale (1, 2, 4, 8) or on the blending between steps.
 
+## Language page (2026-12-23)
+
+Decisions: DESIGN-CONTROLS.md, "Language". `langpage.rs` (the page), `lang.rs` (which language), `syslang.rs` (the
+computer's).
+
+- **The game's page** (`Bio4_CTTask_LanguageSetting`: Init 0x55f34, Frame 0x55d88, Term 0x56564, OnChange 0x55b9c, OnOK
+  0x55d70). `this`: +8 state (0 opening, 1 open, 2 leaving), +0xc step, +0x10 the language marked, +0x14 the one marked at
+  first, +0x1c..+0x30 the six buttons by language. Layout `OptionLanguage`: `GrpEn` (four buttons) shown, `GrpCh` (`BtnCh1`,
+  `BtnCh2`, a second `BtnDef`) hidden. OnChange knows all six; Init hooks up four. The port's Init runs the game's, shows
+  both groups, gives the two Chinese buttons a handler of the same class (guest memory at STATICS + 0xc00, its count
+  kept high so the game never frees it), and moves the buttons. As it leaves, the game shows every button of a group
+  again: the second `BtnDef` is also moved off the page.
+- The buttons are `LYT_Cmp_ToggleButton` (0xa8 bytes: **no** touch areas at +0xb0 / +0xc4 as other buttons have). lyt.rs lists
+  them only on this page.
+- **The names** are a picture of the port's (`assets/language_names.png`), drawn over the buttons as solid as they are in
+  that picture (`on_draw`), since the game's fonts lack some of the letters.
+- **The language**: `BioVS_UserData` + 1, in the save at 0x10 of `savevs7.dat`: 0 Default, 1 English, 2 French, 3 Spanish,
+  4 Simplified, 5 Traditional Chinese. For 0 the game asks `GetDeviceLanguage` (0x59580), answered with the computer's
+  language. `lang::in_use` (the text system's +0x8c, 0x38f568) is the language of the texts really loaded: the port's words
+  follow that one, so they never ask the font for letters it doesn't have.
+- **Marks over the players** ("1P" / "P1"): the row is `GetLanguage`'s answer to `SetMarker` (`lang::marks`). Default giving
+  English keeps row 0, so the marks look as before; so does a converted save, until another language is chosen.
+- **Saves from before this version** with 0 get 1, once: `port_language.txt` in the save folder says it was done. Split
+  players' saves aren't converted; their windows get player 1's language with `--language=N` (made by split.rs, only with
+  `--child`).
+- **Reset Data** loaded the default language at once, under its own question: from Chinese the question had empty boxes
+  while it faded. The two loads now wait for the next `JumpNext`; the game draws the
+  question once more in that step, so it is left out there. (One black picture follows, as in 0.4.3 and in every language: not looked into.)
+- **The computer's language**, read once at the start and printed (`language: Default -> 4 (zh-Hans-CN, from Windows)`):
+  Windows `GetUserPreferredUILanguages`, macOS `CFLocaleCopyPreferredLanguages`, Linux `LANGUAGE`, then `HOST_LC_ALL`, `LC_ALL`,
+  `LC_MESSAGES`, `LANG` without `C` / `POSIX` (Steam starts games with `LC_ALL=C` and keeps the real one in `HOST_LC_ALL`), and in
+  Game Mode Steam's own language from `registry.vdf`. The first language in the list that the game has wins; none: English.
+- Still English only: the controls picture and the port's messages. Not run yet on a real Mac or Deck.
+
 ## Pickups fill your stacks (2026-12-22)
 
 The user: with a full stack and one with room, another grenade "creates another 'new' grenade item, it should instead add up". The
@@ -1629,7 +1666,8 @@ above.
 | `REVS_EIGHT_TRA=1` | presses on Training's rows 5-8 and the characters picked |
 | `REVS_EIGHT_LOAD=1` | the loading screen's players 5-8 (character, name) when it shows or changes |
 | `REVS_EIGHT_NAMES=1` | each `EntryAI` of players 5-8 with the game's text, callers asking their names, every announcement |
-| `REVS_LANG=N` | the game's language is N from the start (the Options' Language; not saved) |
+| `REVS_LANG=N` | the game's language is N (0-1 English, 2 French, 3 Spanish, 4 / 5 Chinese) from the start, whatever the save has. The save keeps its own; a choice on the Language page wins from then on and is saved |
+| `REVS_SYSTEM_LANGS=a,b` | the computer's languages are these (`fr-CA,en-US`), for what "Default" gives |
 | `REVS_GK_LEGACY=W` | window W (1 the host, 2-4 split players) acts like touchHLE: sends none of the port's frames and skips them |
 | `REVS_EIGHT_SHOTS=1` | with `--screenshot`: a shot every 12 frames (20 at most) while a screen with 8 rows is drawn |
 | `REVS_MSG8=1` | true senders and targets noted and given to the 2-bit reads, tags sent and received |

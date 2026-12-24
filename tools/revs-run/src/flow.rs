@@ -314,6 +314,7 @@ fn opens_now(asked: u64, now: u64) -> bool {
 pub fn on_jump(h: &mut Host, c: &mut Cpu) {
     let (to, cur) = (c.r[1] as i32, h.rd32(c.r[0] + CURRENT) as i32);
     MANAGER.store(c.r[0], std::sync::atomic::Ordering::Relaxed);
+    crate::lang::on_jump(h, c);
     let from_action = c.r[14] == FROM_ACTION;
     let child = crate::split::child().is_some();
     let coin_shoot = h.rd8(VS_MODE) == COIN_SHOOT_MODE;

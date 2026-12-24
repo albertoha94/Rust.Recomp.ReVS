@@ -36,3 +36,18 @@ as before.
 
 Open: with 40 or 60 pictures a second the game's own lock-on starts less often than at 20 (see DEVELOPMENT.md, "Mouse
 aim"). It was so before the mouse aim and is not changed.
+
+## Language (2026-12-23)
+
+| Question | Decision |
+|---|---|
+| The page | Six entries in two columns of three, from the game's own buttons: English, Français / Español, 简体中文 / 繁體中文, Default (mock M1). Each language's name is written in that language, whichever is on; Default is the game's word. |
+| Where the box starts | On the language marked. |
+| OK | Keeps the choice and goes to the main menu, as in the original. Without a change: back to Options. |
+| Esc / B / right click | Back to Options, box on Language, nothing changed. |
+| The bar | Select and Back. Start also presses OK. |
+| Default | The computer's language, read at the start: the first in its list that the game has, else English. |
+| Players from before | A save on Default was in English until now: it is set to English once. |
+| Split-screen | Every part in player 1's language; the other players' saves keep theirs. |
+
+Open: the controls picture and the port's messages are English only (a separate job).

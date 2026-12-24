@@ -1,0 +1,8 @@
+names-4x.png: 512 x 400, RGBA, colour D6FFF1 with the letters in the alpha. 4 pixels per game point.
+Five rows of 128 x 20 points (512 x 80 pixels): English, Français, Español, 简体中文, 繁體中文.
+Place of a row on its button: x + 27, y + 10 (button = the game's 182 x 40 part), 128 x 20 points. The same for the bright button.
+
+Rows 1-3: Noto Serif Condensed Bold 2.000, Copyright 2015 Google Inc.
+Rows 4-5: Noto Sans CJK SC Bold 2.000, (c) 2014, 2015, 2018 Adobe; row 5 with its Traditional (zh-Hant) letter forms.
+Licence of both: SIL Open Font License 1.1, http://scripts.sil.org/OFL (as written inside the font files).
+Both were already on the PC (Windows Fonts folder; Ableton Live's font folder). Nothing was downloaded. The fonts themselves are not included.

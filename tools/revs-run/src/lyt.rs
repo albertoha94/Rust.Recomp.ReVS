@@ -100,16 +100,23 @@ const OFFSCREEN: u32 = 0x4000_0000;
 /// Moves a part and everything in it down by `dy` points (y fields of the
 /// layout, the screen rectangle and the drawn position).
 fn shift(h: &Host, o: u32, dy: i32, depth: u32) {
+    shift_by(h, o, 0, dy, depth);
+}
+
+/// The same, across too.
+pub fn shift_by(h: &Host, o: u32, dx: i32, dy: i32, depth: u32) {
     if o == 0 || depth > 16 {
         return;
     }
-    for off in [0x34, 0x40, 0x5c, 0x68] {
-        h.wr32(o + off, (h.rd32(o + off) as i32 + dy) as u32);
+    for (off, d) in [(0x34, dy), (0x40, dy), (0x5c, dy), (0x68, dy), (0x30, dx), (0x3c, dx), (0x58, dx), (0x64, dx)] {
+        if d != 0 {
+            h.wr32(o + off, (h.rd32(o + off) as i32 + d) as u32);
+        }
     }
     let (n, kids) = (h.rd32(o + 0x18), h.rd32(o + 0xc));
     if kids != 0 && n < 256 {
         for i in 0..n {
-            shift(h, h.rd32(kids + 4 * i), dy, depth + 1);
+            shift_by(h, h.rd32(kids + 4 * i), dx, dy, depth + 1);
         }
     }
 }
@@ -580,7 +587,7 @@ fn walk(h: &Host, l: &mut Lists, o: u32, root: &str, depth: u32, alpha: f32) {
     let name = name_of(h, o);
     let n = h.rd32(o + 0x18);
     let kids = h.rd32(o + 0xc);
-    if let Some(kind) = kind_of(h, l, o) {
+    if let Some(kind) = kind_of(h, l, o).or(crate::langpage::is_entry(o).then_some(Kind::Button)) {
         if crate::split::removed(&name) {
             // Split-screen: not drawn (its pictures and text hidden) and
             // can't be pressed (disabled); left out of the buttons.

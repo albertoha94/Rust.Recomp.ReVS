@@ -943,7 +943,7 @@ pub fn on_setup_frame(this: u32) {
 /// Each pass, after the input: the new number reaches the game.
 pub fn pump(h: &mut Host, c: &mut Cpu) {
     FRAME.store(frame_of(h), Relaxed);
-    crate::lang::set(crate::eight::language(h));
+    crate::lang::pump(h);
     if SOUND.swap(false, Relaxed) {
         crate::player::play_se(c, SE_CHANGE);
     }
@@ -1490,7 +1490,7 @@ fn match_text(h: &Host, c: &mut Cpu, o: u32) {
 /// its text twice, for its two looks.
 fn main_menu(h: &Host, c: &mut Cpu, root: u32) {
     let Some(coins) = crate::lyt::find(h, root, "BtnSingle", 0) else { return };
-    crate::lang::set(crate::eight::language(h));
+    crate::lang::set(crate::lang::in_use(h));
     for look in ["TitleWait", "TitlePress"] {
         if let Some(o) = crate::lyt::find(h, coins, look, 0) {
             game_text(h, c, o, COIN_SHOOT_TEXT);

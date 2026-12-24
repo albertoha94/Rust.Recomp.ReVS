@@ -363,6 +363,11 @@ pub fn font_tex(which: usize) -> Option<u32> {
     Some(FONT_TEX[which].load(std::sync::atomic::Ordering::Relaxed)).filter(|&t| t != 0)
 }
 
+/// `which` is texture `tex`, seen by other means than its contents (font.rs).
+pub fn note_font(which: usize, tex: u32) {
+    FONT_TEX[which].store(tex, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn forget_font(tex: u32) {
     for f in &FONT_TEX {
         let _ = f.compare_exchange(tex, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
@@ -384,6 +389,8 @@ pub enum Sheet {
     Plates,
     /// The OK marks (one per language).
     Marks,
+    /// The port's own: the languages' names (langpage.rs).
+    Names,
 }
 /// Each sheet's hashes, and its size in the game's texels.
 const SHEETS: [(Sheet, &[u64], (f32, f32)); 4] = [
@@ -419,6 +426,10 @@ fn forget_sheet(tex: u32) {
 
 /// A sheet's GL texture and size (the game's texels), if it is there.
 pub fn sheet(s: Sheet) -> Option<(u32, f32, f32)> {
+    if s == Sheet::Names {
+        // SAFETY: asked while drawing, the GL context current.
+        return unsafe { crate::langpage::names() };
+    }
     if s == Sheet::Faces {
         return match *FACES.lock().unwrap() {
             Faces::Ready(tex) => Some((tex, 512.0, 512.0)),

@@ -56,6 +56,7 @@ it yet, please report what you find. ❌ Not available.
 | Mouse pointer hidden and kept in the window during play; free in the pause dialog, the inventory, after the match and when you switch to another window | ✅ Tested; ⚠️ a second monitor not tested yet |
 | Ammo and grenades you pick up fill the stacks you carry before they take a new slot | ✅ Tested |
 | Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
+| Language (main menu > the wrench > Language): Simplified and Traditional Chinese too; "Default" follows your computer's language; Esc / B leaves without changing anything | ✅ Tested on Windows (by script); ⚠️ "Default" not tested yet on macOS and Steam Deck |
 | Help ("?") on Select / F1, moved to the top left under the title bar | ✅ Tested |
 | Online Match greyed on the main menu (not pressable by controller, keyboard or mouse) | ✅ Tested |
 | Match scoreboard (P1-P4) moved down a little, under the header's message | ✅ Tested |
@@ -317,6 +318,15 @@ Mouse aim goes by the game's own options (main menu > the wrench > Game Settings
 how far the aim turns for a move of the hand, with every weapon, and "Inverted Controls" swaps up and down. With the
 weapon down the mouse does nothing. In split-screen the mouse is player 1's, if player 1 plays with the keyboard.
 
+## Language
+
+Main menu > the wrench > Language: English, Français, Español, 简体中文, 繁體中文 or Default. OK keeps your choice and goes
+to the main menu; Esc, B or a right click leaves it as it was. "Default" is your computer's language (on a Steam Deck
+in Game Mode, Steam's), or English if the game doesn't have it. If you played an earlier version on "Default", you had
+English and keep it until you choose another. In split-screen every part is in player 1's language.
+
+The controls picture (F1) and the port's messages are in English for now.
+
 ## Licences and credits
 
 - This project's code: MIT, see `LICENSE`.
@@ -324,6 +334,9 @@ weapon down the mouse does nothing. In split-screen the mouse is player 1's, if 
   (see each file's header). The Local Match session is adapted from a touchHLE fork's GameKit code (MPL-2.0), and
   the build downloads touchHLE's open-source ARM libraries (their licences come with them).
 - `vendor/PVRTDecompress/`: Imagination Technologies' PVRTC decoder, MIT (`vendor/PVRTDecompress/LICENSE.md`).
+- `tools/revs-run/assets/language_names.png` (the names in the Language menu): drawn with Noto Serif (Copyright 2015
+  Google Inc.) and Noto Sans CJK (© 2014, 2015, 2018 Adobe), both under the SIL Open Font License 1.1
+  (https://openfontlicense.org). The fonts themselves are not included.
 - Built at compile time, not stored here: SDL2 (zlib licence) through touchHLE's rust-sdl2 fork (MIT), symphonia
   (MPL-2.0) and the other crates in `Cargo.lock` under their own licences.
 - Resident Evil: The Mercenaries VS. and everything in it belong to Capcom. This repository holds none of it, and it

@@ -796,23 +796,8 @@ const CH_DRAW: u32 = 0xeeee8;
 /// over a character (tile n of its sheet, 32 points wide).
 const SET_MARKER: u32 = 0xf1014;
 /// `BioVS_UserData::GetLanguage()`, called by SetMarker for the sheet's row
-/// (one per language style), and the user data (a static) it reads.
+/// (one per language style; lang.rs `marks`).
 const GET_LANGUAGE: u32 = 0x9cf50;
-const LANGUAGE_FROM_MARKER: u32 = 0xf11d4;
-const USER_DATA: u32 = 0x38f56c;
-/// The game's language: 0-1 English, 2 French, 3 Spanish, 4-5 Chinese
-/// (simplified, traditional).
-pub fn language(h: &Host) -> u8 {
-    h.rd8(USER_DATA + 1)
-}
-/// REVS_LANG=N (tests): the game's language (`BioVS_UserData` + 1, the
-/// Options' Language) is N from the start, whatever the save says: the
-/// language data loaded at startup (`Load_FirstData` asks `GetLanguage`),
-/// the texts and the marks' row. Not saved by the port.
-fn test_language() -> Option<u32> {
-    static L: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    *L.get_or_init(|| std::env::var("REVS_LANG").ok().and_then(|v| v.parse().ok()))
-}
 /// Set while SetMarker makes a mark of players 5-8: its row is the port's.
 static MARK_8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const AI_TRG: u32 = 0x8;
@@ -1702,21 +1687,18 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
         SET_MARKER => {
             let n = c.r[2] as i8;
             if others() > 3 && (4..8).contains(&n) {
-                unsafe { crate::textures::mark_language(h.rd8(USER_DATA + 1)) };
+                unsafe { crate::textures::mark_language(crate::lang::marks(h)) };
                 c.r[2] = (n - 4) as u32;
                 MARK_8.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             false
         }
         GET_LANGUAGE => {
-            if c.r[14] == LANGUAGE_FROM_MARKER && MARK_8.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            if c.r[14] == crate::lang::FROM_MARKER && MARK_8.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 c.r[0] = crate::textures::MARK_ROW;
                 return true;
             }
-            if let Some(l) = test_language() {
-                c.r[0] = l;
-                return true;
-            }
+            // (Else lang.rs.)
             false
         }
         HIT_GUN => {
@@ -1931,10 +1913,6 @@ pub fn each_frame(h: &Host) {
     if let Some(s) = *STAGE.get_or_init(|| std::env::var("REVS_STAGE").ok().and_then(|v| v.parse().ok())) {
         h.wr8(TRA_STAGE_AT, s);
         h.wr8(VS_STAGE_AT, s);
-    }
-    // REVS_LANG=N (tests): the game's language is N (`test_language`).
-    if let Some(l) = test_language() {
-        h.wr8(USER_DATA + 1, l as u8);
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

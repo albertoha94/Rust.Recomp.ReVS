@@ -1480,6 +1480,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         // results they go for the fade (`page_arrow`).
         let pages = screen == Screen::Menu && paged(&btns);
         let on_ok = || page_start(&list, None);
+        let from_language = crate::langpage::came_from(list.iter().map(|b| b.name.as_str()));
         let same_button = |f: Option<(f32, f32)>| f.and_then(|f| list.iter().copied().find(|b| b.contains(f)));
         let mut cur = if screen == Screen::Inventory && (inventory_opened || sig != s.screen_sig) {
             inventory_focus(h, &list, inventory_opened, s.inv_item)
@@ -1501,6 +1502,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 // so A closes it (as B does); a step puts the box on "Auto
                 // Help Off". One asked for with the help button: as before.
                 None if help_window(&btns) && now - s.help_pressed_at > HELP_ASKED_FOR => None,
+                // The Language page: on the language in use.
+                None if crate::langpage::up() => list.iter().copied().find(|b| Some(b.name.as_str()) == crate::langpage::marked_name()).or_else(|| top(&list)),
+                None if from_language.is_some() => list.iter().copied().find(|b| Some(b.name.as_str()) == from_language),
                 None if main_menu(&btns) && crate::flow::coins_last() => list.iter().copied().find(|b| b.name == "BtnSingle").or_else(|| top(&list)),
                 None => safe_start(h, &list, frame <= s.play_frame + DIALOG_FRAMES, frame <= s.setup_frame.max(s.main_frame) + DIALOG_FRAMES).or_else(|| top(&list)),
             }
@@ -1672,6 +1676,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let bk = s.pad.contains(&Button::B) || s.keys.contains(&K::Escape) || s.keys.contains(&K::Backspace) || closes || right || auto_close;
         if bk && !s.b_held && crate::matchscr::help_open() {
             crate::matchscr::close_help();
+        } else if bk && !s.b_held && crate::langpage::up() {
+            crate::langpage::back();
         } else if bk && !s.b_held {
             s.b_at = b_target(&btns).map(|b| b.centre());
             // The main menu: "Quit game?" (pauseui.rs), never closed at
@@ -1720,6 +1726,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 acts.push(Act::Back);
             } else if main_menu(&btns) {
                 acts.push(Act::Quit);
+            } else if crate::langpage::up() {
+                if !list.is_empty() {
+                    acts.push(Act::Back);
+                }
             } else if let Some(b) = b_target(&btns) {
                 acts.push(if b.name.starts_with("BtnCncl") { Act::Cancel } else { Act::Back });
             }
@@ -1728,7 +1738,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             if (help_at.is_some() || crate::matchscr::has_help()) && !crate::matchscr::stage_page() {
                 acts.push(Act::Help);
             }
-            if btns.iter().any(|b| b.name == "BtnOK" && b.enabled) {
+            // (The Language page: no OK in the bar, as in the approved picture;
+            // Start still presses it.)
+            if btns.iter().any(|b| b.name == "BtnOK" && b.enabled) && !crate::langpage::up() {
                 acts.push(Act::Ok);
             }
             if portrait.is_some() && colorui::in_lobby() {

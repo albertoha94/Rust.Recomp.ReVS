@@ -936,7 +936,9 @@ impl Gfx {
         let o = &self.overlay;
         let solid = if o.fades { crate::matchscr::solid() } else { 1.0 };
         let left_out = |i: usize| (!menu && o.bar.contains(&i)) || (!play && o.play.iter().any(|r| r.contains(&i)));
-        let ui: Vec<Ui> = self.ui.iter().enumerate().filter(|(i, _)| !left_out(*i)).map(|(i, u)| if o.bar.contains(&i) { u.clone().faded(solid) } else { u.clone() }).collect();
+        let ui = self.ui.iter().enumerate().filter(|(i, _)| !left_out(*i)).map(|(i, u)| if o.bar.contains(&i) { u.clone().faded(solid) } else { u.clone() });
+        // (The Language page's names: under the port's other parts.)
+        let ui: Vec<Ui> = crate::langpage::take_names().into_iter().chain(ui).collect();
         let (mut fbo, mut tex) = (self.present_fbo, self.present_tex);
         let kept = self.kept && tex != 0;
         {

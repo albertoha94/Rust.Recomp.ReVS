@@ -140,7 +140,21 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
     for k in 0..2 {
         let image = h.rd32(begin + 8 * k + 4);
         let texture = if image == 0 { 0 } else { h.rd32(image + 0x14) };
-        if texture == 0 || h.rd32(texture + 0x4c) != 0 {
+        // (+0x2c: its size. The font of the language before may be gone.)
+        if texture == 0 || h.rd32(texture + 0x2c) != 512 << 16 | 512 {
+            continue;
+        }
+        let object = h.rd32(texture + 0x4c);
+        if object != 0 {
+            // Uploaded; the object starts with its GL name. Its contents don't
+            // tell it (textures.rs `FONTS`): below the last letters the game
+            // sends whatever was in memory, so they differ each time the font
+            // is loaded, as when the language changes to Chinese again.
+            let tex = h.rd32(object);
+            // SAFETY: as below.
+            if tex != 0 && unsafe { gl21::IsTexture(tex) } != 0 {
+                crate::textures::note_font(k as usize + 1, tex);
+            }
             continue;
         }
         let mut bound = 0;

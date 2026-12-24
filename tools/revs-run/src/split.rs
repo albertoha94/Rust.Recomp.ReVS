@@ -496,6 +496,8 @@ fn start(w: u32, h: u32) -> Parent {
             .args(&setup.pass)
             // The number as it is now: it can change between sessions.
             .arg(format!("--players={}", crate::eight::chosen().max(n)))
+            // Every part in player 1's language (their saves keep their own).
+            .arg(format!("--language={}", crate::lang::for_children(crate::host())))
             .stdin(Stdio::piped());
         match out.as_ref().map(|f| (f.try_clone(), f.try_clone())) {
             Some((Ok(a), Ok(b))) => {

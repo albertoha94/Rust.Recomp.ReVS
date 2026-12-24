@@ -54,6 +54,8 @@ mod actions;
 mod aim;
 mod soundtest;
 mod lang;
+mod langpage;
+mod syslang;
 mod matchscr;
 mod player;
 mod records;
@@ -496,6 +498,9 @@ fn main() {
             std::process::exit(1);
         }
     }
+    // --language=N (with --child): the language player 1's game is in (lang.rs).
+    let language: Option<u8> = args.iter().find_map(|a| a.strip_prefix("--language=")?.parse().ok()).filter(|_| child.is_some());
+    args.retain(|a| !a.starts_with("--language="));
     args.retain(|a| !a.starts_with("--split=") && !a.starts_with("--child=") && !a.starts_with("--split-frame="));
     args.retain(|a| !a.starts_with("--player=") && !a.starts_with("--controller=") && !a.starts_with("--gk-peer="));
     let _ = window::PLAYER.set(player);
@@ -673,6 +678,7 @@ fn main() {
     }
     // Each player's colour per character (port_colors.txt next to the save).
     recolor::init(&home);
+    lang::init(&home, language, child.is_some());
     crash::set_home(&home);
     laser::init(&home);
     matchscr::init(&home, players.is_some());
@@ -1030,7 +1036,7 @@ fn trace_setup() {
     add_hook(MIS_DRAW);
     add_hook(stack::GET_ITEM);
     pause8::HOOKS.into_iter().for_each(add_hook);
-    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS]).chain(laser::HOOKS).chain(eight::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME]) {
+    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS]).chain(laser::HOOKS).chain(eight::HOOKS).chain(lang::HOOKS).chain(langpage::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME]) {
         add_hook(a);
     }
     watch::setup();
@@ -1136,6 +1142,10 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
             lyt::on_draw(host(), (*c).r[0]);
             return 1;
         }
+        if lang::hides(host(), (*c).r[0]) {
+            return 1;
+        }
+        langpage::on_draw(host(), (*c).r[0]);
         let moved = rows8::before_draw(host(), (*c).r[0]);
         lyt::on_draw(host(), (*c).r[0]);
         let drawn = rows8::on_draw(host(), &mut *c);
@@ -1178,6 +1188,12 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         return 1;
     }
     if eight::HOOKS.contains(&addr) && eight::on_enter(host(), &mut *c, addr) {
+        return 1;
+    }
+    if lang::HOOKS.contains(&addr) && lang::on_enter(host(), &mut *c, addr) {
+        return 1;
+    }
+    if langpage::HOOKS.contains(&addr) && langpage::on_enter(host(), &mut *c, addr) {
         return 1;
     }
     if pause8::HOOKS.contains(&addr) && pause8::on_enter(host(), &mut *c, addr) {
