@@ -1755,6 +1755,14 @@ Matches with 4 players behave as before.
   about 40 steps now. Left as the game has it: a kick from within about 360 of the hinge (a door is 3000 wide) counts as
   the wrong side and the door shuts; the player shifts and passes at the 2nd or 3rd kick. And while another character
   uses the door (`RequestLock`), a computer player asks for its kick again every 2 steps.
+- **Bullet hits** (2026-12-24): four more reads of the same table were unmoved, found by the sweep after the door's.
+  `GM_Hdl_BullBase::_Hit_Eff_Normal` (0xfb938 what was hit, 0xfb95c who shot; bullet kind 12, the Gatling's only): the
+  shooter was never told of its hit (object +0x250 bit 0x800, read by `Set_ObjReqCheck`, then `_SubState_Gat_AimAtk`),
+  and no sparks off a hit object of type 3. `_Main_Hit_Attach` (0xfc224, 0xfc27c; a shot that sticks: hit type +0x58 = 1,
+  bullet kinds 2-5): an empty object, so a call to 0 and the game stopped. Checked with shots fired by a test hook
+  (`Entry_Bull_OwnerShot`) at characters, old and new library: kind 12, 0 and 5 of 5 hits on player 1 told; kind 2,
+  stopped at the first hit and 27 hits without trouble. No normal test match fired either; which weapons fire kinds 2-5
+  isn't known. In `OBJBOX_ACCESS`: the game library has to be built again.
 - **Leaving screens**: the game keeps drawing a screen for ~25 frames as it leaves (a Local Match guest's lobby under
   "Beginning mission", Training's setup after OK) with its layout root disabled (+0x50 = 0). lyt.rs doesn't list the
   buttons of a disabled root, so the selection box and the lobby's colour balls go with the screen.

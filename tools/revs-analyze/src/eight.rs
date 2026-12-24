@@ -231,7 +231,7 @@ const OBJBOX_ACCESS: &[(u32, u32)] = &[
     (0xf94a8, OB_W1), (0xf95a4, OB_B1), (0xf95b4, OB_W1), (0xf9628, OB_B1),
     (0xf9638, OB_W1), (0xf969c, OB_B1), (0xf96ac, OB_W1), (0xf9710, OB_B1),
     (0xf9720, OB_W1), (0xf97b4, OB_B1), (0xf97c4, OB_W1), (0xf9824, OB_B1),
-    (0xf9840, OB_W1), (0xfb840, OB_W1), (0xfc2e4, OB_W1), (0xfc674, OB_W1),
+    (0xf9840, OB_W1), (0xfb840, OB_W1), (0xfb938, OB_W1), (0xfb95c, OB_W1), (0xfc224, OB_W1), (0xfc27c, OB_W1), (0xfc2e4, OB_W1), (0xfc674, OB_W1),
     (0xfc84c, OB_W1), (0xfd28c, OB_W1), (0xfd50c, OB_W1), (0xff800, OB_W1),
     (0xff88c, OB_W1), (0xffbb4, OB_W1), (0xffea0, OB_W1), (0x100364, OB_W1),
     (0x100478, OB_W1), (0x100734, OB_W1), (0x101648, OB_W1), (0x1056dc, OB_W1),
@@ -647,6 +647,18 @@ mod tests {
         let mut sites: Vec<u32> = ACCESS.iter().map(|a| a.0).collect();
         sites.sort();
         assert!(sites.windows(2).all(|w| w[0] != w[1]));
+    }
+
+    /// What a bullet hit and who shot it: `GM_Hdl_BullBase::_Hit_Eff_Normal`
+    /// (the Gatling's mark and sparks) and `_Main_Hit_Attach` (a shot that
+    /// sticks: an empty object here is a call to 0).
+    #[test]
+    fn bullet_hits_read_the_moved_boxes() {
+        let list = patches();
+        for at in [0xfb840, 0xfb938, 0xfb95c, 0xfc224, 0xfc27c] {
+            let adds: Vec<u32> = list.iter().filter_map(|p| if let Patch::Ea { at: a, add } = *p { (a == at).then_some(add) } else { None }).collect();
+            assert_eq!(adds, [OB_W1], "{at:#x}");
+        }
     }
 
     /// A door is held open by a character in the doorway: every read of the
