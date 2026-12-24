@@ -37,6 +37,23 @@ as before.
 Open: with 40 or 60 pictures a second the game's own lock-on starts less often than at 20 (see DEVELOPMENT.md, "Mouse
 aim"). It was so before the mouse aim and is not changed.
 
+## Quick inventory (2026-12-23)
+
+Asked for: the original's list from the weapon circle, "with RB in the controller i open this list and with right stick
+i can move around". Spec `out/plans/quick-inventory.md`, mock `out/mocks/quick-inventory/` (approved the same day).
+
+| Question | Decision |
+|---|---|
+| RB | Only opens the list, at once; let go to use the item. RB is no longer "next weapon". LB stays the previous weapon, the wheel both ways. |
+| Keyboard | Hold Space; pick with the mouse or the wheel. A left click takes the item too. |
+| Healing and other items | Used at once on letting go. |
+| Where the box starts | On the weapon in hand (an exception to "first option"): letting go by mistake does nothing. |
+| Closing without using | B, Esc, right click, or back on the weapon. Y / Tab goes to the inventory, Start to the pause. |
+| Items that can't be used now | Dark, and the box passes over them: ammo for another gun, healing at full health. |
+| Name line | The game's item name and what letting go does ("Ithaca M37 (SG) - Equip"). |
+| While it is open | The match goes on. Walking, turning, dodge and dash work; fire, aim, knife, interact, reload and heal don't, and the mouse doesn't aim. |
+| Shown while closed | A small RB / Space key under the weapon circle. |
+
 ## Language (2026-12-23)
 
 | Question | Decision |

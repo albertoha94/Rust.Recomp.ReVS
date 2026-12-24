@@ -130,21 +130,21 @@ fn log() -> bool {
 /// Research switches, at each player step:
 /// - REVS_POKE=F:ADDR:VALUE[,...] (hex): a 32-bit write at presented frame F
 ///   (the first player step from then);
-/// - REVS_SETHP=F:N: the player's health set to N at frame F (to test healing);
+/// - REVS_SETHP=F:N[,F:N...]: the player's health set to N at frame F (to test healing);
 /// - REVS_CASELOG=1: every 100 frames the gun slot and the case's items (item
 ///   param address, count, its first 0x20 bytes).
 fn research(h: &Host, frame: u64, player: u32) {
-    static ENV: OnceLock<(Vec<(u64, u32, u32)>, Option<(u64, u16)>, bool, Option<u64>)> = OnceLock::new();
+    static ENV: OnceLock<(Vec<(u64, u32, u32)>, Vec<(u64, u16)>, bool, Option<u64>)> = OnceLock::new();
     let (pokes, set_hp, case_log, set_dying) = ENV.get_or_init(|| {
         let hex = |t: &str| u32::from_str_radix(t.trim_start_matches("0x"), 16).ok();
         let pokes = std::env::var("REVS_POKE").unwrap_or_default().split(',').filter_map(|p| {
             let mut it = p.split(':');
             Some((it.next()?.parse().ok()?, hex(it.next()?)?, hex(it.next()?)?))
         }).collect();
-        let set_hp = std::env::var("REVS_SETHP").ok().and_then(|v| {
+        let set_hp = std::env::var("REVS_SETHP").unwrap_or_default().split(',').filter_map(|v| {
             let (f, n) = v.split_once(':')?;
             Some((f.parse().ok()?, n.parse().ok()?))
-        });
+        }).collect();
         // REVS_DYING=F: the dying flag set at frame F (only the flag: to test quick heal).
         let dying = std::env::var("REVS_DYING").ok().and_then(|v| v.parse().ok());
         (pokes, set_hp, std::env::var_os("REVS_CASELOG").is_some(), dying)
@@ -158,7 +158,7 @@ fn research(h: &Host, frame: u64, player: u32) {
             h.wr32(a, x);
         }
     }
-    if let Some((f, n)) = *set_hp {
+    for &(f, n) in set_hp {
         let ch = h.rd32(h.rd32(player) + 0x140);
         if due(f) && ch != 0 {
             h.wr32(ch + 0x22c, (h.rd32(ch + 0x22c) & 0xffff_0000) | n as u32);
@@ -206,6 +206,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
         if dir != 0 {
             swap_weapon(h, frame, r[0], dir);
         }
+        crate::quick::step(h, c, frame, r[0], r[1]);
         let bits = PENDING.swap(0, Ordering::Relaxed);
         if bits != 0 {
             h.wr32(INPUT_TRIG, h.rd32(INPUT_TRIG) | bits);
@@ -315,6 +316,16 @@ pub fn aiming() -> bool {
     matches!(state(), Some(AIM_START | AIM | AIM_SCOPE | AIM_MOVE | FIRE))
 }
 
+/// The player can reload or use an item: standing, walking or aiming.
+pub fn ready() -> bool {
+    matches!(state(), Some(MOVE | AIM | AIM_SCOPE | AIM_MOVE))
+}
+
+/// The gun is on its way up, or a shot is not over: `ready` in a moment.
+pub fn nearly_ready() -> bool {
+    matches!(state(), Some(AIM_START | FIRE))
+}
+
 /// The player can fire (aiming, or between shots).
 pub fn can_fire() -> bool {
     matches!(state(), Some(AIM | AIM_SCOPE | AIM_MOVE | FIRE))
@@ -324,10 +335,10 @@ pub fn can_fire() -> bool {
 /// (`BioVS_GameAttacheCase`): 10 item slots (`Bio4_ItemNode`, 0x2c bytes:
 /// prev, next, item, count) from +4; +0x1c4 the slot of the gun in hand,
 /// +0x1c8 the knife's (`GetEqpWeapon` 0 / 1).
-const CASE: u32 = 0x392288;
-const SLOTS: u32 = CASE + 4;
-const SLOT_SIZE: u32 = 0x2c;
-const EQP_GUN: u32 = CASE + 0x1c4;
+pub const CASE: u32 = 0x392288;
+pub const SLOTS: u32 = CASE + 4;
+pub const SLOT_SIZE: u32 = 0x2c;
+pub const EQP_GUN: u32 = CASE + 0x1c4;
 const EQP_KNIFE: u32 = CASE + 0x1c8;
 /// Player +0x15c: the slot to equip next (`GM_CtrlMain_Player::Equip` sets
 /// it; -2: none waiting).
@@ -438,7 +449,7 @@ const PLAY_SE: u32 = 0x256f4;
 const SOUND: u32 = 0x391d90;
 /// `SND_VS_SE_CAUTION`: the game's "can't do that" sound (the inventory plays
 /// it for a command that isn't allowed).
-const SE_CAUTION: u32 = 6;
+pub const SE_CAUTION: u32 = 6;
 
 pub(crate) fn play_se(c: &mut Cpu, id: u32) {
     crate::guest_call(c, PLAY_SE, &[SOUND, id, 100, u32::MAX]);
@@ -469,7 +480,7 @@ pub fn quick_heal() {
 
 /// `BioVS_GameAttacheCase::UseItem(case, GM_CtrlMain*, Bio4_ItemNode*, 0)`,
 /// what the inventory's Use button calls (`_HdlPressUseEquipBtn`).
-const USE_ITEM: u32 = 0x111f84;
+pub const USE_ITEM: u32 = 0x111f84;
 /// Healing items by the item id (`Bio4_ItemParam` +2), best first: First Aid
 /// Spray and the G+R herb heal fully, G+G 1300, Green 600 (the game's
 /// healing table, `Bio4_ItemInfo::GetHealing`; the red herb alone heals

@@ -137,7 +137,8 @@ pub fn frame(now: f64, pads: usize) -> Vec<Ui> {
     // The icon: with a message, and at start until after the first input.
     let start_a = fade_in(now, start) * st.first_input.map_or(1.0, |t| fade_out(now, t));
     let msg_a = msg.map_or(0.0, |m| m.2);
-    let icon_a = msg_a.max(start_a).max(lost_a);
+    // (It would lie over the weapon circle: not while the quick inventory is open.)
+    let icon_a = if crate::quick::is_open() { 0.0 } else { msg_a.max(start_a).max(lost_a) };
     // The icon (re)appears with each message: it flashes from then.
     let shown_since = msg.map_or(start, |m| m.1.max(start));
     let mut ui = Vec::new();

@@ -808,7 +808,8 @@ pub const ICON_KEY_GAP: f32 = 0.0;
 /// buttons (alpha 0: "Icon Transparency", tweaks.rs). Up only while the
 /// step has an event (main.rs `event_now`), the window is shown and the
 /// game shows the button: the window's layout stays "visible" after an
-/// interaction. The picture is drawn untinted (the game greys it, +0xac
+/// interaction. Not while the quick inventory is open (E / A do nothing then).
+/// The picture is drawn untinted (the game greys it, +0xac
 /// 6b6b6bff; its glow, `Effect`, is white).
 fn event_prompt(h: &Host, root: u32) {
     let Some(btn) = find(h, root, "ActBtn_Event", 0) else { return };
@@ -818,7 +819,7 @@ fn event_prompt(h: &Host, root: u32) {
         .into_iter()
         .filter(|&w| w != 0 && h.rd8(w + 0x51) != 0 && h.rd32(w + 0x4c) != 0)
         .max_by_key(|&w| shown_bottom(h, w, 0).max(h.rd32(w + 0x40) + h.rd32(w + 0x48)));
-    let up = crate::event_now() && h.rd8(btn + 0x51) != 0 && h.rd8(img + 0x51) != 0;
+    let up = !crate::quick::is_open() && crate::event_now() && h.rd8(btn + 0x51) != 0 && h.rd8(img + 0x51) != 0;
     let (x, y, w, hh, alpha) = if let (true, Some(win)) = (up, win) {
         let [wx, wy, ww, wh] = [0x3c, 0x40, 0x44, 0x48].map(|k| h.rd32(win + k));
         let total = ICON + (ICON_KEY_GAP + ICON_KEY) as u32;

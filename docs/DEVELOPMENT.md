@@ -395,7 +395,7 @@ right (state 28, then back to aiming), Shift+S turns around; with Wesker (charac
 arrow twice), Shift+W dashes (state 37) standing and after a right click. The D-pad is not tested (no scripted
 pad).
 
-Stage 3 (2026-11-25), weapon swap: LB / wheel up takes out the previous main weapon, RB / wheel down the next
+Stage 3 (2026-11-25), weapon swap: LB / wheel up takes out the previous main weapon, wheel down the next (RB too, until the quick inventory of 2026-12-23)
 (`player::swap`, `Input::Wheel`; `--key=F1-F2:Wheel Up` / `Wheel Down` script one notch). `GM_CtrlParam` (0x392288)
 is also the player's attaché case (`BioVS_GameAttacheCase`): 10 `Bio4_ItemNode` slots of 0x2c bytes from +4 (prev,
 next, item, count), +0x1c4 the slot of the gun in hand and +0x1c8 the knife's (`GetEqpWeapon` 0x10f828). An item
@@ -1384,6 +1384,30 @@ B / Esc / Backspace on the main menu ask "Quit game?" instead of closing the gam
   all, so "leaving the title with Esc held" was checked as Esc pressed during the change to the main menu and held across
   it. Not checked: a real controller, sounds, macOS (Cmd+Q) and the Deck (Steam > Exit game).
 
+## Quick inventory (2026-12-23)
+
+Hold RB / Space: the game's quick-equip list (`GM_CtrlLyt_QuickEqp`), `quick.rs`. The port draws it and asks the game's own
+functions; the game's list never opens. Reasons: the game uses the item 5 steps late, can't show dark items, and with
+fingers a cancelled pick could still count.
+
+- **Read** at every player step (`Main_Mission`, 20 a second): slots 1-9 of the case (0 is the knife) without the gun in
+  hand. Picture: `GetItemIconId` 0x20b68, 10 to a row of 50 texels on `e55ddbf3ace5449c`. Digits: `IsItemCountable` 0x24314. Name:
+  `GetItemName` 0x243c8 (UTF-16, language in use). `Bio4_ItemInfo` is the static object 0x390c88.
+- **Can be used:** weapons and types 3 / 4 while the player is up; ammo if `IsCombineItem` 0x111868 says so for the gun in
+  hand; healing if health (case +0x20c) is under its most (+0x20e), `IsHealingItem` 0x110cd4, and the match's event (`GM_CtrlMain` +0x60)
+  doesn't forbid it. Checked again when it is used.
+- **Used** at the next player step: `Equip` 0x13b454 with trigger bit 0x10; bits 0x3000 (reload); `UseItem` 0x111f84. Reload and
+  healing wait up to a second while the gun goes up or a shot ends; hit or climbing: the error sound, nothing used.
+- **Input** (`input.rs` `quick_inventory`, before the HUD's buttons): `hush` makes everything held stale at every pass while it
+  is open, so nothing fires, aims or heals afterwards; the mouse's counts go to the list, not to `aim.rs`. A lost focus or
+  controller is looked at before "let go", because both also let the key go. Every screen but gameplay drops it.
+- **Picking** is pure code with unit tests (`next`, `turn`, `under`, `List::step`).
+- **Falling:** the game still says "alive" for some steps at 0 health, so health is looked at too (`quick.rs` `seen.up`).
+- **Checked** (hidden runs, Windows): Chris, Jill, Wesker; equip and reload standing, aiming and through the rocket launcher's
+  scope; every healing item; Proximity Bomb; dying; pause by another player; split-screen 2 and 4, a Team match; all five
+  languages; 1280x800. Not checked: a real controller, a real mouse, Mac, Deck.
+- `REVS_QUICKLOG=1` prints openings (with the whole list), the box's moves, closings and uses.
+
 ## 8 players (0.4.2)
 
 A match can have 2-8 players (the Players control on Training's setup, kept in `<home>/port_players.txt`;
@@ -1778,6 +1802,8 @@ above.
 | `REVS_SUMMON=S:I[,S:I...]` | S steps into the match other player I (0 = the 2nd player .. 6 = the 8th) calls a Creature |
 | `REVS_MATCH_SECONDS=N` | a match starts with N seconds on the clock (short runs to the results and the rematch) |
 | `REVS_ENEMY_NEAR=N` | every N steps enemies far from you are put where you were 30 steps before |
+| `REVS_GIVE=F:SLOT:ID:COUNT[,...]` | at frame F the case's slot holds this item (ids: 4 / 5 Chris's guns, 7 / 8 Jill's, 9 the Rocket Launcher, 12 / 13 grenades, 14-16 Wesker's, 40 green herb, 49 spray; 0: nothing) |
+| `REVS_QUICKLOG=1` | the quick inventory: opened (with its items), the box's moves, closed, used |
 | `REVS_GRENADES=N` | every N steps grenades come to your hand (5 of them when they run out), if you carry any |
 | `REVS_ENEMY_LOG=1` | enemies that enter, plagas, Creature calls, grenades thrown |
 | `REVS_WATCH_PROTOCOL=1`, `_CHDATA=1`, `_OBJBOX=1` | research build only (`REVS_WATCH_BUILD=1` at `cargo build`): every game function that reads or writes the protocol's per-player parts, `GM_CtrlMain_Data` or the ObjBox tables; there `REVS_WATCH=ADDR:LEN[:NAME]` watches fixed ranges instead |

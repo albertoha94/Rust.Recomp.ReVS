@@ -183,6 +183,8 @@ pub enum Ui {
     /// nothing if it isn't there): the part of it (the game's texels) drawn
     /// at `at`, times `colour` (RGBA), plus `add` where it isn't see-through.
     Pic { sheet: crate::textures::Sheet, src: [f32; 4], at: [f32; 4], colour: [f32; 4], add: [f32; 3] },
+    /// The selection box of the menus around (x, y, w, h), opacity.
+    Selection([f32; 4], f32),
 }
 
 impl Ui {
@@ -204,6 +206,7 @@ impl Ui {
             Ui::Poly(v, top, bottom) => Ui::Poly(v, f(top), f(bottom)),
             Ui::Icon(r, src, o) => Ui::Icon(r, src, o * a),
             Ui::Pic { sheet, src, at, colour, add } => Ui::Pic { sheet, src, at, colour: f(colour), add },
+            Ui::Selection(r, o) => Ui::Selection(r, o * a),
         }
     }
 
@@ -224,6 +227,7 @@ impl Ui {
             Ui::Poly(v, a, b) => Ui::Poly(v.into_iter().map(p).collect(), a, b),
             Ui::Icon(q, src, o) => Ui::Icon(r(q), src, o),
             Ui::Pic { sheet, src, at, colour, add } => Ui::Pic { sheet, src, at: r(at), colour, add },
+            Ui::Selection(q, o) => Ui::Selection(r(q), o),
         }
     }
 }
@@ -499,6 +503,10 @@ unsafe fn draw_ui(items: &[Ui]) {
                 gl::End();
                 gl::Disable(gl::BLEND);
                 gl::Disable(gl::TEXTURE_2D);
+            }
+            Ui::Selection(r, a) => {
+                draw_selection(*r, *a);
+                gl::Disable(gl::BLEND);
             }
             Ui::Pic { sheet, src: [sx, sy, sw, sh], at: [x, y, w, h], colour, add } => {
                 let Some((tex, tw, th)) = crate::textures::sheet(*sheet) else { continue };

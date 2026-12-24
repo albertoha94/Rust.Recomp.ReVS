@@ -9,7 +9,8 @@
 //!   on the HUD; aim, fire, interact, reload and the D-pad / Shift+WASD
 //!   gestures (turn, dodge, dash) are the game's own input bits
 //!   (`gameplay_actions`, player.rs), and the left mouse button fires; Q / X
-//!   quick-heal; F1 / View show the controls picture (controls.rs).
+//!   quick-heal; F1 / View show the controls picture (controls.rs); RB / Space
+//!   held: the quick inventory (`quick_inventory`, quick.rs);
 //! - inventory (in a match, the inventory layout `Sub_lytAC` on screen):
 //!   D-pad / arrows / W A S D move a focus rectangle over its buttons, A /
 //!   Enter / Space press the focused one, Y / RB / X / LB (1-4) press Equip /
@@ -202,8 +203,13 @@ struct State {
     fire_stale: bool,
     /// The inventory item the selection box was last on (its centre).
     inv_item: Option<(f32, f32)>,
-    /// LB / RB down last pass (weapon swap).
-    swap_held: [bool; 2],
+    /// LB down last pass (weapon swap).
+    swap_held: bool,
+    /// RB, Space, and the left button in the quick inventory, down last pass;
+    /// the mouse's counts for it; the controller in charge is gone.
+    quick_held: [bool; 3],
+    quick_mouse: (f32, f32),
+    pad_gone: bool,
     /// Q / X down last pass (quick heal).
     heal_held: bool,
     /// Keys and buttons already down when the layout changed: they press
@@ -439,6 +445,14 @@ fn flicks_down(s: &State) -> [bool; 4] {
     [(Button::DPadUp, K::W), (Button::DPadDown, K::S), (Button::DPadLeft, K::A), (Button::DPadRight, K::D)].map(|(b, k)| s.pad.contains(&b) || (shift(s) && s.keys.contains(&k)))
 }
 
+/// The gestures' input bits, as they are pressed.
+fn flicks(s: &mut State) -> u32 {
+    use crate::player;
+    let down = flicks_down(s);
+    let bits = [player::FLICK_FORWARD, player::FLICK_BACK, player::FLICK_LEFT, player::FLICK_RIGHT];
+    (0..4).filter(|&i| pressed(&mut s.flick_held[i], down[i])).fold(0, |b, i| b | bits[i])
+}
+
 fn fire_down(s: &State) -> bool {
     s.left_mouse || s.rt > 0.5
 }
@@ -452,6 +466,88 @@ fn held_over(s: &mut State) {
     s.fire_stale = fire_down(s);
 }
 
+/// The quick inventory (quick.rs): RB or Space held shows it, the right stick
+/// (the mouse, the wheel) moves its box, letting go (or a left click) uses the
+/// item under it; B, Esc or a right click closes it. True while it has the
+/// input: only walking, turning and the gestures go on. What is held or
+/// pressed meanwhile does nothing until it is released and pressed again.
+/// Y / Tab and Start close it and do their own.
+fn quick_inventory(s: &mut State, now: f64, focused: bool) -> bool {
+    use crate::quick::{self, By};
+    let lost = std::mem::take(&mut s.pad_gone);
+    let mouse = std::mem::take(&mut s.quick_mouse);
+    let fresh = |s: &State, k: K, b: Option<Button>| s.keys.contains(&k) && !s.stale_keys.contains(&k) || b.is_some_and(|b| s.pad.contains(&b) && !s.stale_pad.contains(&b));
+    let (rb, space) = (s.pad.contains(&Button::RightShoulder) && !s.stale_pad.contains(&Button::RightShoulder), fresh(s, K::Space, None));
+    let (rb, space) = (pressed(&mut s.quick_held[0], rb), pressed(&mut s.quick_held[1], space));
+    if !quick::is_open() {
+        if !(rb || space) || !focused || !quick::open(if rb { By::Pad } else { By::Keys }, now) {
+            return false;
+        }
+        crate::controls::hide();
+        s.wheel = 0;
+        s.quick_held[2] = s.left_mouse;
+        hush(s);
+        quick::moves(now, stick_dir(s.rstick), (0.0, 0.0), 0);
+        return true;
+    }
+    let by_keys = quick::opened_by() == Some(By::Keys);
+    let click = pressed(&mut s.quick_held[2], s.left_mouse) && by_keys;
+    let wheel = std::mem::take(&mut s.wheel);
+    // Closed without using anything: play is over for the player, or something
+    // else was pressed. (The keys go up by themselves when the focus or the
+    // controller is lost: looked at first.)
+    let own = |b: &Bind| b.keys.iter().any(|&k| k != K::Escape && fresh(s, k, None)) || b.pad.iter().any(|&p| s.pad.contains(&p) && !s.stale_pad.contains(&p));
+    let other = GAMEPLAY[1..].iter().any(own);
+    let why = if !focused {
+        Some("focus lost")
+    } else if lost && !by_keys {
+        Some("controller lost")
+    } else if !quick::can_stay() {
+        Some("down")
+    } else if other {
+        Some("another button")
+    } else if fresh(s, K::Escape, Some(Button::B)) || s.right_mouse && !s.right_stale {
+        Some("cancelled")
+    } else {
+        None
+    };
+    if let Some(why) = why {
+        quick::close(false, now, why);
+    } else {
+        let dir = if by_keys { (0, 0) } else { stick_dir(s.rstick) };
+        quick::moves(now, dir, if by_keys { mouse } else { (0.0, 0.0) }, if by_keys { wheel } else { 0 });
+        if click || !(if by_keys { s.keys.contains(&K::Space) } else { s.pad.contains(&Button::RightShoulder) }) {
+            quick::close(true, now, if click { "click" } else { "let go" });
+        }
+    }
+    let keep = |s: &State| -> (Vec<K>, Vec<Button>) {
+        let binds = || GAMEPLAY[1..].iter();
+        (
+            binds().flat_map(|b| b.keys).copied().filter(|&k| k != K::Escape && !s.stale_keys.contains(&k)).collect(),
+            binds().flat_map(|b| b.pad).copied().filter(|p| !s.stale_pad.contains(p)).collect(),
+        )
+    };
+    let (keys, pads) = if other && why.is_some() { keep(s) } else { Default::default() };
+    hush(s);
+    s.stale_keys.retain(|k| !keys.contains(k));
+    s.stale_pad.retain(|b| !pads.contains(b));
+    true
+}
+
+/// Everything held now does nothing in play until it is released (walking
+/// and the gestures go on).
+fn hush(s: &mut State) {
+    s.stale_keys = s.keys.clone();
+    s.stale_pad = s.pad.clone();
+    s.right_stale = s.right_mouse;
+    (s.aim_held, s.lt_held) = (s.right_mouse, s.lt > 0.5);
+    s.fire_stale = fire_down(s);
+    s.fire_held = false;
+    s.controls_held = s.pad.contains(&Button::Back) || s.keys.contains(&K::F1);
+    crate::aim::clear();
+    crate::player::hold(0);
+}
+
 /// Gameplay actions taken as the game's own HUD input bits (player.rs), by
 /// the player's state:
 /// - right mouse / LT: aim on / off (the gun button, or "Post" that lowers
@@ -462,7 +558,8 @@ fn held_over(s: &mut State) {
 /// - E / A: interact; R / X: reload (a tap on the move stick);
 /// - D-pad / Shift + W A S D: the move stick's double flicks: back turns
 ///   around, forward is Wesker's dash, left / right dodge while aiming;
-/// - LB / wheel up: previous main weapon; RB / wheel down: next;
+/// - LB / wheel up: previous main weapon; wheel down: next (RB / Space:
+///   `quick_inventory`);
 /// - Q / B: quick heal (player.rs `quick_heal`).
 fn gameplay_actions(h: &crate::Host, s: &mut State) {
     use crate::player;
@@ -474,23 +571,16 @@ fn gameplay_actions(h: &crate::Host, s: &mut State) {
     if pressed(&mut s.heal_held, heal) {
         player::quick_heal();
     }
-    let (lb, rb) = (pad(s, Button::LeftShoulder), pad(s, Button::RightShoulder));
-    let prev = pressed(&mut s.swap_held[0], lb);
-    let next = pressed(&mut s.swap_held[1], rb);
+    let lb = pad(s, Button::LeftShoulder);
+    let prev = pressed(&mut s.swap_held, lb);
     let wheel = std::mem::take(&mut s.wheel);
     if prev || wheel > 0 {
         player::swap(-1);
-    } else if next || wheel < 0 {
+    } else if wheel < 0 {
         player::swap(1);
     }
     let aiming = player::aiming();
-    let mut bits = 0;
-    let down = flicks_down(s);
-    for (i, bit) in [player::FLICK_FORWARD, player::FLICK_BACK, player::FLICK_LEFT, player::FLICK_RIGHT].into_iter().enumerate() {
-        if pressed(&mut s.flick_held[i], down[i]) {
-            bits |= bit;
-        }
-    }
+    let mut bits = flicks(s);
     let aim_mouse = pressed(&mut s.aim_held, s.right_mouse && !s.right_stale);
     let aim_lt = pressed(&mut s.lt_held, s.lt > 0.5);
     if aim_mouse || aim_lt {
@@ -1154,6 +1244,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             // is left out: it may be the way back to the window.
             Input::MouseDelta(x, y) => {
                 if std::mem::take(&mut s.mouse_new) {
+                } else if play && s.mouse_held && !s.unfocused && crate::quick::is_open() {
+                    s.quick_mouse = (s.quick_mouse.0 + x, s.quick_mouse.1 + y);
                 } else if play && s.mouse_held && !s.unfocused && notice::scheme(pads) == Scheme::Keyboard {
                     crate::aim::add(x, y);
                 }
@@ -1166,12 +1258,14 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             }
             Input::PadPlugged(on) => {
                 if !on {
+                    s.pad_gone = true;
                     release_pad(s);
                     let left = h.gfx.as_ref().map_or(0, |g| g.window.pad_count());
                     notice::disconnected(left, now);
                 }
             }
             Input::PadLost => {
+                s.pad_gone = true;
                 release_pad(s);
                 notice::pad_lost();
             }
@@ -1398,6 +1492,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     if std::mem::replace(&mut s.was_paused, covers) && !covers {
         held_over(s);
     }
+    // (Dying in a pause and the like: nothing marked is used.)
+    if screen != Screen::Gameplay {
+        crate::quick::drop_all();
+    }
     let mut badges = Vec::new();
     let mut focus_rect = None;
     let mut box_on = Vec::new();
@@ -1405,6 +1503,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let mut acts = Vec::new();
     if screen == Screen::Gameplay {
         s.match_bar = MatchBar::default();
+        let quick = quick_inventory(s, now, focused);
         let (dx, dy) = direction(s, [K::W, K::A, K::S, K::D], crate::player::aiming());
         if dx == 0.0 && dy == 0.0 {
             hold(h, c, STICK, false, STICK_CENTRE);
@@ -1430,7 +1529,14 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         // No badges on the HUD's touch buttons: the controls picture (F1 /
         // View) and the prompts under the help and pause icons show the
         // buttons instead.
-        gameplay_actions(h, s);
+        if !quick {
+            gameplay_actions(h, s);
+        } else {
+            let bits = flicks(s);
+            if bits != 0 {
+                crate::player::trigger(bits);
+            }
+        }
         // F1 / View: the controls picture on / off (controls.rs).
         if pressed(&mut s.controls_held, s.pad.contains(&Button::Back) || s.keys.contains(&K::F1)) {
             crate::controls::toggle();
@@ -1841,6 +1947,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             port_ui.push(crate::pauseui::disc());
         }
         port_ui.extend(crate::controls::help_icon(scheme, s.pause_shown || split));
+        // The quick inventory, or its key: with those.
+        let part = crate::split::child_size().map(|(w, h)| crate::window::fit(w, h).3);
+        let height = part.or_else(|| h.gfx.as_ref().map(|g| g.window.picture().3)).unwrap_or(320.0);
+        port_ui.extend(crate::quick::ui(now, scheme, height / 320.0));
     }
     let play_parts = icon_at..port_ui.len();
     port_ui.extend(crate::pauseui::ui());

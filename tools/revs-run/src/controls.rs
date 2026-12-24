@@ -417,7 +417,7 @@ fn controller() -> Vec<Ui> {
         (0, View, "Controls"),
         (0, Face(Pad::Menu), "Pause"),
         (1, Pill("LB"), "Previous weapon"),
-        (1, Pill("RB"), "Next weapon"),
+        (1, Pill("RB"), "Quick inventory (hold)"),
         (1, Pill("RT"), "While aiming - Fire"),
         (1, Face(Pad::Face("A")), "Interact / Pick up"),
         (1, Face(Pad::Face("X")), "Reload"),
@@ -458,37 +458,31 @@ fn mouse(ui: &mut Vec<Ui>, r: [f32; 4], lit: Option<Click>) {
 fn keyboard() -> Vec<Ui> {
     let mut ui = Vec::new();
     title(&mut ui, "Keyboard and mouse");
-    // Keys: (name, x, y, width, lit) from the drawing's top left.
-    let (ox, oy) = (172.0, 66.0);
+    // Keys: (name, x, y, width) from the drawing's top left.
+    let (ox, oy) = (172.0, 59.0);
     let k = 17.0;
-    let keys: [(&str, f32, f32, f32, bool); 13] = [
-        ("Esc", 0.0, 0.0, 22.0, true),
-        ("F1", 28.0, 0.0, k, true),
-        ("Tab", 0.0, 22.0, 24.0, true),
-        ("Q", 26.0, 22.0, k, true),
-        ("W", 45.0, 22.0, k, true),
-        ("E", 64.0, 22.0, k, true),
-        ("R", 83.0, 22.0, k, true),
-        ("A", 31.0, 41.0, k, true),
-        ("S", 50.0, 41.0, k, true),
-        ("D", 69.0, 41.0, k, true),
-        ("F", 88.0, 41.0, k, true),
-        ("Shift", 0.0, 60.0, 36.0, true),
-        ("Z", 38.0, 60.0, k, false),
+    let keys: [(&str, f32, f32, f32); 13] = [
+        ("Esc", 0.0, 0.0, 22.0),
+        ("F1", 28.0, 0.0, k),
+        ("Tab", 0.0, 22.0, 24.0),
+        ("Q", 26.0, 22.0, k),
+        ("W", 45.0, 22.0, k),
+        ("E", 64.0, 22.0, k),
+        ("R", 83.0, 22.0, k),
+        ("A", 31.0, 41.0, k),
+        ("S", 50.0, 41.0, k),
+        ("D", 69.0, 41.0, k),
+        ("F", 88.0, 41.0, k),
+        ("Shift", 0.0, 60.0, 36.0),
+        ("Space", 38.0, 79.0, 67.0),
     ];
-    for (name, x, y, w, lit) in keys {
-        let r = [ox + x, oy + y, w, k];
-        if lit {
-            keycap(&mut ui, name, r);
-        } else {
-            ui.push(Ui::RoundRect(r, 2.5, DIM, DIM));
-            ui.push(Ui::RoundRect([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.5], 1.8, INK, INK));
-        }
+    for (name, x, y, w) in keys {
+        keycap(&mut ui, name, [ox + x, oy + y, w, k]);
     }
     // The mouse: both buttons and the wheel lit.
-    mouse(&mut ui, [ox + 122.0, oy + 4.0, 32.0, 56.0], None);
+    mouse(&mut ui, [ox + 122.0, oy + 14.0, 32.0, 56.0], None);
     use Prompt::*;
-    let rows: [(usize, Prompt, &str); 15] = [
+    let rows: [(usize, Prompt, &str); 16] = [
         (0, Keys(&["WASD"]), "Move"),
         (0, Keys(&["Shift", "S"]), "180 Turn"),
         (0, Keys(&["Shift", "W"]), "Dash (Wesker only)"),
@@ -504,6 +498,7 @@ fn keyboard() -> Vec<Ui> {
         (1, Keys(&["Tab"]), "Inventory"),
         (1, Keys(&["Esc"]), "Pause"),
         (1, Keys(&["F1"]), "Controls"),
+        (1, Keys(&["Space"]), "Quick inventory (hold)"),
     ];
     let mut n = [0; 2];
     for (col, p, label) in rows {

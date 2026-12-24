@@ -55,6 +55,7 @@ it yet, please report what you find. ❌ Not available.
 | Aiming with the mouse while the weapon is raised: as far as the hand moves, at every frame rate; no lock-on while the mouse aims | ✅ Tested |
 | Mouse pointer hidden and kept in the window during play; free in the pause dialog, the inventory, after the match and when you switch to another window | ✅ Tested; ⚠️ a second monitor not tested yet |
 | Ammo and grenades you pick up fill the stacks you carry before they take a new slot | ✅ Tested |
+| Quick inventory: hold RB / Space in a match, pick with the right stick / mouse / wheel, let go to equip, reload or use | ✅ Tested (by script) |
 | Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
 | Language (main menu > the wrench > Language): Simplified and Traditional Chinese too; "Default" follows your computer's language; Esc / B leaves without changing anything | ✅ Tested on Windows (by script); ⚠️ "Default" not tested yet on macOS and Steam Deck |
 | Help ("?") on Select / F1, moved to the top left under the title bar | ✅ Tested |
@@ -307,12 +308,17 @@ F1 / View shows these pictures:
 | fire (only while aiming) | RT | left mouse |
 | interact / pick up (prompt under the message: the game's icon and the key) | A | E |
 | reload | X | R |
-| previous / next main weapon | LB / RB | mouse wheel up / down |
+| previous / next main weapon | LB / - | mouse wheel up / down |
+| quick inventory (hold; let go to use the item) | RB, pick with the right stick | Space, pick with the mouse or the wheel |
 | knife | right stick press | F |
 | quick heal: First Aid Spray, else G+R herb, G+G herb, green herb (none, full health or dying: the game's error sound) | B | Q |
 | inventory (Y / Tab again, or B / Esc, closes it; in it, Equip / Use is RT or 1) | Y | Tab |
 | pause (split-screen: for everyone; in the inventory Esc only closes it) | Start | Esc |
 | controls picture (on / off; follows the scheme in use) | View | F1 |
+
+Quick inventory: hold the key to see what you carry, put the box on an item and let go. Weapons and grenades go in your
+hand, ammo reloads, healing items are used at once. Dark items can't be used now. Let go with the box on the weapon
+in hand, or press B / Esc / the right mouse button, and nothing is used. The match goes on meanwhile, and you can walk.
 
 Mouse aim goes by the game's own options (main menu > the wrench > Game Settings > Controls): "Firearm Aim Speed" sets
 how far the aim turns for a move of the hand, with every weapon, and "Inverted Controls" swaps up and down. With the

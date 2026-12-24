@@ -60,6 +60,7 @@ mod loadscr;
 mod syslang;
 mod matchscr;
 mod player;
+mod quick;
 mod records;
 mod rows8;
 mod melee8;

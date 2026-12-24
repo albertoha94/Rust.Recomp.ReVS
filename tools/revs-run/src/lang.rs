@@ -282,12 +282,13 @@ pub mod tests {
     /// table, REVS_FONTDUMP=1, 2026-12-19). Check a new one there before
     /// adding it: the font has 1379 and lacks many (for example \u{95ed}, \u{6682}, \u{7ee7}).
     /// (本地: in the game's own "Local Match", text 89; 任务務吗嗎: in its quit question, text 393;
-    /// 页頁 for "Page": glyphs 0x9875 / 0x9801 in the font with both Chinese languages, 2026-12-20.)
+    /// 页頁 for "Page": glyphs 0x9875 / 0x9801 in the font with both Chinese languages, 2026-12-20;
+    /// 弹彈 in "Reload": 0x5f39 / 0x5f48 in the font, 2026-12-23.)
     const CHINESE: &str = "。中为交人他位余作你使供停備入关其出分切到加助单取可台各合同名后單回团團在型备复\
         多不失头定家对将將對少己已帮幫开弃待後復恢戏或战戰戲所手才把择按换捨接換擇操改敗断\
         斷无时明是時更最有束棄止正每法消游為無玩用由电画畫的真码确確碼离等类組結線續组结\
         续能脑腦自至舍色行装裝角試說請试说请败返这连退选递這連遊遞選重鈕钮開關队隊離電面\
-        頭類餘，：？上与即参置補要需本地任务務吗嗎页頁";
+        頭類餘，：？上与即参置補要需本地任务務吗嗎页頁弹彈";
 
     /// Every language has the word, in letters the game's font can draw.
     pub fn check(w: &Word) {
