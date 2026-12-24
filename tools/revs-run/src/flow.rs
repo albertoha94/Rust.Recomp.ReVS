@@ -391,6 +391,7 @@ pub fn on_jump(h: &mut Host, c: &mut Cpu) {
     if new == JOIN_LIST {
         AT_LIST.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    crate::loadscr::on_jump(new);
     c.r[1] = new as u32;
 }
 

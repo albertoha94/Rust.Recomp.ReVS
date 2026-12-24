@@ -95,6 +95,9 @@ pub struct Gfx {
     /// The last picture stays (split.rs `busy`): the game draws on unseen,
     /// and the window is shown whole.
     pub kept: bool,
+    /// The Match screen without its controls (loadscr.rs), turned, as the game
+    /// draws it: GL name, width, height.
+    page: (u32, i32, i32),
 }
 
 /// What the port draws over the game was made for (input.rs). The game's
@@ -117,6 +120,8 @@ pub struct Overlay {
     /// Parts of `ui`: the actions bar, and gameplay's own ("?" icon, prompts).
     pub bar: std::ops::Range<usize>,
     pub play: [std::ops::Range<usize>; 2],
+    /// The controller / keyboard notice.
+    pub notice: std::ops::Range<usize>,
 }
 
 /// The match picture's scoreboard rows (root layouts).
@@ -825,6 +830,11 @@ unsafe fn draw_split(tex: &mut Vec<(u32, u32, u32, u32)>, ww: u32, wh: u32) {
 /// # Safety
 /// The game's thread, its GL context current and its framebuffer bound.
 pub unsafe fn draw_in_game(items: &[Ui]) {
+    draw_in_game_on(None, items)
+}
+
+/// The same; `under`: a whole picture first (turned, as the game draws).
+unsafe fn draw_in_game_on(under: Option<u32>, items: &[Ui]) {
     use gl21 as gl;
     let Some(g) = crate::host().gfx.as_mut() else { return };
     let rotation = g.rotation;
@@ -860,6 +870,9 @@ pub unsafe fn draw_in_game(items: &[Ui]) {
         gl::PushMatrix();
         gl::LoadIdentity();
     }
+    if let Some(tex) = under {
+        draw_picture(tex, 1.0);
+    }
     // The game draws its landscape screen turned; `present` turns it back.
     gl::Rotatef(-rotation, 0.0, 0.0, 1.0);
     draw_ui(items);
@@ -887,6 +900,69 @@ pub unsafe fn draw_in_game(items: &[Ui]) {
     }
 }
 
+/// Fills the viewport with a picture, `a` solid (no matrices set).
+unsafe fn draw_picture(tex: u32, a: f32) {
+    use gl21 as gl;
+    gl::Enable(gl::TEXTURE_2D);
+    gl::BindTexture(gl::TEXTURE_2D, tex);
+    gl::TexEnvi(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, gl::MODULATE as _);
+    gl::Enable(gl::BLEND);
+    gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+    gl::Color4f(1.0, 1.0, 1.0, a);
+    gl::Begin(gl::QUADS);
+    for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+        gl::TexCoord2f(u, v);
+        gl::Vertex2f(u * 2.0 - 1.0, v * 2.0 - 1.0);
+    }
+    gl::End();
+    gl::Color4f(1.0, 1.0, 1.0, 1.0);
+    gl::Disable(gl::BLEND);
+    gl::Disable(gl::TEXTURE_2D);
+}
+
+/// Copies the picture the game is drawing to the page (`Gfx::page`).
+///
+/// # Safety
+/// As `draw_in_game`.
+pub unsafe fn copy_page() {
+    use gl21 as gl;
+    let Some(g) = crate::host().gfx.as_mut() else { return };
+    let (w, h) = (SCREEN_W as i32 * render_scale(), SCREEN_H as i32 * render_scale());
+    let mut page = g.page;
+    {
+        let _g = g.gl();
+        let mut old = 0;
+        gl::GetIntegerv(gl::TEXTURE_BINDING_2D, &mut old);
+        if page.0 == 0 {
+            gl::GenTextures(1, &mut page.0);
+        }
+        gl::BindTexture(gl::TEXTURE_2D, page.0);
+        if (page.1, page.2) == (w, h) {
+            gl::CopyTexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+        } else {
+            gl::CopyTexImage2D(gl::TEXTURE_2D, 0, gl::RGB, 0, 0, w, h, 0);
+            for (k, v) in [(gl::TEXTURE_MIN_FILTER, gl::LINEAR), (gl::TEXTURE_MAG_FILTER, gl::LINEAR), (gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE), (gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE)] {
+                gl::TexParameteri(gl::TEXTURE_2D, k, v as _);
+            }
+            (page.1, page.2) = (w, h);
+        }
+        gl::BindTexture(gl::TEXTURE_2D, old as _);
+    }
+    g.page = page;
+}
+
+/// Draws `items` on the page, by way of the picture the game is drawing (which
+/// is lost). False: there is no page.
+///
+/// # Safety
+/// As `draw_in_game`.
+pub unsafe fn draw_on_page(items: &[Ui]) -> bool {
+    let Some(page) = crate::host().gfx.as_ref().map(|g| g.page.0).filter(|&p| p != 0) else { return false };
+    draw_in_game_on(Some(page), items);
+    copy_page();
+    true
+}
+
 impl Gfx {
     /// Opens the window (landscape: the game's 480 x 320 screen, scaled).
     pub fn new(rotation: f32) -> Result<Gfx, String> {
@@ -909,7 +985,7 @@ impl Gfx {
         let _ = RENDER_SCALE.set(scale.clamp(1, 8));
         println!("render scale: {}", render_scale());
         let ctx = GLES1OnGL2Context::new(&mut window)?;
-        let mut g = Gfx { window, ctx, strings: HashMap::new(), present_fbo: 0, present_tex: 0, rotation, frames: 0, extra: false, extra_frames: 0, pointer: None, focus: None, badges: Vec::new(), ui: Vec::new(), overlay: Overlay::default(), capture_next: false, captured: None, child_fbo: (0, 0), split_tex: Vec::new(), kept: false };
+        let mut g = Gfx { window, ctx, strings: HashMap::new(), present_fbo: 0, present_tex: 0, rotation, frames: 0, extra: false, extra_frames: 0, pointer: None, focus: None, badges: Vec::new(), ui: Vec::new(), overlay: Overlay::default(), capture_next: false, captured: None, child_fbo: (0, 0), split_tex: Vec::new(), kept: false, page: (0, 0, 0) };
         let desc = unsafe { g.gl().driver_description() };
         println!("OpenGL: {}", desc.replace('\n', ", "));
         Ok(g)
@@ -928,17 +1004,26 @@ impl Gfx {
         let mut child_fbo = self.child_fbo;
         let mut split_tex = std::mem::take(&mut self.split_tex);
         let rotation = self.rotation;
-        let (menu, play) = self.overlay.shows(&crate::lyt::take_drawn());
+        let drawn = crate::lyt::take_drawn();
+        let (menu, play) = self.overlay.shows(&drawn);
+        // From OK on the Match screen to the match: a page of the port's.
+        let page = crate::loadscr::present(&drawn, self.kept);
+        let page_first = page.as_ref().is_some_and(|p| p.first);
         let pointer = self.pointer.filter(|_| menu);
         let at = crate::lyt::take_drawn_at();
-        let focus = self.focus.filter(|_| menu && (self.overlay.box_on.is_empty() || self.overlay.box_on.iter().any(|r| at.contains(r))));
+        let focus = self.focus.filter(|_| page_first || menu && (self.overlay.box_on.is_empty() || self.overlay.box_on.iter().any(|r| at.contains(r))));
         let badges = if menu { self.badges.clone() } else { Vec::new() };
         let o = &self.overlay;
-        let solid = if o.fades { crate::matchscr::solid() } else { 1.0 };
+        let solid = if o.fades && !page_first { crate::matchscr::solid() } else { 1.0 };
         let left_out = |i: usize| (!menu && o.bar.contains(&i)) || (!play && o.play.iter().any(|r| r.contains(&i)));
         let ui = self.ui.iter().enumerate().filter(|(i, _)| !left_out(*i)).map(|(i, u)| if o.bar.contains(&i) { u.clone().faded(solid) } else { u.clone() });
         // (The Language page's names: under the port's other parts.)
         let ui: Vec<Ui> = crate::langpage::take_names().into_iter().chain(ui).collect();
+        if page_first {
+            let menu_parts = self.ui.iter().enumerate().filter(|(i, _)| !left_out(*i) && !o.notice.contains(i)).map(|(_, u)| u.clone()).collect();
+            crate::loadscr::keep(menu_parts, focus);
+        }
+        let page = page.filter(|p| !p.first).map(|p| (self.page.0, p));
         let (mut fbo, mut tex) = (self.present_fbo, self.present_tex);
         let kept = self.kept && tex != 0;
         {
@@ -978,7 +1063,8 @@ impl Gfx {
             gl::BindFramebufferEXT(gl::FRAMEBUFFER_EXT, fbo);
             gl::FramebufferRenderbufferEXT(gl::FRAMEBUFFER_EXT, gl::COLOR_ATTACHMENT0_EXT, gl::RENDERBUFFER_EXT, rb);
             gl::BindTexture(gl::TEXTURE_2D, tex);
-            if !kept {
+            // (With the page on, it stays the last one before it.)
+            if !kept && !page_first && page.is_none() {
                 gl::CopyTexImage2D(gl::TEXTURE_2D, 0, gl::RGB, 0, 0, w, h, 0);
             }
             gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as _);
@@ -1026,12 +1112,23 @@ impl Gfx {
             gl::Rotatef(rotation, 0.0, 0.0, 1.0);
             gl::ClearColor(0.0, 0.0, 0.0, 1.0);
             gl::Clear(gl::COLOR_BUFFER_BIT);
-            gl::Begin(gl::QUADS);
-            for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-                gl::TexCoord2f(u, v);
-                gl::Vertex2f(u * 2.0 - 1.0, v * 2.0 - 1.0);
+            if let Some((page, p)) = &page {
+                draw_picture(*page, 1.0);
+                if p.old > 0.0 {
+                    draw_picture(tex, p.old);
+                }
+                gl::LoadIdentity();
+                draw_ui(&p.parts);
+                draw_overlay(p.focus, p.old, &[]);
+                draw_ui(&p.ui);
+            } else {
+                gl::Begin(gl::QUADS);
+                for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                    gl::TexCoord2f(u, v);
+                    gl::Vertex2f(u * 2.0 - 1.0, v * 2.0 - 1.0);
+                }
+                gl::End();
             }
-            gl::End();
             if !ui.is_empty() {
                 gl::LoadIdentity();
                 gl::Disable(gl::TEXTURE_2D);

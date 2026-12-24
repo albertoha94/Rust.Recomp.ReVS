@@ -1825,7 +1825,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let r = b.rect;
         port_ui.insert(0, Ui::Rect([r[0], r[1] + 6.0, r[2], r[3] - 12.0], [0.04, 0.05, 0.06, 0.62]));
     }
+    let notice_at = port_ui.len();
     port_ui.extend(notice::frame(now, pads));
+    let notice = notice_at..port_ui.len();
     let scheme = notice::scheme(pads);
     // Gameplay's "?" icon; made for the inventory too, ready for the picture
     // it is gone from (gfx.rs `Overlay`).
@@ -1853,6 +1855,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         over_match: lyt::roots().iter().any(|r| r.starts_with(crate::gfx::SCOREBOARD)),
         bar: bar_at..port_ui.len(),
         play: [play_parts, 0..0],
+        notice: notice.clone(),
     };
     // The lobby: buttons are kept clear of the bar with Color on it too, so
     // a guest's OK sits where it goes once Color shows (on their portrait)
@@ -1905,12 +1908,18 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         }
         overlay = crate::gfx::Overlay::default();
     }
+    // From OK to the match (loadscr.rs): only the notice.
+    let page = crate::loadscr::on() && !kept && !blank;
+    if page {
+        port_ui = port_ui.drain(notice).collect();
+        overlay = crate::gfx::Overlay::default();
+    }
     port_ui.extend(crate::soundtest::ui());
     if let Some(g) = h.gfx.as_mut() {
         g.pointer = shown;
         g.kept = kept;
-        g.focus = focus_rect.filter(|_| !kept && !blank);
-        g.badges = if show_badges && !kept && !blank { badges } else { Vec::new() };
+        g.focus = focus_rect.filter(|_| !kept && !blank && !page);
+        g.badges = if show_badges && !kept && !blank && !page { badges } else { Vec::new() };
         g.ui = port_ui;
         g.overlay = overlay;
     }

@@ -43,6 +43,8 @@
 //! all 8 go in its window 21 points apart, the way Training's setup does;
 //! rows 5-8 show their names and the character each one's record says
 //! (`loading`). With 2-3 players the rows of players not there are hidden.
+//! (After a Match screen loadscr.rs shows its own page instead of this one; it is
+//! seen if that page ends early.)
 
 use crate::{Cpu, Host};
 use std::collections::HashMap;
@@ -825,6 +827,7 @@ pub fn on_load_render(h: &Host) {
         crate::texload::match_loading(h);
     }
     LOAD_FRAME.store(frame(h), Relaxed);
+    crate::loadscr::loading();
 }
 
 

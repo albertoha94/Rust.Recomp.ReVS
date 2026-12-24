@@ -56,6 +56,7 @@ mod aim;
 mod soundtest;
 mod lang;
 mod langpage;
+mod loadscr;
 mod syslang;
 mod matchscr;
 mod player;
@@ -1038,7 +1039,7 @@ fn trace_setup() {
     add_hook(MIS_DRAW);
     add_hook(stack::GET_ITEM);
     pause8::HOOKS.into_iter().for_each(add_hook);
-    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS]).chain(laser::HOOKS).chain(eight::HOOKS).chain(lang::HOOKS).chain(langpage::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME]) {
+    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS, loadscr::FADE_OUT]).chain(laser::HOOKS).chain(eight::HOOKS).chain(lang::HOOKS).chain(langpage::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME]) {
         add_hook(a);
     }
     watch::setup();
@@ -1148,6 +1149,7 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
             return 1;
         }
         langpage::on_draw(host(), (*c).r[0]);
+        loadscr::on_root(host(), &mut *c);
         let moved = rows8::before_draw(host(), (*c).r[0]);
         lyt::on_draw(host(), (*c).r[0]);
         let drawn = rows8::on_draw(host(), &mut *c);
@@ -1158,6 +1160,9 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     }
     if lyt::SCREEN_HOOKS.contains(&addr) {
         lyt::on_update(host(), addr, (*c).r[1]);
+    }
+    if addr == loadscr::FADE_OUT {
+        loadscr::on_fade_out(&mut *c);
     }
     if addr == flow::JUMP_NEXT {
         flow::on_jump(host(), &mut *c);

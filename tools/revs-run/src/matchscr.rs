@@ -522,6 +522,10 @@ impl Look {
     fn own(name: String, ch: Option<usize>, device: Scheme) -> Look {
         Look { name, ch, own: true, com: false, joined: false, gone: false, live: true, ready: false, device: Some(device), ball: None, team: None }
     }
+    /// Once nothing can be pressed: no teal frame, OK mark or A / B button.
+    fn leaving(&self) -> Look {
+        Look { joined: false, live: false, ready: false, team: self.team.map(|(t, ..)| (t, false, false)), ..self.clone() }
+    }
     fn com(name: String, ch: Option<usize>, live: bool) -> Look {
         Look { name, ch, own: false, com: true, joined: false, gone: false, live, ready: false, device: None, ball: None, team: None }
     }
@@ -1138,6 +1142,10 @@ pub fn draw(h: &Host, c: &mut Cpu) -> bool {
     } else {
         PICKED.store(0, Relaxed);
     }
+    // The split lobby fades as the match begins, a moment before the game says so.
+    if solid < 1.0 && VIEW.lock().unwrap().as_ref().is_some_and(|v| v.on == on && going_out(v.solid, solid) && (on == On::Host && starting() || on == On::Guest && v.ready)) {
+        crate::loadscr::begin();
+    }
     // Going out it stays as it was: the game clears the ready marks as the
     // match begins.
     if let Some(v) = VIEW.lock().unwrap().as_ref().filter(|v| v.on == on && v.n == now_up.n && frame_of(h).wrapping_sub(v.frame) <= 2 && going_out(v.solid, solid)) {
@@ -1209,7 +1217,22 @@ pub fn draw(h: &Host, c: &mut Cpu) -> bool {
     if let Some(o) = ok_back {
         h.wr8(o + 0x51, 1);
     }
+    // The loading screen's page (loadscr.rs): this picture without the
+    // controls, OK's plate the last to be drawn.
+    let page = !crate::loadscr::on() && solid >= 1.0 && navi.is_none() && h.rd32(root + 0x4c) >= 255;
+    let ok_last = ok.filter(|&o| page && seen(o));
+    if let Some(o) = ok_last {
+        h.wr8(o + 0x51, 0);
+    }
     crate::guest_call(c, crate::lyt::DRAW, &[root]);
+    if page {
+        // SAFETY: the game's thread, its GL context current, inside its drawing.
+        unsafe { crate::gfx::copy_page() };
+    }
+    if let Some(o) = ok_last {
+        h.wr8(o + 0x51, 1);
+        crate::lyt::draw_part(c, o);
+    }
     if let Some(o) = ok_back {
         h.wr8(o + 0x51, 0);
     }
@@ -1985,14 +2008,40 @@ pub fn late_ui(a: f32) -> Vec<Ui> {
     hint_plate(w).into_iter().chain([text]).map(|u| u.faded(a)).collect()
 }
 
+/// The rows as last drawn, as they look once nothing can be pressed (the
+/// loading screen's page, loadscr.rs). None: the screen isn't there.
+pub fn leaving_rows() -> Option<Vec<Ui>> {
+    view(|v| {
+        let grid = v.grid();
+        let looks: Vec<Look> = v.looks.iter().map(|l| l.leaving()).collect();
+        let mut ui = rows_ui(&grid.places(), &looks, &[], 1.0);
+        if grid.teams.is_some() {
+            ui.extend(headings_ui());
+        }
+        ui
+    })
+}
+
+/// The game's text `id`.
+pub fn words(h: &Host, c: &mut Cpu, id: u32) -> String {
+    let at = crate::guest_call(c, crate::rows8::GET_GAME, &[crate::rows8::TEXT_SYS, id]);
+    if at == 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&(0..64).map(|k| h.rd16(at + 2 * k)).take_while(|&u| u != 0).collect::<Vec<_>>())
+}
+
+/// A message on the dark plate where OK was.
+pub fn plate(line: &str) -> [Ui; 2] {
+    [pic(Sheet::Windows, [212.0, 191.0, 253.0, 28.0], OK_BOX, [1.0; 4]), centred(line, (240.0, 274.0), fitting(line, 22.0, 143.0), WHITE)]
+}
+
 /// Over the kept picture while the menus are walked; `out`: the split-screen
 /// is starting.
 pub fn kept_ui(out: bool) -> Vec<Ui> {
     let mut ui = vec![Ui::Rect([0.0, 0.0, 480.0, 320.0], [0.0, 0.02, 0.02, 0.6])];
     if out {
-        let line = pick(&STARTING);
-        ui.push(pic(Sheet::Windows, [212.0, 191.0, 253.0, 28.0], OK_BOX, [1.0; 4]));
-        ui.push(centred(line, (240.0, 274.0), fitting(line, 22.0, 143.0), WHITE));
+        ui.extend(plate(pick(&STARTING)));
     }
     ui
 }

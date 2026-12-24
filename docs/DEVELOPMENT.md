@@ -1330,9 +1330,29 @@ From OK on the Match screen to the match. Timed by the log (`REVS_BTNLOG=1`: OK'
   left 8 s after the last use is let go.
 - `png_read` unfilters each row where it lands, whole pixels at once: 4096 x 4096 in 0.27 s instead of 0.5, and without
   a second 64 MB buffer.
-- To keep the loading screen up until the match shows: the last full picture is the one before `SetFadeOut` (return
-  address 0x54af0); `Gfx::kept` holds a picture while the game draws on unseen; the match is there at the first frame
-  that draws `Sub_lytHealthBar`.
+
+### The players' list from OK to the match (loadscr.rs, 2026-12-23)
+
+Spec `out/plans/loading-list.md`, pictures `out/mocks/loading-list/`. The Match screen's title, stage and rows stay in
+their places until the match is ready. The game's three screens on the way (the dimmed Match screen with "Beginning
+mission", `BioVS_Hdl_LocLoad` with its own list, black) run and are drawn as before, but `present` shows a page of the port's
+instead:
+
+- **The page** is the Match screen's own picture: matchscr.rs `draw` draws the layout, copies the picture (`copy_page`) and
+  only then draws OK and its own parts. At OK the rows are drawn on that copy once (`bake`, as they look when nothing
+  can be pressed: `Look::leaving`), because the match's loading lets go of the menus' sheets. The last picture with the controls
+  fades out over it (0.15 s). Drawn each time on top: "Beginning mission" (text 135) on OK's plate, then the line and
+  "Loading..." (text 0) in the places of the game's `ProgBer2`, `ProgBer` and `Mess`.
+- **It begins** at the jump to "Beginning mission" (-273 alone, -301 player 1's, -322 the others'; the loading
+  screens are -274, -302, -321). The split lobby fades its list 4 steps before that jump: it begins at that fade (player
+  1: `starting()`, the others: ready), and ends after 2 s if no match follows.
+- **It ends** at the first picture with the scoreboard on it: 0.3 s to black, then the match (its first 2 s are its "BEGIN
+  MISSION" anyway). At once: any other jump, a button that can be pressed on the loading screen (a dialog: a player lost), 60 s.
+- **The line** is the game's, up to 90 %: the game's own is full about a second before the match can start. Full at the end.
+- **Not longer:** the loading's own fade to black (`SetFadeOut` 500 ms, return address 0x54af0) isn't seen any more and is made
+  1 ms; that is more than the 0.3 s fade at the end.
+- Coin Shoot has no Match screen and keeps the game's loading screen (rows8.rs).
+- Test: `REVS_LOAD_SHOTS=N` with `--screenshot` saves the N pictures after OK. Log lines "loading list: ...".
 
 ## Quit question (2026-12-21)
 
