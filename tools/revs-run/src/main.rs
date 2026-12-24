@@ -1179,12 +1179,6 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     if addr == tweaks::GET_GAME {
         (*c).r[1] = eight::com_text_id((*c).r[14], tweaks::text_id((*c).r[1]));
     }
-    if addr == tweaks::GET_GAME {
-        if let Some(text) = tweaks::own_text(host(), (*c).r[0], (*c).r[1]) {
-            (*c).r[0] = text;
-            return 1;
-        }
-    }
     if tweaks::HOOKS.contains(&addr) && tweaks::on_enter(host(), addr, (*c).r[0], (*c).r[1]) {
         return 1;
     }

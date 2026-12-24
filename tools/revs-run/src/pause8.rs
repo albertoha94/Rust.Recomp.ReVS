@@ -13,8 +13,9 @@
 //! `OnGameOver` (no records, no profile); the results' OK is pressed behind
 //! it (autonav.rs) and leads straight to the lobby (flow.rs).
 //!
-//! Alone (one person) the game's own pause, but its End mission ends a
-//! Training match (the Match screen's) the same way (`alone`).
+//! Alone (one person) it is the same pause (user, 2026-12-24), in Coin Shoot
+//! too; the game's own dialog never opens. Coin Shoot is left the way the
+//! game's dialog leaves it (`QUITTING`), to the main menu.
 
 use crate::{Cpu, Host};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -231,6 +232,11 @@ pub fn jumped(menu: bool) {
     if menu {
         ENDED.store(false, Relaxed);
         LEAVING.store(false, Relaxed);
+        if ALONE.swap(false, Relaxed) {
+            // (QUITTING stays: the match is still drawn once.)
+            STATE.lock().unwrap().core = Core::START;
+            STANDS.store(false, Relaxed);
+        }
     }
 }
 
@@ -273,12 +279,17 @@ fn now() -> f64 {
     START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
 }
 
-/// This part's player (0-3), in a split-screen match.
+/// This part's player (0-3), in a split-screen match or in one alone.
 pub fn me() -> Option<u32> {
     match crate::split::child() {
         Some(p) => Some(p - 1),
-        None => (crate::split::players() > 1).then_some(0),
+        None => (crate::split::players() > 1 || alone()).then_some(0),
     }
+}
+
+/// A match with one person.
+pub fn alone() -> bool {
+    ALONE.load(Relaxed)
 }
 
 /// This part's match stands still.
@@ -329,7 +340,7 @@ pub fn deaf() -> bool {
 /// controllers are gone (player 1 went on without the others), what is left
 /// of the countdown.
 pub fn seen() -> Option<(u32, Phase, u8, f64)> {
-    // (Alone too, after End mission.)
+    // (Alone too, when the match itself is over.)
     if leaving() {
         return Some((me().unwrap_or(0), Phase::Ending, 0, 0.0));
     }
@@ -398,16 +409,19 @@ pub fn reset() {
     g.asked.clear();
     g.live = false;
     STANDS.store(false, Relaxed);
+    ALONE.store(false, Relaxed);
+    QUITTING.store(false, Relaxed);
 }
 
-/// The match task (`MIS_FRAME`'s this), for an end alone.
-static MIS_THIS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// `FRAME_PAUSE` is being called from here.
-static IN_DIALOG: AtomicBool = AtomicBool::new(false);
-/// `BioVS_CommonData` + VS mode: Training's is 4 (alone, the match of the
-/// Match screen; Coin Shoot has its own).
+/// `BioVS_CommonData` + VS mode, alone: Training's (the match of the Match
+/// screen) and Coin Shoot's.
 const VS_MODE: u32 = 0x391620 + 0x34;
 const TRAINING: u8 = 4;
+const COIN_SHOOT: u8 = 3;
+/// The match running is one person's (`MIS_FRAME`).
+static ALONE: AtomicBool = AtomicBool::new(false);
+/// "End match" in Coin Shoot: the game's `Frame_Pause` answers "quit".
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// The match ends now as after "End match": its own end, no records, the
 /// results' OK pressed behind "Returning to the Match screen..." (autonav.rs),
@@ -439,38 +453,17 @@ fn ending_step(h: &Host, c: &mut Cpu) -> bool {
     true
 }
 
-/// Alone in a match of the Match screen: Yes on the game's own "End the
-/// mission and return to the top screen?" took the game to its title script,
-/// which opens the old Single Player page there (and its Back came back to
-/// it). The match ends here as "End match" does in split-screen instead, back
-/// to the Match screen.
-fn alone(h: &Host, c: &mut Cpu, addr: u32) -> bool {
-    match addr {
-        GAME_OVER => ENDED.load(Relaxed),
-        MIS_FRAME if ENDED.load(Relaxed) => ending_step(h, c),
-        FRAME_PAUSE if !ENDED.load(Relaxed) && h.rd8(VS_MODE) == TRAINING && crate::split::child().is_none() && !IN_DIALOG.swap(true, Relaxed) => {
-            let shown = crate::guest_call(c, FRAME_PAUSE, &[c.r[0], c.r[1], c.r[2], c.r[3]]);
-            IN_DIALOG.store(false, Relaxed);
-            let task = MIS_THIS.load(Relaxed);
-            if shown == 0 && task != 0 {
-                println!("pause: End mission alone: the match's own end, back to the Match screen");
-                begin_end(h, c, task);
-                c.r[0] = 1;
-            } else {
-                c.r[0] = shown;
-            }
-            true
-        }
-        _ => false,
-    }
-}
-
 /// At the entry of a HOOKS function; true: the game's own is skipped.
 pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) -> bool {
-    if addr == MIS_FRAME {
-        MIS_THIS.store(c.r[0], Relaxed);
+    if addr == MIS_FRAME && !QUITTING.load(Relaxed) {
+        let one = crate::split::child().is_none() && crate::split::players() <= 1 && crate::gamekit::connected_peers() == 0;
+        ALONE.store(one && [TRAINING, COIN_SHOOT].contains(&h.rd8(VS_MODE)), Relaxed);
     }
-    let Some(p) = me() else { return alone(h, c, addr) };
+    if QUITTING.load(Relaxed) && [FRAME_PAUSE, DRAW_PAUSE].contains(&addr) {
+        c.r[0] = 0;
+        return true;
+    }
+    let Some(p) = me() else { return addr == GAME_OVER && ENDED.load(Relaxed) };
     if addr == RENDER {
         if stands() {
             h.wr8(PAUSED, 0);
@@ -498,7 +491,8 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) -> bool {
         if p == 0 {
             g.live = stands() || crate::input::input_on(h);
             if g.live {
-                g.core.pads(crate::split::lost_pads(), t);
+                // (Alone the keyboard is there: only the notice, notice.rs.)
+                g.core.pads(if alone() { 0 } else { crate::split::lost_pads() }, t);
             } else {
                 g.core = Core::START;
             }
@@ -515,6 +509,11 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) -> bool {
         h.wr8(PAUSED, 1);
     }
     if STATE.lock().unwrap().core.phase == Phase::Ending {
+        if alone() && h.rd8(VS_MODE) == COIN_SHOOT {
+            println!("pause: Coin Shoot is left, as by the game's own pause");
+            QUITTING.store(true, Relaxed);
+            return false;
+        }
         println!("pause: the match is ended for everyone");
         begin_end(h, c, c.r[0]);
     }

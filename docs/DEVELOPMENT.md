@@ -1148,7 +1148,7 @@ The game designer's six small items before 0.4 (`out/plans/design-review-2026-12
   opens by itself (none of ours or the mouse's presses on "?" in the last 2 s) now has no box: A / Enter press its
   back button (the actions bar says "Close"), any direction puts the box on the button. One opened with F1 / View or "?"
   works as before.
-- **Focus pause** (input.rs `can_pause`, `pause_step`): the window losing the focus during play (gameplay or the
+- **Focus pause** (until 2026-12-24; now pause8.rs `focus_lost` alone too, below): the window losing the focus during play (gameplay or the
   inventory) in Single Player taps the back button (the inventory closes) and then the pause button, every 0.3 s for at
   most 10 s, until the pause dialog is up. Nothing before "Mission start", from MISSION OVER on, with the dialog up, in
   split-screen (there it is the pause for everyone, below) or a Local Match. A match that starts while the window has no focus is not paused.
@@ -1639,7 +1639,7 @@ Matches with 4 players behave as before.
   characters in place of the lobby's for the moment, `colour_in` as for a match). Training's players 5-8 had no record,
   so eight.rs took them for Chris (record 0): the results showed Chris's face and twins.rs's colour rule counted Chris
   for them, so colours could repeat. Now `load_bots` and `own_char` take the setup's rows (`tra_char`) in Training.
-- **End mission alone** (pause8.rs `alone`): the game's own pause dialog's Yes made `Frame_Pause` (0x65ecc) answer 0;
+- **End mission alone** (until 2026-12-24, when the port's own pause replaced the dialog alone too): the game's own pause dialog's Yes made `Frame_Pause` (0x65ecc) answer 0;
   `GM_Task_Mis_Main::Frame` then calls `Start_GmCtrl(5)` and jumps to task 39 (from 0x169038), and the title's script
   opens by itself (no `JumpNext`) at the old Single Player page (`BtnSel1` Training, `BtnSel2` Coin Shoot, `BtnBack`,
   `BtnOption`), where Back jumps 65536 ("back" in the script) from 61, which runs the same script again: the same page.
@@ -1787,7 +1787,12 @@ Rust panic and, on Windows, a fault nobody handled print the same events. All of
 
 ### The pause for everyone (split-screen, 2026-12-20)
 
-`pause8.rs` (the state, without pictures) and `pauseui.rs` (what each part shows). Alone, nothing of it runs: the game's own pause.
+`pause8.rs` (the state, without pictures) and `pauseui.rs` (what each part shows).
+
+- **Alone too** (2026-12-24, the user's wish): `ALONE`, set at `GM_Task_Mis_Main::Frame` with one person and VS mode 4
+  (Local Match) or 3 (Coin Shoot), makes `me()` player 1. The question is "End the match?" (`ASK_ALONE`), a lost
+  controller only shows its notice, and the pause disc stays the game's. In Coin Shoot "End match" makes `Frame_Pause`
+  answer 0, as Yes on the game's dialog did (`QUITTING`): task 39, then the main menu (flow.rs).
 
 - **Player 1's part decides** (`Core`: playing, stopped by somebody, countdown, ending). Guests ask (`Ask`) and do what it
   says: GameKit frame `Pause` (13), from player 1 `[0, phase, who, controllers gone, went on without, question open, ms left]`,

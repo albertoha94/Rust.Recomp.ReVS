@@ -279,11 +279,8 @@ struct State {
     /// since.
     mouse_held: bool,
     mouse_new: bool,
-    /// The window had the focus last pass (Single Player pauses when it goes).
+    /// The window had the focus last pass (the match pauses when it goes).
     had_focus: bool,
-    /// The window lost the focus during play: the pause dialog is wanted
-    /// (the inventory is closed first). Since when, for the taps.
-    pause_wanted: Option<f64>,
     /// When the help button was last pressed by us or the mouse: a Help
     /// window opening soon after is the one asked for, any other one the
     /// game opened by itself on a first visit (`auto_help`).
@@ -750,7 +747,7 @@ fn inventory_acts(h: &Host, btns: &[Btn]) -> Vec<crate::actions::Act> {
     acts
 }
 
-/// Menu / Esc in a split-screen match.
+/// Menu / Esc in a match.
 fn pause_everyone() {
     if crate::pause8::pause() == crate::pause8::Answer::Done {
         crate::split::sound(3);
@@ -914,49 +911,18 @@ fn main_menu(btns: &[Btn]) -> bool {
     has("BtnSingle") && has("BtnOffline") && !has("BtnNo")
 }
 
-/// Leaving the window can pause this match: Single Player only (its HUD has
-/// the pause button; a split-screen or Local Match has none and never
-/// pauses).
-fn can_pause(pause_shown: bool) -> bool {
-    pause_shown && crate::split::players() <= 1 && crate::split::child().is_none() && crate::gamekit::connected_peers() == 0
-}
-
-/// How long a focus-loss pause tries (seconds), and one tap's down and whole
-/// time: the game may refuse a press for a moment (an animation), so it is
-/// pressed again until the dialog is up.
-const AUTO_PAUSE_FOR: f64 = 10.0;
-const AUTO_TAP_DOWN: f64 = 0.12;
-const AUTO_TAP_EVERY: f64 = 0.3;
-
-/// A focus-loss pause in progress (`pause_wanted`): true while its tap is
-/// down (in the inventory the back button, which closes it; in gameplay the
-/// pause button). Done once the screen is no longer play: the pause dialog,
-/// MISSION OVER (no pause then) or the match gone.
-fn pause_step(s: &mut State, screen: Screen, now: f64) -> bool {
-    let Some(since) = s.pause_wanted else { return false };
-    let playing = matches!(screen, Screen::Gameplay | Screen::Inventory);
-    if !playing || now - since > AUTO_PAUSE_FOR {
-        println!("focus lost in play: {}", if screen == Screen::Menu { "paused" } else if playing { "gave up" } else { "no pause (play over)" });
-        s.pause_wanted = None;
-        return false;
-    }
-    (now - since) % AUTO_TAP_EVERY < AUTO_TAP_DOWN
-}
-
-/// The questions whose box starts on Cancel (`BtnNo`), the safe answer: "End
-/// the mission and return to the top screen?" (the pause dialog), "Quit
+/// The questions whose box starts on Cancel (`BtnNo`), the safe answer: "Quit
 /// Training?", "Delete all saved data?" (Reset Data, the main menu's only
 /// question) and "You will leave your current game session. Continue?" (Back in
 /// the Local Match lobby; flow.rs knows its jump). The user's exception
-/// (2026-12-17, 2026-12-19) to "the first option". `from_play` / `from_menu`: the match was played / Training's setup
-/// or the main menu was on screen a moment ago (none is drawn under its dialog).
-fn safe_start<'a>(h: &Host, list: &[&'a Btn], from_play: bool, from_menu: bool) -> Option<&'a Btn> {
+/// (2026-12-17, 2026-12-19) to "the first option". `from_menu`: Training's setup or the main menu was on
+/// screen a moment ago (it isn't drawn under its dialog).
+fn safe_start<'a>(h: &Host, list: &[&'a Btn], from_menu: bool) -> Option<&'a Btn> {
     let no = list.iter().copied().find(|b| b.name == "BtnNo")?;
-    let pause = from_play && h.rd8(PAUSED) != 0;
-    (pause || from_menu || crate::flow::leave_question(h)).then_some(no)
+    (from_menu || crate::flow::leave_question(h)).then_some(no)
 }
 
-/// Frames after play, Training's setup or the main menu was last seen in
+/// Frames after Training's setup or the main menu was last seen in
 /// which a dialog that opens is one of `safe_start`'s.
 const DIALOG_FRAMES: u64 = 30;
 
@@ -1510,18 +1476,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         stale_pad.retain(|b| pad.contains(b));
         s.right_stale &= s.right_mouse;
     }
-    // Single Player: leaving the window during play opens the pause dialog.
+    // Leaving the window during play pauses the match.
     let focused = h.gfx.as_ref().map_or(true, |g| g.window.focused()) && !s.unfocused;
-    if s.had_focus && !focused && matches!(screen, Screen::Gameplay | Screen::Inventory) && can_pause(s.pause_shown) {
-        println!("focus lost in play: pausing");
-        crate::crash::note(h, "the window lost the focus: pausing".to_string());
-        s.pause_wanted = Some(now);
-    }
     if s.had_focus && !focused {
         crate::pause8::focus_lost();
     }
     s.had_focus = focused;
-    let auto_pause = pause_step(s, screen, now);
     if crate::rows8::training_setup(h) {
         s.setup_frame = frame;
     }
@@ -1579,10 +1539,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             hold(h, c, STICK, true, at);
         }
         for (i, bd) in GAMEPLAY.iter().enumerate() {
-            // (The pause button, 2: also a focus-loss pause's tap.)
-            let down = bind_down(s, bd) || (i == 2 && auto_pause);
+            let down = bind_down(s, bd);
             if i == 2 && crate::pause8::me().is_some() {
-                // Split-screen: the game has no pause button there.
+                // The port's pause, not the game's button (it has none in
+                // split-screen).
                 if pressed(&mut s.pause_held, down) {
                     pause_everyone();
                 }
@@ -1627,7 +1587,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     } else {
         crate::controls::hide();
         s.controls_held = true;
-        // The inventory, split-screen: Menu pauses (Esc closes it).
+        // The inventory: Menu pauses (Esc closes it).
         let start = screen == Screen::Inventory && s.pad.contains(&Button::Start) && !s.stale_pad.contains(&Button::Start);
         if pressed(&mut s.pause_held, start) && crate::pause8::me().is_some() {
             pause_everyone();
@@ -1682,7 +1642,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 None if from_page.is_some() => list.iter().copied().find(|b| Some(b.name.as_str()) == from_page),
                 None if howto => named(&list, &crate::howto::start_name()),
                 None if main_menu(&btns) && crate::flow::coins_last() => list.iter().copied().find(|b| b.name == "BtnSingle").or_else(|| top(&list)),
-                None => safe_start(h, &list, frame <= s.play_frame + DIALOG_FRAMES, frame <= s.setup_frame.max(s.main_frame) + DIALOG_FRAMES).or_else(|| top(&list)),
+                None => safe_start(h, &list, frame <= s.setup_frame.max(s.main_frame) + DIALOG_FRAMES).or_else(|| top(&list)),
             }
         } else {
             s.focus.and_then(|f| resolve(&list, f))
@@ -1892,9 +1852,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         // (where B / Esc ask "Quit game?") and not while still held from the
         // screen before (aiming in the match, the results after it).
         let right = s.right_mouse && !s.right_stale && !main_menu(&btns);
-        // A focus-loss pause closes the inventory first.
-        let auto_close = screen == Screen::Inventory && auto_pause;
-        let bk = s.pad.contains(&Button::B) || s.keys.contains(&K::Escape) || s.keys.contains(&K::Backspace) || closes || right || auto_close;
+        let bk = s.pad.contains(&Button::B) || s.keys.contains(&K::Escape) || s.keys.contains(&K::Backspace) || closes || right;
         if bk && !s.b_held && crate::matchscr::help_open() {
             crate::matchscr::close_help();
         } else if bk && !s.b_held && crate::langpage::up() {
@@ -2061,7 +2019,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         s.pause_shown = btns.iter().any(|b| b.name == "BtnPause" && b.enabled);
     }
     let icon_at = port_ui.len();
-    let split = crate::pause8::me().is_some();
+    let split = crate::pause8::me().is_some() && !crate::pause8::alone();
     if play || screen == Screen::Inventory || covers && !crate::pause8::leaving() {
         if split {
             port_ui.push(crate::pauseui::disc());
@@ -2236,25 +2194,6 @@ mod tests {
         assert_eq!(dpad(&s), (0, 1));
         s.pad.insert(Button::DPadUp);
         assert_eq!(dpad(&s), (0, -1));
-    }
-
-    #[test]
-    fn focus_loss_pause_taps_until_paused() {
-        let mut s = State { pause_wanted: Some(10.0), ..State::default() };
-        assert!(pause_step(&mut s, Screen::Gameplay, 10.0));
-        assert!(!pause_step(&mut s, Screen::Gameplay, 10.2));
-        assert!(pause_step(&mut s, Screen::Inventory, 10.31));
-        // The dialog is up: done.
-        assert!(!pause_step(&mut s, Screen::Menu, 10.5));
-        assert!(s.pause_wanted.is_none());
-        // MISSION OVER: no pause.
-        s.pause_wanted = Some(20.0);
-        assert!(!pause_step(&mut s, Screen::Over, 20.0));
-        assert!(s.pause_wanted.is_none());
-        // Not for ever.
-        s.pause_wanted = Some(0.0);
-        assert!(!pause_step(&mut s, Screen::Gameplay, AUTO_PAUSE_FOR + 1.0));
-        assert!(s.pause_wanted.is_none());
     }
 
     #[test]

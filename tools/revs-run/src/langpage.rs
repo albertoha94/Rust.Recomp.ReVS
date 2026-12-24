@@ -55,8 +55,8 @@ const SET_STATE: u32 = 0x35ad0;
 const ADD_HANDLER: u32 = 0x36f04;
 /// `LYT_EventHandlerImpl<Bio4_CTTask_LanguageSetting>`'s functions.
 const HANDLER_CLASS: u32 = 0x3710bc + 8;
-/// The port's own, for the two Chinese buttons (guest memory past tweaks.rs's
-/// `END_MISSION_BUF`): class, references, page, function, 0.
+/// The port's own, for the two Chinese buttons (guest memory past eight.rs's
+/// `NAME_BUF`): class, references, page, function, 0.
 const HANDLER: u32 = revs_analyze::eight::STATICS + 0xc00;
 /// Never down to 0: the game doesn't free it.
 const KEPT: u32 = 0x1000;

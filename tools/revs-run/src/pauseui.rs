@@ -34,6 +34,8 @@ const ASK: Word = [
     "\u{4e3a}\u{6240}\u{6709}\u{4eba}\u{7ed3}\u{675f}\u{5bf9}\u{6218}\u{ff1f}",
     "\u{70ba}\u{6240}\u{6709}\u{4eba}\u{7d50}\u{675f}\u{5c0d}\u{6230}\u{ff1f}",
 ];
+/// Alone.
+const ASK_ALONE: Word = ["End the match?", "Terminer le match ?", "\u{bf}Terminar la partida?", "\u{7ed3}\u{675f}\u{5bf9}\u{6218}\u{ff1f}", "\u{7d50}\u{675f}\u{5c0d}\u{6230}\u{ff1f}"];
 /// The main menu's question (`ask_quit`).
 const QUIT: Word = ["Quit game?", "Quitter le jeu ?", "\u{bf}Salir del juego?", "\u{9000}\u{51fa}\u{6e38}\u{620f}\u{ff1f}", "\u{9000}\u{51fa}\u{904a}\u{6232}\u{ff1f}"];
 const YES: Word = ["Yes", "Oui", "S\u{ed}", "\u{662f}", "\u{662f}"];
@@ -91,6 +93,7 @@ enum Asks {
 impl Asks {
     fn text(self) -> &'static str {
         pick(match self {
+            Asks::End if pause8::alone() => &ASK_ALONE,
             Asks::End => &ASK,
             Asks::Quit => &QUIT,
         })

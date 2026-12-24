@@ -48,9 +48,9 @@ it yet, please report what you find. ❌ Not available.
 | Selection box (teal, always on a button, the top one when a screen opens, OK on the results and character select) on the D-pad / left stick / arrows / W A S D (Enter or Space presses it); the pointer shows once the mouse moves (or the right stick), takes the box to the button under it, and hides at the next key or button | ✅ Tested (by script) |
 | Right mouse button goes back, like Esc (not on the main menu; held since the match it does nothing on the results) | ✅ Tested (by script) |
 | Main menu: **Local Match** (now alone or with others, Free For All or Team) and **Coin Shoot**, instead of Local Match and Single Player's Training; leaving Coin Shoot (its results or its pause) comes back to the main menu | ✅ Tested (by script) |
-| "End the mission?", "Delete all saved data?" and "Go back? The split-screen closes." start on Cancel | ✅ Tested (by script) |
+| "End the match?", "Delete all saved data?" and "Go back? The split-screen closes." start on Cancel | ✅ Tested (by script) |
 | A Help window the game opens by itself: Enter / A closes it (help stays on); "Auto Help Off" is one step down | ✅ Tested (by script, new save) |
-| Alone: switching to another window during play opens the pause dialog (the inventory closes first) | ✅ Tested (by script) |
+| Alone: the same pause as in split-screen (Continue, Controls, End match; 3-2-1 before play goes on), in Local Match and Coin Shoot; switching to another window during play pauses too | ✅ Tested (by script) |
 | Split-screen: pause for everyone, with a 3-2-1 before play goes on; player 1 can end the match for everyone; a lost controller or switching to another window pauses too | ⚠️ Not tested yet with real controllers |
 | Header: "Control scheme changed." and the scheme's icon when you switch between keyboard / mouse and a controller; "Control disconnected" when a controller is unplugged | ✅ Tested (message); ⚠️ unplugging not tested yet |
 | Aiming with the mouse while the weapon is raised: as far as the hand moves, at every frame rate; no lock-on while the mouse aims | ✅ Tested |
