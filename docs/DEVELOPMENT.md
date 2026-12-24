@@ -1480,6 +1480,8 @@ fingers a cancelled pick could still count.
 - **Input** (`input.rs` `quick_inventory`, before the HUD's buttons): `hush` makes everything held stale at every pass while it
   is open, so nothing fires, aims or heals afterwards; the mouse's counts go to the list, not to `aim.rs`. A lost focus or
   controller is looked at before "let go", because both also let the key go. Every screen but gameplay drops it.
+- **Cursor:** opened with Space, the menus' pointer is drawn on the list at `List::point` (user, 2026-12-24); it starts on the
+  weapon circle and can't leave the list. The system's stays hidden and held.
 - **Picking** is pure code with unit tests (`next`, `turn`, `under`, `List::step`).
 - **Falling:** the game still says "alive" for some steps at 0 health, so health is looked at too (`quick.rs` `seen.up`).
 - **Checked** (hidden runs, Windows): Chris, Jill, Wesker; equip and reload standing, aiming and through the rocket launcher's
@@ -1645,6 +1647,8 @@ Matches with 4 players behave as before.
   `OnGameOver`, the results' OK behind "Returning to the Local Match screen...", 65535 = the setup). The question says
   so (tweaks.rs `own_text`: text 393 with "Local Match", Japanese as the game's). Whatever still opens that old page:
   flow.rs `from_single_page` (Back: the main menu; Training: the Local Match screen).
+- **From the main menu** (flow.rs `pressed_on`, 2026-12-24): back from Options the manager's current id is 65536, not -4, so
+  Local Match and Coin Shoot led to the main menu again. That menu is known by its buttons now (`ON_MAIN`).
 - **Coin Shoot's way back** (flow.rs, 2026-12-20): its results' OK jumps 65536 ("back" in the script) from 61, and
   Yes on its pause's quit question jumps to task 39 (from 0x169038, as Training did); both ended on the old Single
   Player page. The OK now jumps to the main menu (after task 26 with VS mode 3, Coin Shoot's). After task 39 the title's

@@ -324,7 +324,7 @@ F1 / View shows these pictures:
 
 How to Play (main menu > the wrench) explains the game with these keys: up / down choose a topic, Q / E or LB / RB turn its pages.
 
-Quick inventory: hold the key to see what you carry, put the box on an item and let go. Weapons and grenades go in your
+Quick inventory: hold the key to see what you carry, put the box on an item (with Space the mouse's cursor shows on the list) and let go. Weapons and grenades go in your
 hand, ammo reloads, healing items are used at once. Dark items can't be used now. Let go with the box on the weapon
 in hand, or press B / Esc / the right mouse button, and nothing is used. The match goes on meanwhile, and you can walk.
 

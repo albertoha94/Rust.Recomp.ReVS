@@ -214,6 +214,26 @@ fn single_page_of(names: &[String]) -> bool {
 /// "Back" in the title's script (its previous page).
 const SCRIPT_BACK: i32 = 65536;
 
+/// The main menu is the last screen whose buttons took presses (kept while it
+/// fades out, when they don't). The manager's current id can't always tell: back
+/// from Options it is "back" (65536), and Local Match and Coin Shoot
+/// pressed then led to the main menu again (user, 2026-12-24).
+static ON_MAIN: AtomicBool = AtomicBool::new(false);
+
+/// `ON_MAIN` after a pass with these buttons (name, takes presses).
+fn main_menu_up(was: bool, btns: &[(&str, bool)]) -> bool {
+    if !btns.iter().any(|b| b.1) {
+        return was;
+    }
+    btns.iter().any(|&(n, on)| on && n == "BtnOffline")
+}
+
+/// Where a button's jump `to` comes from: the main menu's own ones are from
+/// the main menu, whatever the manager's current id is.
+fn pressed_on(cur: i32, to: i32, on_main: bool) -> i32 {
+    if on_main && [LOCAL_MENU, BLUETOOTH_NOTICE, SINGLE_MENU].contains(&to) { MAIN_MENU } else { cur }
+}
+
 /// Tasks: after a match ended by Yes on its pause's "End the mission and
 /// return to the top screen?" (from 0x169038), and the results' task.
 const QUIT_TASK: i32 = 39;
@@ -242,12 +262,15 @@ pub fn skipping() -> bool {
     SKIP_SINCE.load(Relaxed) != 0
 }
 
-/// Every pass of the run loop: notes the old Single Player page; ends a skip
+/// Every pass of the run loop: notes the main menu and the old Single Player page; ends a skip
 /// that takes too long.
 pub fn pass(now: f64) {
     if single_page() {
         ON_SINGLE.store(true, Relaxed);
     }
+    let btns = crate::lyt::raw_buttons();
+    let btns: Vec<(&str, bool)> = btns.iter().map(|b| (b.name.as_str(), b.enabled)).collect();
+    ON_MAIN.store(main_menu_up(ON_MAIN.load(Relaxed), &btns), Relaxed);
     let since = SKIP_SINCE.load(Relaxed);
     if since != 0 && now - f64::from_bits(since) > SKIP_FOR {
         println!("flow: ERROR: the old Single Player page didn't come in {SKIP_FOR} s after a quit: shown as it is");
@@ -316,6 +339,8 @@ pub fn on_jump(h: &mut Host, c: &mut Cpu) {
     MANAGER.store(c.r[0], std::sync::atomic::Ordering::Relaxed);
     crate::lang::on_jump(h, c);
     let from_action = c.r[14] == FROM_ACTION;
+    let id = cur;
+    let cur = if from_action { pressed_on(cur, to, ON_MAIN.load(Relaxed)) } else { cur };
     let child = crate::split::child().is_some();
     let coin_shoot = h.rd8(VS_MODE) == COIN_SHOOT_MODE;
     let on_single = ON_SINGLE.swap(false, Relaxed) || single_page();
@@ -335,7 +360,7 @@ pub fn on_jump(h: &mut Host, c: &mut Cpu) {
         to
     };
     if log_on() {
-        println!("jump: {to} from {cur} (lr {:#x}, {:.2} s, step {}){}", c.r[14], h.ui.now(), h.ui.steps, if new != to { format!(" -> {new}") } else { String::new() });
+        println!("jump: {to} from {id} (lr {:#x}, {:.2} s, step {}){}", c.r[14], h.ui.now(), h.ui.steps, if new != to { format!(" -> {new}") } else { String::new() });
     }
     if [MATCH, AFTER_MATCH].contains(&new) {
         crate::pause8::reset();
@@ -423,6 +448,28 @@ mod tests {
         assert_eq!(instead(-288, LOCAL_MENU_BACK, false, 2), MAIN_MENU);
         // Players 2-4 go through the Local Match menu to Join Session.
         assert_eq!(instead(MAIN_MENU, LOCAL_MENU, true, 2), LOCAL_MENU);
+    }
+
+    #[test]
+    fn the_main_menus_buttons_work_after_options() {
+        // Back from Options: the current id is "back".
+        for to in [LOCAL_MENU, BLUETOOTH_NOTICE] {
+            assert_eq!(instead(pressed_on(SCRIPT_BACK, to, true), to, false, 1), SETUP);
+            assert_eq!(instead(pressed_on(SCRIPT_BACK, to, true), to, false, 2), CREATE_SESSION);
+        }
+        assert_eq!(instead(pressed_on(SCRIPT_BACK, SINGLE_MENU, true), SINGLE_MENU, false, 1), COIN_SHOOT);
+        // Back from Create Session after Options there: still the main menu.
+        assert_eq!(instead(pressed_on(SCRIPT_BACK, LOCAL_MENU, false), LOCAL_MENU, false, 2), MAIN_MENU);
+        assert_eq!(pressed_on(SCRIPT_BACK, -7, true), SCRIPT_BACK);
+    }
+
+    #[test]
+    fn the_main_menu_is_known_by_its_buttons() {
+        assert!(main_menu_up(false, &[("BtnOffline", true), ("BtnOption", true)]));
+        // Fading out: still it. Another page, once its buttons work: not.
+        assert!(main_menu_up(true, &[("BtnOffline", false)]) && main_menu_up(true, &[]));
+        assert!(main_menu_up(true, &[("BtnBack", false)]) && !main_menu_up(true, &[("BtnBack", true)]));
+        assert!(!main_menu_up(false, &[("BtnOffline", false)]));
     }
 
     #[test]

@@ -69,7 +69,7 @@ const HAND: (f32, f32) = (452.0, 40.0);
 const SIZE: f32 = 46.0;
 /// The selection box on the circle: clear of the health bar above it.
 const HAND_BOX: [f32; 4] = [431.5, 23.5, 41.0, 38.0];
-/// The unseen mouse point: points per count, and where it can go.
+/// The mouse's cursor: points per count, and where it can go.
 const MOUSE_SPEED: f32 = 320.0 / 1080.0;
 const AREA: [f32; 4] = [323.0, 17.0, 475.0, 222.0];
 /// The right stick held: the box moves again after this long, then every
@@ -260,6 +260,12 @@ pub fn is_open() -> bool {
 
 pub fn opened_by() -> Option<By> {
     with(|l| l.open)
+}
+
+/// Where the cursor is, while the list is open by the keyboard (the menus'
+/// one is drawn there: input.rs).
+pub fn cursor() -> Option<(f32, f32)> {
+    with(|l| (l.open == Some(By::Keys)).then_some(l.point))
 }
 
 /// The player is up: the list can stay open (a hit doesn't close it).
@@ -656,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mouse_moves_an_unseen_point() {
+    fn the_mouse_moves_the_cursor() {
         let mut l = list(&ALL);
         // 1 count, 1 pixel at 1080p: 53 points are 179 counts.
         assert!(!l.step(0.0, (0, 0), (0.0, 80.0), 0) && l.marked().is_none());

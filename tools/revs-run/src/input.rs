@@ -2042,6 +2042,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     // The pointer: only after the mouse moved (or the right stick), until
     // the next key or controller press.
     let shown = menu.then_some(s.pointer).filter(|_| s.pointer_shown && (!covers || crate::pauseui::menu()));
+    // The quick inventory opened with Space: the same one, on the list.
+    let list = crate::quick::cursor().filter(|_| play);
+    let shown = shown.or(list);
     let mut port_ui = port_ui;
     // Online Match is greyed (lyt.rs makes it unpressable): dimmed here.
     if let Some(b) = btns.iter().find(|b| b.name == "BtnOnline") {
@@ -2083,6 +2086,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         bar: bar_at..port_ui.len(),
         play: [play_parts, 0..0],
         notice: notice.clone(),
+        play_pointer: list.is_some(),
     };
     // The lobby: buttons are kept clear of the bar with Color on it too, so
     // a guest's OK sits where it goes once Color shows (on their portrait)

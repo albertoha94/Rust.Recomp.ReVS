@@ -122,6 +122,8 @@ pub struct Overlay {
     pub play: [std::ops::Range<usize>; 2],
     /// The controller / keyboard notice.
     pub notice: std::ops::Range<usize>,
+    /// The pointer is one of gameplay's parts (on the quick inventory).
+    pub play_pointer: bool,
 }
 
 /// The match picture's scoreboard rows (root layouts).
@@ -1017,7 +1019,7 @@ impl Gfx {
         // From OK on the Match screen to the match: a page of the port's.
         let page = crate::loadscr::present(&drawn, self.kept);
         let page_first = page.as_ref().is_some_and(|p| p.first);
-        let pointer = self.pointer.filter(|_| menu);
+        let pointer = self.pointer.filter(|_| if self.overlay.play_pointer { play } else { menu });
         let at = crate::lyt::take_drawn_at();
         let focus = self.focus.filter(|_| page_first || menu && (self.overlay.box_on.is_empty() || self.overlay.box_on.iter().any(|r| at.contains(r))));
         let badges = if menu { self.badges.clone() } else { Vec::new() };
