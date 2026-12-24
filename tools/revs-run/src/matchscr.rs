@@ -63,11 +63,11 @@ const CANCEL_BOX: R = [371.0, 261.0, 78.0, 26.0];
 const CANCEL_PIC: R = [365.5, 257.0, 89.0, 34.0];
 /// Rows: size, the space under one, the first one's top, the two columns and
 /// the single one.
-const ROW_W: f32 = 198.0;
+pub(crate) const ROW_W: f32 = 198.0;
 const ROW_H: f32 = 35.0;
 const ROW_GAP: f32 = 6.0;
 const ROW_TOP: f32 = 97.0;
-const COLUMNS: [f32; 2] = [35.0, 247.0];
+pub(crate) const COLUMNS: [f32; 2] = [35.0, 247.0];
 const ONE_COLUMN: f32 = 141.0;
 
 pub const MIN: u32 = 2;
@@ -101,9 +101,9 @@ pub fn places(n: u32) -> Vec<R> {
 }
 
 /// Team rows: taller, two in each team's column.
-const TEAM_H: f32 = 52.0;
-const TEAM_TOP: f32 = 125.0;
-const TEAM_STEP: f32 = 60.0;
+pub(crate) const TEAM_H: f32 = 52.0;
+pub(crate) const TEAM_TOP: f32 = 125.0;
+pub(crate) const TEAM_STEP: f32 = 60.0;
 
 /// The rows as they stand: free for all, or each player's team (0 A, 1 B).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -506,7 +506,7 @@ struct View {
 
 /// What a row shows.
 #[derive(Clone, PartialEq, Debug)]
-struct Look {
+pub(crate) struct Look {
     name: String,
     /// None: not known yet (someone still joining).
     ch: Option<usize>,
@@ -535,6 +535,14 @@ impl Look {
     fn leaving(&self) -> Look {
         Look { joined: false, live: false, ready: false, team: self.team.map(|(t, ..)| (t, false, false)), ..self.clone() }
     }
+    /// On the results (results.rs): nothing to change.
+    pub(crate) fn on_results(name: String, ch: Option<usize>, own: bool, com: bool, ball: Option<[f32; 3]>, team: Option<u8>) -> Look {
+        Look { own, com, ball, team: team.map(|t| (t, false, false)), ..Look::com(name, ch, false) }
+    }
+    /// The name and its colour.
+    pub(crate) fn name(&self) -> (&str, [f32; 4]) {
+        (&self.name, if self.own { OWN_NAME } else if self.com { COM_NAME } else { PERSON_NAME })
+    }
     fn com(name: String, ch: Option<usize>, live: bool) -> Look {
         Look { name, ch, own: false, com: true, joined: false, gone: false, live, ready: false, device: None, ball: None, team: None }
     }
@@ -547,6 +555,18 @@ impl View {
 }
 
 static VIEW: Mutex<Option<View>> = Mutex::new(None);
+/// Who was a computer player when the screen was last drawn (a bit each), for
+/// the results.
+static COMS: AtomicU32 = AtomicU32::new(0xfe);
+
+pub(crate) fn is_com(p: u32) -> bool {
+    COMS.load(Relaxed) & (1 << p) != 0
+}
+
+/// Each player's team (0 A, 1 B), if this is or was a team match.
+pub(crate) fn teams(h: &Host) -> Option<[u8; 4]> {
+    crate::eight::team().then(|| if h.rd8(VS_MODE) == TRAINING { *TEAMS.lock().unwrap() } else { crate::eight::session_teams(h) })
+}
 /// The place the selection box left the screen at.
 static LEFT_AT: Mutex<Option<Place>> = Mutex::new(None);
 
@@ -1160,6 +1180,7 @@ pub fn draw(h: &Host, c: &mut Cpu) -> bool {
         (now_up.looks, now_up.ok, now_up.ready) = (v.looks.clone(), v.ok, v.ready);
     }
     let foot = foot_ui(h, &now_up, wait.filter(|&o| seen(o)));
+    COMS.store(now_up.looks.iter().enumerate().fold(0, |bits, (p, l)| bits | (l.com as u32) << p), Relaxed);
     let n = now_up.n;
     let grid = now_up.grid();
     let now = h.ui.now();
@@ -1905,7 +1926,25 @@ pub(crate) fn back(x: f32, y: f32, w: f32, h: f32, colour: [f32; 4], add: [f32; 
 /// A character's face on the character select sheet (60 x 40 texels).
 const FACES: [(f32, f32); 3] = [(50.0, 34.0), (211.0, 39.0), (374.0, 40.0)];
 
-fn row_ui([x, y, w, rh]: R, p: u32, look: &Look) -> Vec<Ui> {
+pub(crate) fn row_ui(r: R, p: u32, look: &Look) -> Vec<Ui> {
+    let mut ui = person_ui(r, look);
+    ui.push(label_ui(p, (r[0] + 17.0, r[1] + r[3] / 2.0), 1.0, look));
+    let (name, colour) = look.name();
+    let size = fitting(name, 25.0, 80.0);
+    let at = if look.team.is_some() { (r[0] + 104.0, r[1] + 14.8) } else { (r[0] + 85.0, r[1] + r[3] / 2.0 - 0.5) };
+    ui.push(Ui::Label(at, name.into(), size, colour));
+    ui
+}
+
+/// "P1".."P8" around `c`, `k` times its size.
+pub(crate) fn label_ui(p: u32, c: (f32, f32), k: f32, look: &Look) -> Ui {
+    let tint = if look.own { [1.0, 0.62, 0.55, 1.0] } else if look.com { [0.85, 0.85, 0.85, 1.0] } else { [1.0; 4] };
+    let src = crate::rows8::p_src(p).map(|v| v as f32);
+    pic(Sheet::Labels, src, [c.0 - 11.5 * k, c.1 - 10.0 * k, 23.0 * k, 20.0 * k], tint)
+}
+
+/// A row without its "P1" and name.
+pub(crate) fn person_ui([x, y, w, rh]: R, look: &Look) -> Vec<Ui> {
     let mid = y + rh / 2.0;
     let com = look.com;
     let mut ui = if look.own {
@@ -1913,9 +1952,6 @@ fn row_ui([x, y, w, rh]: R, p: u32, look: &Look) -> Vec<Ui> {
     } else {
         back(x - 9.0, y, w + 18.0, rh, [1.0, 1.0, 1.0, if com { 0.80 } else { 0.95 }], [0.0; 3])
     };
-    let tint = if look.own { [1.0, 0.62, 0.55, 1.0] } else if com { [0.85, 0.85, 0.85, 1.0] } else { [1.0; 4] };
-    let src = crate::rows8::p_src(p).map(|v| v as f32);
-    ui.push(pic(Sheet::Labels, src, [x + 17.0 - 11.5, mid - 10.0, 23.0, 20.0], tint));
     let team = look.team;
     let face = if team.is_some() { [x + 33.0, y + 6.0, 60.0, 40.0] } else { [x + 33.0, y + 3.5, 42.0, 28.0] };
     let corners = vec![(face[0], face[1]), (face[0] + face[2], face[1]), (face[0] + face[2], face[1] + face[3]), (face[0], face[1] + face[3])];
@@ -1943,10 +1979,7 @@ fn row_ui([x, y, w, rh]: R, p: u32, look: &Look) -> Vec<Ui> {
         let c = if team.is_some() { (x + 92.5, y + 41.0) } else { (x + 74.5, y + 26.5) };
         ui.extend(crate::colorui::ball(c, 5.5, rgb));
     }
-    let size = fitting(&look.name, 25.0, 80.0);
-    let colour = if look.own { OWN_NAME } else if com { COM_NAME } else { PERSON_NAME };
     if let Some((t, live, picked)) = team {
-        ui.push(Ui::Label((x + 104.0, y + 14.8), look.name.clone(), size, colour));
         let m = mark_of([x, y, w, rh]);
         if live {
             ui.push(pic(Sheet::Plates, if t == 0 { [375.0, 102.0, 28.0, 22.0] } else { [438.0, 239.0, 28.0, 22.0] }, m, [1.0; 4]));
@@ -1966,7 +1999,6 @@ fn row_ui([x, y, w, rh]: R, p: u32, look: &Look) -> Vec<Ui> {
         }
         return ui;
     }
-    ui.push(Ui::Label((x + 85.0, mid - 0.5), look.name.clone(), size, colour));
     if let Some(d) = look.device {
         let c = (x + 181.0, if look.ready { mid - 7.0 } else { mid });
         ui.extend(crate::notice::icon(d, (0.0, 0.0), 1.0).into_iter().map(|u| u.scaled(0.62, c)));
@@ -1984,22 +2016,35 @@ fn shield(t: u8, at: R) -> Ui {
 
 /// The team columns' headings.
 fn headings_ui() -> Vec<Ui> {
+    headings_at(99.0, None)
+}
+
+/// The game's WIN and LOSE pictures: their glow fills them, in every language.
+const WON: [(Sheet, R); 2] = [(Sheet::Labels, [150.0, 74.0, 47.0, 29.0]), (Sheet::Marks, [336.0, 80.0, 47.0, 29.0])];
+
+/// The same with their top at `y`; `won`: who won (the results), if known.
+pub(crate) fn headings_at(y: f32, won: Option<u8>) -> Vec<Ui> {
     let word = pick(&TEAM);
     let mut ui = Vec::new();
     for (t, x) in COLUMNS.into_iter().enumerate() {
-        let w = 23.0 + label_width(word, 18.0);
+        let words = 23.0 + label_width(word, 18.0);
+        let w = words + if won.is_some() { 52.0 } else { 0.0 };
         let l = x + (ROW_W - w) / 2.0;
-        ui.push(shield(t as u8, [l, 99.0, 18.0, 21.9]));
-        ui.push(Ui::Label((l + 23.0, 109.8), word.into(), 18.0, WHITE));
+        ui.push(shield(t as u8, [l, y, 18.0, 21.9]));
+        ui.push(Ui::Label((l + 23.0, y + 10.8), word.into(), 18.0, WHITE));
+        if let Some(won) = won {
+            let (sheet, src) = WON[(won as usize == t) as usize];
+            ui.push(pic(sheet, src, [l + words + 3.0, y - 3.5, src[2], src[3]], [1.0; 4]));
+        }
         let c = if t == 0 { [0.25, 0.45, 0.80, 1.0] } else { [0.72, 0.74, 0.76, 1.0] };
-        ui.push(Ui::Rect([x, 109.5, l - 8.0 - x, 1.5], c));
-        ui.push(Ui::Rect([l + w + 8.0, 109.5, x + ROW_W - l - w - 8.0, 1.5], c));
+        ui.push(Ui::Rect([x, y + 10.5, l - 8.0 - x, 1.5], c));
+        ui.push(Ui::Rect([l + w + 8.0, y + 10.5, x + ROW_W - l - w - 8.0, 1.5], c));
     }
     ui
 }
 
 /// The size, `size` at most, at which `text` is no wider than `w`.
-fn fitting(text: &str, mut size: f32, w: f32) -> f32 {
+pub(crate) fn fitting(text: &str, mut size: f32, w: f32) -> f32 {
     while label_width(text, size) > w && size > 10.0 {
         size -= 0.5;
     }

@@ -112,7 +112,8 @@ fn step(s: &State, names: &[&str]) -> Option<(Target, After)> {
                     return None;
                 }
                 PAGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                return tap(Target::Button("BtnNext"));
+                // (On the port's pages its page number: a press is the next page.)
+                return tap(Target::Button(if has(crate::results::PAGE) { crate::results::PAGE } else { "BtnNext" }));
             }
         }
         if std::env::var("REVS_HOLD_TAPS").ok().and_then(|v| v.parse::<u32>().ok()).is_some_and(|n| s.taps >= n) {

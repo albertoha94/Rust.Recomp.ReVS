@@ -63,6 +63,7 @@ mod matchscr;
 mod player;
 mod quick;
 mod records;
+mod results;
 mod rows8;
 mod selector;
 mod melee8;
@@ -1156,10 +1157,8 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         }
         langpage::on_draw(host(), (*c).r[0]);
         loadscr::on_root(host(), &mut *c);
-        let moved = rows8::before_draw(host(), (*c).r[0]);
         lyt::on_draw(host(), (*c).r[0]);
         let drawn = rows8::on_draw(host(), &mut *c);
-        rows8::after_draw(host(), moved);
         if drawn {
             return 1;
         }

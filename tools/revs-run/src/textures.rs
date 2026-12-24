@@ -416,6 +416,8 @@ pub enum Sheet {
     Plates,
     /// The OK marks (one per language).
     Marks,
+    /// `2d_cmn_07_*`: "1st".. (one per language), 6th to 8th the port's.
+    Ranks,
     /// The port's own: the languages' names (langpage.rs).
     Names,
     /// The match's: item pictures, HUD bars and discs, digits (quick.rs).
@@ -424,7 +426,7 @@ pub enum Sheet {
     Digits,
 }
 /// Each sheet's hashes, and its size in the game's texels.
-const SHEETS: [(Sheet, &[u64], (f32, f32)); 7] = [
+const SHEETS: [(Sheet, &[u64], (f32, f32)); 8] = [
     (
         Sheet::Plates,
         &[0xc22e2e728f17f5a5, 0xb825cf5135c62799, 0x242df2cb8849e21d, 0xeab4ee4535f804c4, 0xfb30bc48c1a3dac2, 0x17b1eb4b3abf4c22],
@@ -441,6 +443,7 @@ const SHEETS: [(Sheet, &[u64], (f32, f32)); 7] = [
         &[0xb740f865892d6fd1, 0xf53edb64f66280b0, 0xe9ea5a76876c56e8, 0x04722f4ef54a6ad9, 0x0e2a3119c61aa3c6, 0x313902e66bc126a7],
         (512.0, 256.0),
     ),
+    (Sheet::Ranks, &[0xc245e44fde687234, 0x9df7329aa0b7b7ec, 0xfe980daa18f1c7b9, 0xc5bee3becee88e3a, 0x6ebd742e6140b661], (512.0, 256.0)),
     (Sheet::Items, &[0xe55ddbf3ace5449c], (512.0, 512.0)),
     (Sheet::Hud, &[0x4358c4b55cc967ec], (512.0, 256.0)),
     (Sheet::Digits, &[0x320039f9377ed309], (512.0, 512.0)),

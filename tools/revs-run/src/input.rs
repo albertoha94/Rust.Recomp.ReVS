@@ -864,9 +864,9 @@ fn paged(btns: &[Btn]) -> bool {
     on("BtnPrev") && on("BtnNext") && on("BtnOK") && !on("BtnNo")
 }
 
-/// The page arrow `b` is, if it is one.
+/// The page arrow (or page number) `b` is, if it is one.
 fn arrow(b: &Btn) -> Option<&'static str> {
-    ["BtnPrev", "BtnNext"].into_iter().find(|&n| b.name == n)
+    ["BtnPrev", "BtnNext", crate::results::PAGE].into_iter().find(|&n| b.name == n)
 }
 
 /// Where the selection box goes on a results page that opens: the arrow that
@@ -1068,6 +1068,17 @@ pub(crate) fn slide_with(h: &mut Host, b: &Btn, id: usize) {
     swipe_with(h, id, (b.rect[0] + 38.0, y), (b.rect[0] + b.rect[2] - 18.0, y));
 }
 
+/// A tap at `at` with the stick finger, unless it is busy: false then.
+pub(crate) fn tap(h: &mut Host, at: (f32, f32)) -> bool {
+    if touch::is_down(h, STICK) || h.touch.script.iter().any(|e| e.1 == STICK) {
+        return false;
+    }
+    let f = h.gfx.as_ref().map_or(0, |g| g.frames);
+    h.touch.script.extend([(f, STICK, 0, at.0, at.1), (f + 3, STICK, 3, at.0, at.1)]);
+    h.touch.script.sort_by_key(|e| e.0);
+    true
+}
+
 /// A scripted drag on the stick finger (one swipe), unless one is running.
 pub(crate) fn swipe(h: &mut Host, from: (f32, f32), to: (f32, f32)) {
     swipe_with(h, STICK, from, to);
@@ -1165,7 +1176,7 @@ fn step_value(name: &str, d: i32, held: bool) {
 fn game_button(name: &str) -> &str {
     if crate::ctlpage::is_value(name) {
         "Inc"
-    } else if colorui::is_bar(name) {
+    } else if colorui::is_bar(name) || name == crate::results::PAGE {
         "BtnOK"
     } else {
         crate::matchscr::game_button(name)
@@ -1721,6 +1732,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     cur
                 } else if crate::matchscr::up() {
                     crate::matchscr::step(&list, from, nav)
+                } else if crate::results::shown() {
+                    let (to, page) = crate::results::step(&list, from, nav);
+                    if page != 0 && nav != s.nav {
+                        crate::results::turn(h, page, By::Key);
+                    }
+                    to
                 } else if let Some(to) = colorui::step_box(&list, from, nav) {
                     to
                 } else {
@@ -1776,11 +1793,21 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 step_value(name, d, !first);
             }
         }
+        // On the results they turn the page (below): its arrow shows it.
+        if results && !turning && crate::results::shown() {
+            for (_, d) in [(lb && !s.lb_held, -1), (rb && !s.rb_held, 1)].into_iter().filter(|e| e.0) {
+                selector::light(crate::results::PAGE, d, By::Key);
+            }
+        }
         if !lb && !rb && nav.0 == 0 {
             selector::lift(By::Key);
         }
         // The wheel over one (or with the box on it, the pointer hidden).
         let wheel = std::mem::take(&mut s.wheel);
+        let on_page = if s.pointer_shown { crate::results::at_page(s.pointer) } else { focused.as_ref().is_some_and(|b| b.name == crate::results::PAGE) };
+        if wheel != 0 && on_page && !turning {
+            crate::results::turn(h, wheel.signum(), By::Wheel);
+        }
         let under = if s.pointer_shown { selector_at(s.pointer).map(str::to_string) } else { value };
         if let Some(name) = under.filter(|_| wheel != 0) {
             selector::light(&name, wheel.signum(), By::Wheel);

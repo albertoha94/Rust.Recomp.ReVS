@@ -767,12 +767,8 @@ character the outfit hash, the starting colour (shown as the original texture) a
   top right corner of each portrait picture (the picture's own rectangle from `lyt.rs`: buttons are taller), 5.5
   points. LB / RB (Q / E) with the selection box on a lobby portrait step that player's colour (`lobby_step`,
   through `recolor::pick`); their menu touch points are not pressed then. The actions bar shows "LB RB Color" there.
-- Result pages and records: rows of `ImgIconChara1`..`5` (40 x 26; sheet x / 40 = character). Match results have
-  `ImgP<row>` pictures ("P1".."P4" at sheet x 213 + 23 per player, y 50, 23 x 20): the row's player, so the ball
-  is `recolor::colour_of(player, character)` (used only with one P picture per row: another page's layout can leave
-  one drawn). Player Kills has no P pictures (its names are text): its rows are the lobby's players in order,
-  everyone but you (or everyone, by the row count), and a row whose portrait is not that player's character gets
-  no ball. Checked in a Training match: Total Results and Player Kills. Coin Shoot's stage pages (records, no P pictures): `records.rs`
+- Records: rows of `ImgIconChara1`..`5` (40 x 26; sheet x / 40 = character). (The results' rows are the port's own and have
+  their balls: "Results" above.) Coin Shoot's stage pages (records, no P pictures): `records.rs`
   hooks `BioVS_UserData::SetSingleModeRanking` (0x9da44: this, stage 0..2, score, character) to note the colour
   worn when a record is saved (`<home>/port_records.txt`: "stage score character colour"), and
   `GetSingleModeRanking_Score` (0x9db64) for the stage the page reads. The table: per stage 10 words at
@@ -1113,7 +1109,7 @@ After the third test by hand (2026-12-03):
   (`hud`: `BtnPause`, the weapon icon, `ActBtn_*`) are never selectable in menus: while the pause dialog opened the box
   sat on the pause button for 2 frames.
 - **OK first** (`paged`): screens with `BtnPrev`, `BtnNext` and `BtnOK` (Total Results, Player Kills, character select,
-  stage select) open with the box on OK. Turning a page keeps it on the arrow, so
+  stage select) open with the box on OK. Turning a page keeps it on the arrow (the results: the page number), so
   repeated presses go on turning. On the results (a paged screen after a match) every button goes for the fade
   between two pages (about 9 steps), so the arrow is remembered (`page_arrow`) until the match, the lobby or another
   screen; a page without it puts the box on OK (`page_start`). A / Enter and Start do nothing during that fade, nor
@@ -1390,7 +1386,8 @@ it the value between two arrow buttons. Spec `out/plans/selectors.md`, mocks `ou
 - **`selector.rs`** is the element: `ui(&Selector)` gives its parts (arrows from the plates' sheet, strips from the windows'
   sheet, both the game's own as loaded; any width from about 110), `hit` what a press lands on, `light` / `lift` / `lit` the
   arrow shown pressed (while held, 0.1 s at least). `live: false` is one that can't be changed: no arrows, never the box.
-- **Who uses it:** matchscr.rs (Match Type, Players), colorui.rs (Color, Laser Sight). `matchscr::change_sound` plays the
+- **Who uses it:** matchscr.rs (Match Type, Players), colorui.rs (Color, Laser Sight), results.rs (the page number, without a
+  name; "Results" below). `matchscr::change_sound` plays the
   game's sound for a changed value (9) once a pass; nothing changed, no sound.
 - **Input** (input.rs): `selector_at`, `is_selector`, `step_value`, `game_button` are the one place that knows them all. LB / RB
   (Q / E) step; held, only values in order go on (Players, the aim speeds). Both held: nothing. The box moves by
@@ -1407,6 +1404,32 @@ it the value between two arrow buttons. Spec `out/plans/selectors.md`, mocks `ou
 - **Checked** (hidden runs, Windows): keyboard, mouse and scripted controller on every selector; one sound per change; both ends;
   Team; colours others wear; a computer player; Coin Shoot; split-screen 2 to 4; all five languages with the three stage names;
   1280x800; the page from OK to the match. Not checked: a real controller, a real mouse, Mac, Deck.
+
+## Results (2026-12-24)
+
+After a match of the Match screen (alone or with others): Total Results (page 1) and Player Kills (page 3) in the Match
+screen's rows, and the page number as a selector on all six pages. Spec `out/plans/results-rows.md` (its section 0 is what the
+user approved), mocks `out/mocks/results-rows/`. Coin Shoot's results are the game's own (`VS_MODE` 0x391654: 4 Training, 2
+Local Match; else nothing is touched).
+
+- **`results.rs`** draws after the game's layout, into its picture, as rows8.rs and matchscr.rs do. The game's page is only left
+  out of its drawing (`Sub_lytRsltInfo1` / `3`, `BtnPrev`, `BtnNext`, `BtnHelp`, the number's parts at y 262-265); it is drawn
+  once unseen while its sheets aren't loaded. The rows are `matchscr::person_ui` / `row_ui`, 27 points higher than there.
+- **Between two pages** there is a picture without any of the six visible: the number is drawn there too, or the game's old one
+  flashes. It stays while a page fades, as the game's does; only when the results open and, after OK, close, it fades with
+  the page (`FADES`, told by the game's buttons' `Press` part).
+- **Whose row:** the 4 records at `BioVS_CommonData` + 0x404 (player at +0x14); players 5-8 from the moved scores, `bot_name`,
+  `bot_char`. Who was a computer player: `matchscr::is_com`, as the Match screen last showed it. Balls are part of the rows
+  (colorui.rs draws none while `results::shown`).
+- **Team:** A left, B right; the higher score first. Who won is the game's to say: its rows come winners first
+  (`ImgIconTeam1P`: x 0 is A). Equal team scores: the game calls A the winner. Its WIN is at (336, 80, 47, 29) of the OK marks'
+  sheet (`Sheet::Marks`), LOSE at (150, 74, 47, 29) of the labels' (`Sheet::Labels`), in every language. Player Kills has your
+  partner too, as in the game.
+- **Buttons** (`fix`): `PortPage` and OK where they are drawn. The game's arrows and "?" stay in the list without a size (their
+  middle is still right, for F1 / View); a click on their old places does nothing (`press`).
+- **Turning a page** is always a press on the game's own arrow: Q / E and LB / RB on their touch points as before; a press on the
+  page number is moved there (`touch_at`: left arrow back, the rest on); the wheel and left / right tap it (`turn`,
+  `input::tap`). While a page fades the game has no buttons, so nothing is counted twice.
 
 ## Quick inventory (2026-12-23)
 
@@ -1606,12 +1629,7 @@ Matches with 4 players behave as before.
   "LB RB Page" there (en Page, fr Page, es Página, zh 换页 / 換頁). On a selector Q / E change it ("Change").
   The results' bar is Select and Page only: with Help and OK as well it reached OK (x 160) in Spanish and Chinese,
   and lyt.rs would have pushed OK into the page counter; F1 / View and Start still work there.
-- **Results with 2-3 players** (rows8.rs `fewer`, `centred_shift`, option B of the same mock): the frame stays and
-  the rows left (and the lines between them) move down so they sit in its middle (y 149.5; Total Results first row's
-  middle 86, step 42; Player Kills 102, step 48, one row fewer than players), moved only while the page is drawn:
-  `before_draw` moves them before lyt.rs notes the page (it notes a root once a frame, and colorui.rs puts the
-  balls where the faces were noted, the last place counting), `after_draw` puts them back. Every part of a
-  split-screen draws its own. 4 and 8 players unchanged.
+- **Results with 2-3 players**: were the game's rows moved to the frame's middle; since 2026-12-24 see "Results" above.
 - **Coin Shoot's player 2** (flow.rs `CLOSE_CONNECTION`, 2026-12-20): Match screen, Esc, then Coin Shoot started
   with a player 2. Opening the Match screen opens a Training session (`ConnectTraining`); Esc there is the port's
   jump to the main menu ("Quit Training?" skipped), so the game's close never ran: `BioVS_LocalConnect` (0x391b88)
@@ -1636,7 +1654,7 @@ Matches with 4 players behave as before.
 - **COM names**: the game names its COMs `Get_Game(0x156 + i)` in `BioVS_Protocol::EntryAI`, and has no text past
   "COM 3" (0x159 is "Training"). The `ENTRY_AI` hook gives peers 4-7 the game's form with the number continued
   (`com_name`: "COM 4", "COM4", "IA 4"), numbered after the people: 2 people P3-P8 = COM 1-6, 4 people P5-P8 = COM 1-4.
-- **Screens with 8 rows** (rows8.rs; lyt.rs `score_row`): the HUD score list, Total Results, Player Kills,
+- **Screens with 8 rows** (rows8.rs; lyt.rs `score_row`): the HUD score list
   and the loading screen (`BioVS_Hdl_LocLoad`: its OnRender never runs, so it is marked from
   OnFrame). Before the screen is drawn the game's 4 rows move to their places among 8 tighter rows; after it, row 4's
   parts are drawn again for players 5-8, then put back. With 2-3 players the missing rows are hidden. Team matches
@@ -1796,7 +1814,7 @@ above.
 | `REVS_LANG=N` | the game's language is N (0-1 English, 2 French, 3 Spanish, 4 / 5 Chinese) from the start, whatever the save has. The save keeps its own; a choice on the Language page wins from then on and is saved |
 | `REVS_SYSTEM_LANGS=a,b` | the computer's languages are these (`fr-CA,en-US`), for what "Default" gives |
 | `REVS_GK_LEGACY=W` | window W (1 the host, 2-4 split players) acts like touchHLE: sends none of the port's frames and skips them |
-| `REVS_EIGHT_SHOTS=1` | with `--screenshot`: a shot every 12 frames (20 at most) while a screen with 8 rows is drawn |
+| `REVS_EIGHT_SHOTS=1` | with `--screenshot`: a shot every 12 frames (20 at most) while the loading screen with 8 rows, Total Results or Player Kills is drawn |
 | `REVS_MSG8=1` | true senders and targets noted and given to the 2-bit reads, tags sent and received |
 | `REVS_TRAP_AT=B` | players 5-8's traps are put where box B stands (1 = the second player) |
 | `REVS_DOWN_AT=P[:T[:A[:S[:W]]]]` | player P goes down in front of player W (default 1, the host; others in split-screen), S player steps into the match (default 100; 0: when real hits down it), with T left before dying, downed by player A; P = 0: the first of players 5-8 that real hits down; P = 9-11: the Ganado of box P - 1 staggers in front of you. With 4 players too |

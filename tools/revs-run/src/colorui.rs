@@ -206,6 +206,12 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
             let c = recolor::swatch(recolor::colour_of(slot, ch));
             ui.extend(ball((r[0] + r[2] - 2.0, r[1] + 2.0), BALL_R, c));
         }
+    } else if crate::results::shown() {
+        // (Its rows have their own.)
+        s.screen = Screen::Other;
+        s.laser = false;
+        // SAFETY: called on the game's thread, whose GL context is current.
+        unsafe { crate::textures::show_art(None) };
     } else if let Some(balls) = icon_balls(h, s.chars) {
         s.screen = Screen::Other;
         ui.extend(balls);
@@ -260,11 +266,12 @@ fn page_number(ui: &mut Vec<Ui>, ch: usize) {
 }
 
 /// Character portraits in rows (`ImgIconChara1`..`5`, 40 x 26, the
-/// character by the picture, 40 points each): a ball on each.
-/// - Match results (Total Results, Player Kills...): each row's "P1".."P4"
+/// character by the picture, 40 points each): a ball on each. (The results of
+/// the Match screen's matches have their own: results.rs.)
+/// - Pages with P pictures: each row's "P1".."P4"
 ///   picture (`ImgP<row>`, 23 x 20, at x 213 + 23 per player on the sheet)
 ///   tells whose row it is: that player's colour.
-/// - Pages without P pictures (Player Kills: the names are text): the
+/// - Pages without P pictures (the names are text): the
 ///   lobby's players (`lobby`: each one's character, kept from the lobby) in order (all, or all but you), where the portrait is
 ///   that player's character.
 /// - Records (Coin Shoot's stage pages, 1st to 5th; every portrait matches
@@ -281,8 +288,7 @@ fn icon_balls(h: &Host, lobby: [Option<usize>; 4]) -> Option<Vec<Ui>> {
             Some((row(&i.name, "ImgIconChara")?, ch, i.rect))
         })
         .collect();
-    // (A layout can be drawn more than once a frame: the last place counts,
-    // rows8.rs draws the results' rows again moved to the middle.)
+    // (A layout can be drawn more than once a frame: the last place counts.)
     icons.reverse();
     icons.sort_by_key(|e| e.0);
     icons.dedup_by_key(|e| e.0);
@@ -333,11 +339,6 @@ fn icon_balls(h: &Host, lobby: [Option<usize>; 4]) -> Option<Vec<Ui>> {
         if let Some(colour) = colour {
             ui.extend(ball((rect[0] + rect[2] - 2.0, rect[1] + 2.0), BALL_R, recolor::swatch(colour)));
         }
-    }
-    // Total Results' rows 5-8 (rows8.rs draws them): the colour each wore.
-    for (p, ch, owner, rect) in crate::rows8::extra_icons(h) {
-        let colour = crate::twins::colour_of(p, ch, owner);
-        ui.extend(ball((rect[0] + rect[2] - 2.0, rect[1] + 2.0), BALL_R, recolor::swatch(colour)));
     }
     Some(ui.into_iter().map(|u| u.faded(alpha)).collect())
 }

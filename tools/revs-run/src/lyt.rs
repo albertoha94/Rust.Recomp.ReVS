@@ -772,9 +772,10 @@ pub fn hidden_buttons() -> Vec<Btn> {
 }
 
 /// The buttons on screen in the last complete frame (the Match screen's
-/// where the port draws them: matchscr.rs; the game's selectors: ctlpage.rs).
+/// where the port draws them: matchscr.rs; the results' page number:
+/// results.rs; the game's selectors: ctlpage.rs).
 pub fn buttons() -> Vec<Btn> {
-    crate::ctlpage::fix(crate::matchscr::fix(raw_buttons()))
+    crate::ctlpage::fix(crate::results::fix(crate::matchscr::fix(raw_buttons())))
 }
 
 /// The same as the game has them.

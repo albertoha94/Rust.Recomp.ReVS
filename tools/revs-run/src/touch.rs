@@ -249,7 +249,7 @@ fn claimed(h: &Host, id: usize, phase: u32, at: (f32, f32)) -> bool {
     }
     // (While the menus are walked behind a kept picture only the walk, the
     // mouse's finger, presses: autonav.rs.)
-    if phase == 0 && !is_down(h, id) && (id != MOUSE && crate::split::busy() || presses(id) && crate::ctlpage::press(at) || crate::colorui::press(at, presses(id)) || crate::matchscr::press(at) || crate::split::blocks(at)) {
+    if phase == 0 && !is_down(h, id) && (id != MOUSE && crate::split::busy() || presses(id) && (crate::ctlpage::press(at) || crate::results::press(at)) || crate::colorui::press(at, presses(id)) || crate::matchscr::press(at) || crate::split::blocks(at)) {
         flag.store(true, Relaxed);
     }
     let mine = flag.load(Relaxed);
@@ -265,7 +265,7 @@ pub fn finger_at(h: &mut Host, c: &mut Cpu, id: usize, phase: u32, x: f32, y: f3
     if claimed(h, id, phase, (x, y)) {
         return;
     }
-    let (x, y) = crate::matchscr::touch_at(id, phase, (x, y));
+    let (x, y) = crate::results::touch_at(id, phase, crate::matchscr::touch_at(id, phase, (x, y)));
     let Some((wx, wy)) = landscape_to_window(h, x, y) else { return };
     let Some(pt) = to_screen(h, wx, wy) else { return };
     finger(h, c, id, phase, pt);
@@ -277,8 +277,9 @@ pub fn mouse(h: &mut Host, c: &mut Cpu, phase: u32, wx: f32, wy: f32) {
     if claimed(h, MOUSE, phase, at) {
         return;
     }
-    // The Match screen's rows (matchscr.rs): a press goes to the game's button.
-    let to = crate::matchscr::touch_at(MOUSE, phase, at);
+    // The Match screen's rows (matchscr.rs), the results' page number
+    // (results.rs): a press goes to the game's button.
+    let to = crate::results::touch_at(MOUSE, phase, crate::matchscr::touch_at(MOUSE, phase, at));
     let (wx, wy) = if to != at { landscape_to_window(h, to.0, to.1).unwrap_or((wx, wy)) } else { (wx, wy) };
     let Some(pt) = to_screen(h, wx, wy) else { return };
     finger(h, c, MOUSE, phase, pt);

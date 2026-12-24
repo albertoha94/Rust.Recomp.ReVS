@@ -44,6 +44,7 @@ it yet, please report what you find. ❌ Not available.
 | Feature | Status |
 |---|---|
 | Added Backtrack (↺): B / Esc goes back (the game's back sprite is hidden) | ✅ Tested |
+| Total Results and Player Kills in the Match screen's rows; the page number with its own small arrows on all six results pages (Q / E, LB / RB, mouse) | ✅ Tested on Windows (by script) |
 | Selection box (teal, always on a button, the top one when a screen opens, OK on the results and character select) on the D-pad / left stick / arrows / W A S D (Enter or Space presses it); the pointer shows once the mouse moves (or the right stick), takes the box to the button under it, and hides at the next key or button | ✅ Tested (by script) |
 | Right mouse button goes back, like Esc (not on the main menu; held since the match it does nothing on the results) | ✅ Tested (by script) |
 | Main menu: **Local Match** (now alone or with others, Free For All or Team) and **Coin Shoot**, instead of Local Match and Single Player's Training; leaving Coin Shoot (its results or its pause) comes back to the main menu | ✅ Tested (by script) |
@@ -177,7 +178,9 @@ and with others on this PC. Computer players fill the match up to the number you
 - Each row has the player's colour ball: what they will wear in the match.
 - Stage select, character select and the results: Q / E or LB / RB turn the pages (the bar shows "Page"; on Color
   and Laser Sight they change the value).
-- With 2 or 3 players, Total Results and Player Kills show their rows in the middle of the frame.
+- Total Results and Player Kills show the players in the same rows as this screen, your own in green. In a Team match
+  team A is on the left, team B on the right, with WIN and LOSE at the top. Turn the six pages with Q / E or LB / RB, the
+  small arrows at the page number, or the mouse wheel over it; F1 / View open the help.
 - Alone, "End the mission and return to the Local Match screen?" in the pause dialog ends the match and comes back to
   this screen (no results, no records).
 - **F1** / View shows a short help page.

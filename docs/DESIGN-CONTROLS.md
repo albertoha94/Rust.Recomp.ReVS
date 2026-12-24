@@ -72,6 +72,24 @@ Asked for: every selector in the format of the game's Control Settings page. Spe
 | Sound | The game's own for a changed value, once per change. |
 | The bar with the box on a selector | "Change" with its keys, no "Select". |
 
+## Results (2026-12-24)
+
+Asked for: Total Results and Player Kills in the Match screen's rows. Spec `out/plans/results-rows.md`, mocks
+`out/mocks/results-rows/` (approved 2026-12-23).
+
+| Question | Decision |
+|---|---|
+| Which pages | The rows: Total Results (page 1) and Player Kills (page 3). The page number: all six. Coin Shoot's results stay as they were. |
+| Round arrows and "?" | Gone. The page number between two small arrows takes their place; F1 / View still open the help. |
+| Page number | A selector, as above, but it turns pages: the bar says "Page", its arrows are never dark, page 6 goes on to page 1. |
+| Q / E, LB / RB | Turn the page wherever the box is, as before. The wheel does over the page number. |
+| Selection box | Starts on OK. Up: the page number, Down: back. It stays on the page number while pages turn. |
+| On the page number | Enter / A, or a click on the number: the next page. Left / Right or an arrow: that way. |
+| Player Kills | Only the other players, your partner too. |
+| Team | A always on the left, the higher score first; WIN / LOSE at the team's heading. |
+| Ties | The same place for all, the next one skipped; among them by player number. |
+| Long names | Smaller, never cut: the score keeps its size. |
+
 ## Language (2026-12-23)
 
 | Question | Decision |
