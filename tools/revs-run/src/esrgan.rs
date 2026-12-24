@@ -14,8 +14,8 @@
 //! written and says so: the port's own upscaler (textures.rs) enlarges the
 //! 2D images at run time and the 3D ones stay as they were.
 //!
-//! The two 2D images made at run time (text sheets) aren't in the .ipa: the
-//! first time the game uploads one, `later` upscales it in the background,
+//! A 2D image made at run time (the menu font) isn't in the .ipa: the
+//! first time the game uploads it, `later` upscales it in the background,
 //! and it loads from the next launch on.
 //!
 //! Progress goes to stdout as `progress <0..1> <text>` (revs-prepare passes
@@ -219,7 +219,7 @@ pub fn later(key: u64, kind: Kind, w: u32, h: u32, px: &[u8]) {
     }
     let (exe, dir) = (exe.clone(), dir.clone());
     let name = format!("{key:016x}_{w}x{h}.png");
-    let png = crate::textures::png_write(w, h, px);
+    let png = fill_hidden(w, h, px);
     std::thread::spawn(move || {
         let tmp = dir.join("dump");
         let _ = std::fs::create_dir_all(&tmp);
@@ -237,8 +237,147 @@ pub fn later(key: u64, kind: Kind, w: u32, h: u32, px: &[u8]) {
     });
 }
 
+/// The game's image as a PNG for Real-ESRGAN, which enlarges colour and alpha
+/// apart: see-through pixels get their neighbours' colour, or the one the game
+/// left there (red in the menu font) shows as an edge around the letters.
+fn fill_hidden(w: u32, h: u32, px: &[u8]) -> Vec<u8> {
+    let mut px = px.to_vec();
+    crate::textures::bleed(w as usize, h as usize, &mut px);
+    crate::textures::png_write(w, h, &px)
+}
+
+/// The menu font: made at run time, so its file comes from `later`.
+pub const MENU_FONT: u64 = 0x367663e40dd6ed64;
+
+/// 0.2.2 to 0.4.3 upscaled the menu font without `fill_hidden`: red edges.
+/// `file` is the one in `load/`, `big` its pixels, `px` the game's own. If it
+/// looks like such a file, upscale the old way again in the background, and
+/// only when that gives this very file (so it isn't the player's own picture)
+/// put a clean one in its place, for the next launch.
+pub fn redo_red_font(file: &Path, w: u32, h: u32, px: &[u8], (w2, h2, big): (u32, u32, &[u8])) {
+    let mut st = LATER.lock().unwrap();
+    let Some((exe, dir, started)) = st.as_mut() else { return };
+    let name = format!("{MENU_FONT:016x}_{w}x{h}.png");
+    let Some(j @ Job::Ai(model, _)) = job("font") else { return };
+    let ours = file.file_name().is_some_and(|f| f.to_string_lossy() == out_name(&name, j));
+    if !ours || (w2, h2) != (4 * w, 4 * h) || !hidden_colour_shows(w, h, px, big) || !started.insert(MENU_FONT) {
+        return;
+    }
+    let (exe, tmp, file, px) = (exe.clone(), dir.join("dump"), file.to_path_buf(), px.to_vec());
+    std::thread::spawn(move || {
+        let _ = std::fs::create_dir_all(&tmp);
+        let (src, old) = (tmp.join(&name), tmp.join("old.png"));
+        let read = |p: &Path| std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| crate::textures::png_read(&b));
+        let r = (|| {
+            std::fs::write(&src, crate::textures::png_write(w, h, &px)).map_err(|e| e.to_string())?;
+            upscale(&exe, model, &src, &old)?;
+            if !same_picture(&read(&old)?, &read(&file)?) {
+                return Ok(false);
+            }
+            std::fs::write(&src, fill_hidden(w, h, &px)).map_err(|e| e.to_string())?;
+            upscale(&exe, model, &src, &file).map(|_| true)
+        })();
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&old);
+        match r {
+            Ok(true) => println!("textures: {name} had red edges, upscaled again for the next start"),
+            Ok(false) => println!("textures: {name}: not the file the port made, left as it is"),
+            Err(e) => println!("textures: {name}: {e}"),
+        }
+    });
+}
+
+/// Whether the colour the game left under see-through pixels shows in the 4x
+/// image `big`: there it still is, and its faint edge pixels are far from the
+/// colour of the visible pixels next to them.
+fn hidden_colour_shows(w: u32, h: u32, px: &[u8], big: &[u8]) -> bool {
+    let mut filled = px.to_vec();
+    crate::textures::bleed(w as usize, h as usize, &mut filled);
+    // Summed differences: hidden pixels to the game's, edge pixels to the filled image.
+    let (mut hidden, mut edge) = (([0i64; 3], 0i64), ([0i64; 3], 0i64));
+    for (i, p) in big.chunks(4).enumerate() {
+        let (x, y) = (i as u32 % (4 * w) / 4, i as u32 / (4 * w) / 4);
+        let k = 4 * (y * w + x) as usize;
+        let (sum, own) = match p[3] {
+            0 if px[k + 3] == 0 => (&mut hidden, px),
+            1..=59 => (&mut edge, &filled[..]),
+            _ => continue,
+        };
+        for c in 0..3 {
+            sum.0[c] += (p[c] as i64 - own[k + c] as i64).abs();
+        }
+        sum.1 += 1;
+    }
+    let worst = |s: ([i64; 3], i64)| s.0.iter().max().unwrap() / s.1.max(1);
+    hidden.1 > 0 && edge.1 > 0 && worst(hidden) < 40 && worst(edge) > 60
+}
+
+/// The same image but for the last digits another graphics card or driver
+/// rounds differently.
+fn same_picture(a: &(u32, u32, Vec<u8>), b: &(u32, u32, Vec<u8>)) -> bool {
+    (a.0, a.1) == (b.0, b.1) && a.2.iter().zip(&b.2).all(|(x, y)| x.abs_diff(*y) <= 8)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{fill_hidden, hidden_colour_shows, same_picture};
+
+    /// A white 2 px stroke with soft sides on see-through pure red, as in the
+    /// game's menu font.
+    fn stroke() -> (u32, u32, Vec<u8>) {
+        let (w, h) = (24u32, 8u32);
+        let px = (0..w * h).flat_map(|i| match i % w {
+            11 | 12 => [255, 255, 255, 255],
+            10 | 13 => [255, 255, 255, 90],
+            _ => [255, 0, 0, 0],
+        });
+        (w, h, px.collect())
+    }
+
+    /// 4x, colour and alpha apart (bilinear), as Real-ESRGAN's program does.
+    fn enlarge(w: u32, h: u32, px: &[u8]) -> Vec<u8> {
+        let at = |x: i32, y: i32, c: usize| px[4 * (y.clamp(0, h as i32 - 1) * w as i32 + x.clamp(0, w as i32 - 1)) as usize + c] as f32;
+        let mut out = Vec::new();
+        for y in 0..4 * h {
+            for x in 0..4 * w {
+                let (fx, fy) = ((x as f32 + 0.5) / 4.0 - 0.5, (y as f32 + 0.5) / 4.0 - 0.5);
+                let (x0, y0) = (fx.floor() as i32, fy.floor() as i32);
+                let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+                for c in 0..4 {
+                    let row = |y: i32| at(x0, y, c) * (1.0 - tx) + at(x0 + 1, y, c) * tx;
+                    out.push((row(y0) * (1.0 - ty) + row(y0 + 1) * ty).round() as u8);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn edges_keep_the_letters_colour() {
+        let (w, h, px) = stroke();
+        let (_, _, fed) = crate::textures::png_read(&fill_hidden(w, h, &px)).unwrap();
+        // The shape is untouched, and every edge pixel of the 4x is white.
+        assert!(fed.chunks(4).zip(px.chunks(4)).all(|(a, b)| a[3] == b[3]));
+        let clean = enlarge(w, h, &fed);
+        assert!(clean.chunks(4).all(|p| p[3] == 0 || p[..3] == [255, 255, 255]));
+        assert!(!hidden_colour_shows(w, h, &px, &clean));
+        // The old way: red edges, found as such.
+        let red = enlarge(w, h, &px);
+        assert!(red.chunks(4).any(|p| p[3] > 0 && p[1] < 128));
+        assert!(hidden_colour_shows(w, h, &px, &red));
+        // A player's own red-edged font on black isn't taken for it.
+        let own: Vec<u8> = red.chunks(4).flat_map(|p| if p[3] == 0 { [0, 0, 0, 0] } else { [p[0], p[1], p[2], p[3]] }).collect();
+        assert!(!hidden_colour_shows(w, h, &px, &own));
+    }
+
+    #[test]
+    fn same_picture_allows_rounding_only() {
+        let a = (1, 1, vec![200, 100, 50, 255]);
+        assert!(same_picture(&a, &(1, 1, vec![198, 103, 50, 255])));
+        assert!(!same_picture(&a, &(1, 1, vec![200, 100, 90, 255])));
+        assert!(!same_picture(&a, &(2, 1, vec![200, 100, 50, 255, 0, 0, 0, 0])));
+    }
+
     #[test]
     fn names_and_list() {
         use super::Job;

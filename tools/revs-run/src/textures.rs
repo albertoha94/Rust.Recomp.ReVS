@@ -44,7 +44,8 @@ pub fn init(build: &Path, dump: bool, upscale: bool) {
     if let Ok(rd) = std::fs::read_dir(dir.join("load")) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if !name.to_ascii_lowercase().ends_with(".png") {
+            // `.part.png`: one the upscaler was still writing when the game was closed.
+            if !name.to_ascii_lowercase().ends_with(".png") || name.ends_with(".part.png") {
                 continue;
             }
             if let Some(h) = name.get(..16).and_then(|s| u64::from_str_radix(s, 16).ok()) {
@@ -164,6 +165,13 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
     if let Some(path) = st.load.get(&key) {
         match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| png_read(&b)) {
             Ok((w2, h2, mut px)) => {
+                if key == crate::esrgan::MENU_FONT && crate::split::child().is_none() {
+                    // Still the game's own image: the file isn't uploaded yet.
+                    let mut own = vec![0u8; (w * h * 4) as usize];
+                    gl21::PixelStorei(gl21::PACK_ALIGNMENT, 1);
+                    gl21::GetTexImage(gl21::TEXTURE_2D, 0, gl21::RGBA, gl21::UNSIGNED_BYTE, own.as_mut_ptr() as *mut _);
+                    crate::esrgan::redo_red_font(path, w, h, &own, (w2, h2, &px));
+                }
                 let lower = path.to_string_lossy().to_ascii_lowercase();
                 if lower.ends_with(".font.png") {
                     sharpen_alpha(&mut px);

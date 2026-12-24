@@ -848,10 +848,16 @@ Version 0.2.2 fixes (2026-11-27):
   developer-only step (`tools/upscale-textures.ps1`). Setup now does it with a bundled Real-ESRGAN (see Releases
   above). `--extract-textures` also reads the 2D images now: they are `MCT_` files of their own in `Acv_Tex.bin` (83),
   laid out like the 3D ones but with the data running to the end, and also plain RGBA8 / RGB8 (4 or 3 bytes a pixel,
-  `glTexImage2D` format 0x1908 / 0x1907). 18 of the 20 listed 2D images are there; the menu font
-  (367663e40dd6ed64) and the P1-P4 labels (849d8dce29b58110) are made at run time: the first time one is uploaded
-  without a file, `esrgan::later` upscales it in a background thread (it loads from the next start; the built-in
-  upscaler draws it meanwhile).
+  `glTexImage2D` format 0x1908 / 0x1907). 19 of the 20 listed 2D images are there; the menu font
+  (367663e40dd6ed64) is made at run time: the first time it is uploaded without a file, `esrgan::later` upscales it
+  in a background thread (it loads from the next start; the built-in upscaler draws it meanwhile).
+- Red edges on the menu font (0.2.2 to 0.4.3, found 2026-12-23): the sheet's see-through pixels are pure red
+  (255, 0, 0). Real-ESRGAN's program enlarges colour and alpha apart, so an image needs `textures::bleed` first; the
+  images from the .ipa and `--dump-textures` had it, `esrgan::later` did not. Every path to Real-ESRGAN must fill the
+  hidden pixels (`fill_hidden`). Compared with their sources, the other 73 images have the right edge colours. Setup
+  keeps the files it finds in `load/`, so an update doesn't redo the red one: at start `esrgan::redo_red_font` does, in
+  the background, clean from the next start. It first upscales the old way again and only replaces the file if that
+  gives the same picture (8 of 255 allowed for another graphics card), so a player's own picture stays.
 
 Version 0.3.2, Rocket Launcher fix (2026-11-29):
 - Rocket Launcher aim: firing (left mouse / RT) and lowering (right mouse / LT) did nothing once it was aimed. The

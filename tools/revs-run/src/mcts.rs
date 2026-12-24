@@ -21,7 +21,7 @@
 //! The 2D images (menus, HUD, fonts, icons) are `MCT_` files of their own in
 //! `Acv_Tex.bin`, laid out the same but with the data running to the end,
 //! and some are plain RGBA8 or RGB8 (4 or 3 bytes a pixel, uploaded with
-//! glTexImage2D). A few 2D images are made at run time (two text sheets):
+//! glTexImage2D). A few 2D images are made at run time (the fonts):
 //! those are only seen when the game uploads them (esrgan.rs).
 
 use crate::fs::Fs;
