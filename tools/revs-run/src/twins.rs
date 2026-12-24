@@ -125,9 +125,8 @@ fn delete(names: &[u32]) {
     }
 }
 
-/// The colour player `p` (4-7) wears on character `ch`: the character's own,
-/// or the next one in the order that nobody in the match wears: not players
-/// 1-4 (recolor.rs `worn`) nor the bots before `p`, whatever their character
+/// The colour player `p` (4-7) wears on character `ch`: the one picked for
+/// it, else its own choice (recolor.rs `bot_choice`), whatever the characters
 /// (10 colours for 8 players). Only data every Local Match window has goes in
 /// (each player's character and colour, recolor.rs keeps them the same
 /// everywhere), never which window drew whom first or whose outfit a bot
@@ -156,24 +155,12 @@ fn twin_colour(s: &mut State, p: u32, ch: usize, owner: u32) -> usize {
         s.colour.insert((ch, p), c);
         return c;
     }
-    let mut worn = crate::recolor::worn();
-    for q in p + 1..8 {
-        worn.extend(played(q, None).and_then(|theirs| crate::recolor::picked_more(q as usize, theirs)));
-    }
-    for q in 4..p {
-        if let Some(theirs) = played(q, None) {
-            let like = crate::eight::drawn_like(q, own).unwrap_or(q);
-            worn.push(twin_colour(s, q, theirs, like));
-        }
-    }
+    let all: [Option<usize>; 8] = std::array::from_fn(|q| if q < 4 { chars[q].and_then(crate::recolor::of_game) } else { played(q as u32, None) });
     let own_model = crate::eight::own_char(p).is_some();
-    if !own_model {
-        worn.push(crate::recolor::default_colour(ch));
-    }
-    let pick = crate::recolor::first_free(ch, &worn);
+    let pick = crate::recolor::bot_choice(&all, p as usize, ch, (!own_model).then(|| crate::recolor::default_colour(ch)));
     if log_on() {
         let model = if own_model { "own model" } else { "borrowed model" };
-        println!("twins: P{} {} in {} ({model}; worn {worn:?}; players 1-4 play {chars:?}, P{}'s outfit)", p + 1, crate::recolor::char_name(ch), crate::recolor::names()[pick], owner + 1);
+        println!("twins: P{} {} in {} ({model}; characters {all:?}, P{}'s outfit)", p + 1, crate::recolor::char_name(ch), crate::recolor::names()[pick], owner + 1);
     }
     s.colour.insert((ch, p), pick);
     pick

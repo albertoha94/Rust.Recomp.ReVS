@@ -12,8 +12,8 @@
 //!
 //! The selector changes the colour of the player whose lobby portrait was pressed
 //! last (pressing a portrait opens character select for that player, a COM
-//! one too), else yours. Training's setup has the same portrait buttons but no
-//! colours: choosing for a COM there, character select shows no selectors. The screens are told apart by their own layout
+//! one too), else yours. The Match screen in one window (Training's setup) is
+//! the same. The screens are told apart by their own layout
 //! parts: the lobby has the portraits `BtnChara1P`..`4P` (the character by
 //! the portrait's picture on the sheet, 42 points per character), character
 //! select has `ImgChara` (158 points per character) and `BtnPrev` / `BtnNext`.
@@ -75,10 +75,10 @@ pub fn portrait_slot(name: &str) -> Option<usize> {
     (1..=8).contains(&n).then(|| n - 1)
 }
 
-/// The lobby is up: LB / RB on a portrait change its player's colour
-/// (Training's setup has the same buttons, without colours).
+/// The lobby or the setup is up: LB / RB on a portrait change its player's
+/// colour.
 pub fn in_lobby() -> bool {
-    STATE.lock().unwrap().screen == Screen::Lobby
+    matches!(STATE.lock().unwrap().screen, Screen::Lobby | Screen::Setup)
 }
 
 /// Lobby: the next (+1) or previous (-1) colour for player `slot`'s character.
@@ -90,7 +90,7 @@ pub fn lobby_step(slot: usize, d: i32) {
     change(slot, ch, d);
 }
 
-/// The next colour nobody else wears (none: no change, no sound).
+/// The next colour (`recolor::next_colour`; none: no change, no sound).
 fn change(slot: usize, ch: usize, d: i32) {
     let to = recolor::next_colour(slot, ch, d);
     if to != recolor::colour_of(slot, ch) {
@@ -103,17 +103,15 @@ fn change(slot: usize, ch: usize, d: i32) {
 enum Screen {
     Other,
     Lobby,
-    /// Training's setup: the lobby's buttons, no colours.
+    /// The Match screen in one window (Training's setup).
     Setup,
     Select,
 }
 
 struct State {
     screen: Screen,
-    /// The player character select is for (0..3; 4..7 Training's rows 5-8).
+    /// The player character select is for (0..7).
     edit: Option<usize>,
-    /// It was opened from Training's setup.
-    training: bool,
     /// Character select: the character on the page.
     sel_ch: Option<usize>,
     /// Lobby: each player's portrait, and character.
@@ -123,7 +121,7 @@ struct State {
     laser: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { screen: Screen::Other, edit: None, training: false, sel_ch: None, portraits: [None; 4], chars: [None; 4], laser: false });
+static STATE: Mutex<State> = Mutex::new(State { screen: Screen::Other, edit: None, sel_ch: None, portraits: [None; 4], chars: [None; 4], laser: false });
 
 /// The lobby's portraits and characters, if this is a lobby. In a Local
 /// Match lobby only your own portrait is a live button; the others' are
@@ -215,16 +213,6 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
     } else if let Some(balls) = icon_balls(h, s.chars) {
         s.screen = Screen::Other;
         ui.extend(balls);
-    } else if let Some(ch) = select(btns).filter(|_| s.training && s.edit.is_some_and(|e| e != 0)) {
-        // Training's COMs (4-7: rows8.rs): their colours are worked out in
-        // the match (recolor.rs, twins.rs), so no bars; the picture as the
-        // game drew it.
-        s.screen = Screen::Other;
-        s.sel_ch = Some(ch);
-        s.laser = false;
-        // SAFETY: called on the game's thread, whose GL context is current.
-        unsafe { crate::textures::show_art(None) };
-        page_number(&mut ui, ch);
     } else if let Some(ch) = select(btns) {
         s.screen = Screen::Select;
         s.sel_ch = Some(ch);
@@ -433,23 +421,11 @@ pub fn step(d: i32) {
     change(slot, ch, d);
 }
 
-/// Character select will be for player `slot` (matchscr.rs: Training's rows
-/// 5-8, players 4-7).
-/// None: a press elsewhere there, so not for them any more.
-pub fn set_bot_edit(slot: Option<usize>) {
-    let mut s = STATE.lock().unwrap();
-    if slot.is_some() || s.training && s.edit.is_some_and(|e| e >= 4) {
-        s.edit = slot;
-        s.training = slot.is_some();
-    }
-}
-
-/// Character select will be for player `slot` (0..7) of the Local Match
-/// lobby: you, or for player 1 a COM (the colour bar is theirs; no laser bar).
-pub fn set_lobby_edit(slot: usize) {
-    let mut s = STATE.lock().unwrap();
-    s.edit = Some(slot);
-    s.training = false;
+/// Character select will be for player `slot` (0..7) of the Match screen: you,
+/// or for player 1 a COM (the colour bar is theirs; no laser bar). None: a
+/// press elsewhere there, so yours.
+pub fn set_edit(slot: Option<usize>) {
+    STATE.lock().unwrap().edit = slot;
 }
 
 /// A finger or click going down at `at` (landscape points), before the game
@@ -466,7 +442,6 @@ pub fn press(at: (f32, f32), selectors: bool) -> bool {
             let hit = (0..4).filter_map(|i| Some((i, s.portraits[i].filter(|&r| contains(r, at))?))).min_by(|a, b| mid(a.1).total_cmp(&mid(b.1)));
             if let Some((i, _)) = hit {
                 s.edit = Some(i);
-                s.training = s.screen == Screen::Setup;
             }
         }
         s.screen

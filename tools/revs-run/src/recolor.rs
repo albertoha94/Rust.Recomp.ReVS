@@ -292,14 +292,14 @@ pub fn default_colour(ch: usize) -> usize {
 //
 // - your own player: the colour you last chose for that character (saved in
 //   the port's home folder), else the character's starting colour;
-// - the others (COM): the starting colour, or, when anyone else wears it
-//   (the people and picked COMs first, then the COMs before it), the next
-//   free one in the order. A colour number looks the same on every character
+// - the others (COM): the starting colour, or, when a person or a COM before
+//   it has it, the next free one in the order (colours picked for other COMs
+//   don't count: picking one leaves the rest as they are). A colour number looks the same on every character
 //   (their own outfits are Green, Blue and Black), so numbers are compared.
 //   Players 5-8 go on from there (twins.rs);
-// - a colour player 1 picked for a COM (the Local Match lobby: on its row or
-//   on its character select) is theirs on that character until the session
-//   ends;
+// - a colour player 1 picked for a COM (the Match screen: on its row or on its
+//   character select) is theirs on that character until the game closes, also
+//   if someone else wears it;
 // - Local Match: the other windows send theirs (gamekit.rs, a port-only
 //   frame): each player's own colours, and the colours picked for COM
 //   players, so every window shows the same.
@@ -311,6 +311,11 @@ struct Choices {
     /// Picked on character select or in the lobby, for players 1-8: the
     /// colour per character.
     picked: [HashMap<usize, usize>; 8],
+    /// The ones picked for COMs, by COM (1 = COM 1): people who join push the
+    /// COMs down a row, and a session starts and ends (`seat`).
+    coms: [HashMap<usize, usize>; 8],
+    /// The people on the Match screen as last seen (0: not seen yet).
+    people: usize,
     /// Your colour per character, and the file it is kept in.
     saved: HashMap<usize, usize>,
     file: Option<std::path::PathBuf>,
@@ -401,22 +406,22 @@ fn person(s: &Choices, slot: usize, local: usize) -> bool {
 }
 
 /// The colour player `slot` has on character `ch` whatever the others wear:
-/// forced, a person's, or picked for a COM (a person who comes to wear that
-/// one, or a COM before it with the same pick: the next one free). None: a
-/// COM's own choice.
+/// forced, a person's, or picked for a COM (as picked, worn by others or not).
+/// None: a COM's own choice.
 fn fixed_in(s: &Choices, slot: usize, ch: usize, local: usize) -> Option<usize> {
     if person(s, slot, local) || s.forced.get(slot).copied().flatten().is_some() {
         return person_in(s, slot, ch, local);
     }
-    let &pick = s.picked[slot].get(&ch)?;
-    let sure = |j: usize| person(s, j, local) || s.forced.get(j).copied().flatten().is_some();
-    let mut taken: Vec<usize> = (0..4).filter(|&j| j != slot && sure(j)).filter_map(|j| person_in(s, j, s.lobby[j]?, local)).collect();
-    for j in (0..slot).filter(|&j| !sure(j)) {
-        if let Some(&c) = s.lobby[j].and_then(|ch| s.picked[j].get(&ch)) {
-            taken.push(free_from(c, &taken));
-        }
+    s.picked[slot].get(&ch).copied()
+}
+
+/// The COMs' picked colours on their rows, after `people` people.
+fn seat(s: &mut Choices, people: usize) {
+    let people = people.max(1);
+    s.people = people;
+    for row in 1..8 {
+        s.picked[row] = if row < people { HashMap::new() } else { s.coms[row + 1 - people].clone() };
     }
-    Some(free_from(pick, &taken))
 }
 
 /// `fixed_in` for a person (or a forced colour).
@@ -441,7 +446,7 @@ fn own_colour(s: &Choices, ch: usize, local: usize) -> usize {
 }
 
 /// Character `ch`'s own colour, or the next one in the order not in `taken`.
-pub fn first_free(ch: usize, taken: &[usize]) -> usize {
+fn first_free(ch: usize, taken: &[usize]) -> usize {
     free_from(default_colour(ch), taken)
 }
 
@@ -455,22 +460,28 @@ fn colour_in(s: &Choices, slot: usize, ch: usize, local: usize) -> usize {
     if let Some(c) = fixed_in(s, slot, ch, local) {
         return c;
     }
-    // A COM: the people and the COMs with a picked colour come first,
-    // wherever their places are, then the COMs before it. (Every window knows
-    // all of these, so they all get the same.)
-    let mut taken: Vec<usize> = (0..8).filter(|&j| j != slot).filter_map(|j| fixed_in(s, j, s.lobby[j]?, local)).collect();
-    for j in 0..slot {
-        if let Some(theirs) = s.lobby[j].filter(|&c| fixed_in(s, j, c, local).is_none()) {
-            taken.push(first_free(theirs, &taken));
-        }
+    own_choice(s, &s.lobby, slot, ch, local, None)
+}
+
+/// A COM's own choice among these characters: the people come first, wherever
+/// their places are, then the COMs before it, each with its own choice (also
+/// if another colour was picked for it: picking one changes no other COM).
+/// (Every window knows all of these, so they all get the same.) `not`: nor
+/// this one.
+fn own_choice(s: &Choices, chars: &[Option<usize>; 8], slot: usize, ch: usize, local: usize, not: Option<usize>) -> usize {
+    let sure = |j: usize| person(s, j, local) || s.forced.get(j).copied().flatten().is_some();
+    let mut taken: Vec<usize> = (0..4).filter(|&j| j != slot && sure(j)).filter_map(|j| person_in(s, j, chars[j]?, local)).chain(not).collect();
+    for theirs in (0..slot).filter(|&j| !sure(j)).filter_map(|j| chars[j]) {
+        taken.push(first_free(theirs, &taken));
     }
     first_free(ch, &taken)
 }
 
-/// What players 1-4 wear in this match (those whose character is known).
-pub fn worn() -> Vec<usize> {
+/// `own_choice` for player `slot` (4..7) in a match with these characters
+/// (twins.rs).
+pub fn bot_choice(chars: &[Option<usize>; 8], slot: usize, ch: usize, not: Option<usize>) -> usize {
     let local = local_player();
-    with(|s| (0..4).filter_map(|j| Some(colour_in(s, j, s.lobby[j]?, local))).collect())
+    with(|s| own_choice(s, chars, slot, ch, local, not))
 }
 
 /// What players 5-8 will wear, by their characters (the lobby): as twins.rs
@@ -486,18 +497,16 @@ pub fn lobby_more(chars: &[Option<usize>]) -> Vec<Option<usize>> {
 }
 
 /// What players 1-8 of a match alone will wear, by their characters on the
-/// Match screen (None: not known yet), as the match paints them (`set_match`,
-/// twins.rs). The lobby's characters are left as they were.
-pub fn match_balls(chars: &[Option<usize>]) -> Vec<Option<usize>> {
+/// Match screen (None: not known yet; the first `people` are people), as the
+/// match paints them (`set_match`, twins.rs).
+pub fn match_balls(chars: &[Option<usize>], people: usize) -> Vec<Option<usize>> {
     let local = local_player();
     with(|s| {
-        let kept = s.lobby;
         for (j, ch) in s.lobby.iter_mut().enumerate() {
             *ch = chars.get(j).copied().flatten();
         }
-        let out = (0..chars.len().min(8)).map(|j| Some(colour_in(s, j, s.lobby[j]?, local))).collect();
-        s.lobby = kept;
-        out
+        seat(s, people);
+        (0..chars.len().min(8)).map(|j| Some(colour_in(s, j, s.lobby[j]?, local))).collect()
     })
 }
 
@@ -508,12 +517,16 @@ pub fn picked_more(slot: usize, ch: usize) -> Option<usize> {
     with(|s| fixed_in(s, slot.min(7), ch, local))
 }
 
-/// The colour `d` steps from the one player `slot` wears on `ch`, past those
-/// the other people (and the COMs with a colour picked) wear.
+/// The colour `d` steps from the one player `slot` wears on `ch`: any for a
+/// COM; a person's goes past those the other people wear.
 pub fn next_colour(slot: usize, ch: usize, d: i32) -> usize {
     let (slot, local) = (slot.min(7), local_player());
     with(|s| {
-        let taken: Vec<usize> = (0..8).filter(|&j| j != slot).filter_map(|j| fixed_in(s, j, s.lobby[j]?, local)).collect();
+        let taken: Vec<usize> = if person(s, slot, local) {
+            (0..4).filter(|&j| j != slot && person(s, j, local)).filter_map(|j| person_in(s, j, s.lobby[j]?, local)).collect()
+        } else {
+            Vec::new()
+        };
         step_free(colour_in(s, slot, ch, local), d, &taken, names().len())
     })
 }
@@ -540,8 +553,8 @@ pub fn set_match(chars: [Option<usize>; 4]) {
 }
 
 /// The other players of the last Local Match are gone (split.rs `end`; also
-/// a new session, or a match alone): their colours and the ones picked for COMs there with them.
-/// (Your own picks are in `saved`.)
+/// a new session, or a match alone): their colours with them. The COMs keep
+/// the ones picked for them. (Your own picks are in `saved`.)
 pub fn forget_others() {
     with(forget_in);
 }
@@ -552,6 +565,7 @@ fn forget_in(s: &mut Choices) {
     s.remote = Default::default();
     s.remote_picks.clear();
     s.direct = [false; 4];
+    seat(s, s.people);
 }
 
 /// The colour player `slot` wears on character `ch`.
@@ -566,7 +580,14 @@ pub fn pick(slot: usize, ch: usize, colour: usize) {
     let local = local_player();
     let r = recipes();
     with(|s| {
-        s.picked[slot.min(7)].insert(ch, colour);
+        let slot = slot.min(7);
+        s.picked[slot].insert(ch, colour);
+        if local == 0 && !person(s, slot, local) {
+            let people = s.people.max((0..4).filter(|&j| person(s, j, local)).count());
+            if let Some(com) = (slot + 1).checked_sub(people).filter(|&k| k > 0) {
+                s.coms[com].insert(ch, colour);
+            }
+        }
         CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
         if slot == local {
             s.saved.insert(ch, colour);
@@ -664,6 +685,13 @@ pub fn on_sync(payload: &[u8]) {
         if relayed {
             return;
         }
+        // Player 1's are all there are (not what was picked here before).
+        let before = s.picked.clone();
+        if from == 0 {
+            for p in (0..8).filter(|&p| !person(s, p, local)).collect::<Vec<_>>() {
+                s.picked[p].clear();
+            }
+        }
         for x in picks.split(',') {
             let Some((p, rest)) = x.split_once(':') else { continue };
             let (Ok(p), Some(pick)) = (p.parse::<usize>(), pair(rest)) else { continue };
@@ -671,8 +699,11 @@ pub fn on_sync(payload: &[u8]) {
             if p > 7 || p == from || person(s, p, local) {
                 continue;
             }
-            if s.remote_picks.insert((from, p, pick.0), pick.1) != Some(pick.1) {
+            let new = s.remote_picks.insert((from, p, pick.0), pick.1) != Some(pick.1);
+            if new || from == 0 {
                 s.picked[p].insert(pick.0, pick.1);
+            }
+            if new && before[p].get(&pick.0) != Some(&pick.1) {
                 println!("colors: P{} {} -> {} (picked on P{}'s window)", p + 1, r.chars[pick.0].name, r.order[pick.1], from + 1);
             }
         }
@@ -705,7 +736,12 @@ pub fn on_enter(h: &Host, addr: u32, r0: u32, r1: u32, lr: u32) {
         CREATE_CH_PL => {
             crate::twins::new_match();
             if crate::gamekit::connected_peers() == 0 {
-                forget_others();
+                // (The Match screen's characters stay, for the results.)
+                with(|s| {
+                    let chars = s.lobby;
+                    forget_in(s);
+                    s.lobby = chars;
+                });
             }
             // A new match: anything left from the last one is stale.
             c.data.clear();
@@ -1094,7 +1130,7 @@ mod tests {
     }
 
     /// Everybody in their own colour: COMs go around the people and the COMs
-    /// with a picked colour, and every window works out the same.
+    /// before them, a picked colour moves nobody, and every window works out the same.
     #[test]
     fn coms_avoid_every_colour() {
         use super::{colour_in, Choices};
@@ -1104,9 +1140,9 @@ mod tests {
         let mut s = Choices { lobby: lobby(&[0, 1, 0, 1]), ..Choices::default() };
         s.saved.insert(0, 0);
         assert_eq!(all(&s, 0), [0, 1, 5, 2]);
-        // COM 3 picked Red: COM 1 goes around it, though it comes first.
+        // COM 3 picked Red, as COM 1 has: nobody else changes.
         s.picked[3].insert(1, 1);
-        assert_eq!(all(&s, 0), [0, 2, 5, 1]);
+        assert_eq!(all(&s, 0), [0, 1, 5, 1]);
         // Two people (P1 Chris in Blue; P4 Jill, who never picked: Red, her
         // Blue being P1's) and COMs on P2 and P3: the same in both windows.
         let chars = lobby(&[0, 1, 1, 1]);
@@ -1134,14 +1170,14 @@ mod tests {
         p1.remote[1].insert(0, 6);
         let before = all(&p1, 0);
         assert!(unlike(&before), "{before:?}");
-        // COM 5 (P7) gets COM 1's colour: COM 1 goes on to another.
+        // COM 5 (P7) gets COM 1's colour: nobody else changes.
         p1.picked[6].insert(0, before[2]);
         let now = all(&p1, 0);
-        assert!(now[6] == before[2] && unlike(&now), "{now:?}");
-        // Player 2 comes to wear it: the COM moves on.
+        assert!((0..8).all(|j| now[j] == before[if j == 6 { 2 } else { j }]), "{now:?}");
+        // Player 2 comes to wear it: both do, as picked.
         p1.remote[1].insert(0, before[2]);
         let now = all(&p1, 0);
-        assert!(now[1] == before[2] && unlike(&now), "{now:?}");
+        assert!(now[1] == before[2] && now[6] == before[2], "{now:?}");
         // Player 2's window works out the same.
         let mut p2 = Choices { lobby: lobby(&chars), ..Choices::default() };
         p2.remote[0].insert(0, now[0]);
@@ -1153,7 +1189,26 @@ mod tests {
         assert_eq!(super::fixed_in(&p1, 6, 2, 0), None);
     }
 
-    /// After the session nothing of it is left for Training's COMs.
+    /// The COMs keep their picked colours when people join, when a session
+    /// starts and after it.
+    #[test]
+    fn coms_keep_their_colours() {
+        use super::{seat, Choices};
+        let mut s = Choices::default();
+        s.coms[1].insert(0, 3);
+        s.coms[7].insert(2, 3);
+        seat(&mut s, 1);
+        assert_eq!((s.picked[1].get(&0), s.picked[7].get(&2)), (Some(&3), Some(&3)), "two in one colour");
+        // Two join: COM 1 is on the fourth row; there is no COM 7.
+        seat(&mut s, 3);
+        assert_eq!((s.picked[1].get(&0), s.picked[3].get(&0), s.picked[7].get(&2)), (None, Some(&3), None));
+        super::forget_in(&mut s);
+        assert_eq!(s.picked[3].get(&0), Some(&3), "the session starts");
+        seat(&mut s, 1);
+        assert_eq!((s.picked[1].get(&0), s.picked[7].get(&2)), (Some(&3), Some(&3)));
+    }
+
+    /// After the session nothing of the others' is left for Training's COMs.
     #[test]
     fn nothing_left_after_a_session() {
         use super::{colour_in, Choices};

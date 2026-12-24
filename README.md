@@ -35,7 +35,7 @@ it yet, please report what you find. ❌ Not available.
 | Cleaner buttons, fonts and HUD: the port enlarges the game's 2D images itself (4x, edge-aware), no files needed | ✅ Tested (menus and a match, by script and by hand) |
 | Even cleaner: setup upscales the game's 2D images and 3D textures (characters, stages) with AI on your own PC (Real-ESRGAN, bundled) | ✅ Tested |
 | Sharper character portraits in the lobby and character select | ✅ Tested |
-| Color variants: 10 colors per character, picked on character select; computer players never repeat a color (see "New feature: Color variants" below) | ✅ Tested (Training and Local Match, by script) |
+| Color variants: 10 colors per character, picked on character select; computer players too: pick any for them, or they choose ones that don't repeat (see "New feature: Color variants" below) | ✅ Tested (Training and Local Match, by script) |
 | Laser sight color: 9 colors, each player picks their own on character select (see "Laser sight color" below) | ✅ Tested (Training and split-screen, by script) |
 | Up to 8 players in a match: computer players fill it up (see "New feature: Up to 8 players" below) | ✅ Tested (Training and split-screen Local Match, by script) |
 
@@ -264,18 +264,18 @@ Each one starts in its original outfit:
 - **Character select:** **Color**, left of OK, shows the colour, and **Laser Sight**, right of OK, the colour of your
   laser sight. Click the arrows, turn the mouse wheel over it, or move the selection box onto it and press LB / RB
   (Q / E), or A (Enter) for the next colour. The character's picture shows the colour too.
-- **Lobby:** a colour ball on the top right corner of each player's portrait. With the selection box on a
+- **Match screen:** a colour ball on the top right corner of each player's portrait. With the selection box on a
   portrait, LB / RB (Q / E) step that player's colour back / on: your own, and for player 1 the COMs' too.
 - **Results and records:** the match result pages (Total Results, Player Kills...) show each player's ball on their
   portrait; Coin Shoot's stage records show the colour worn when each record was set (records set before this
   shows the character's own colour), kept in `port_records.txt` in the save folder.
-- **COM players:** in split-screen, player 1 can pick the colour of every COM: LB / RB (Q / E) on its row, or
-  select the row to open character select for it, then use Color. Colours others wear are skipped. Every COM
-  without a picked colour wears its character's default colour, or the next one in
-  the table above that nobody else in the match wears, whatever their character. Every Local Match window shows the
-  same colours. Picked colours last until the split-screen closes. Playing alone you pick the COMs' characters, not their colours.
+- **COM players:** alone or in split-screen, player 1 can pick the colour of every COM: LB / RB (Q / E) on its row, or
+  select the row to open character select for it, then use Color. Any colour, also one somebody else wears; the other
+  COMs keep theirs. A COM without a picked colour wears its character's default colour, or the next one in
+  the table above that no person and no COM before it has, whatever their character. Every Local Match window shows the
+  same colours. A picked colour is for that COM on that character, until you close the game.
 - **People:** you wear the colour you picked. If a player before you wears it too, you get the next free one; LB / RB
-  skip the colours others wear. A COM moves on to another colour when a person comes to wear its own.
+  skip the colours other people wear. A COM without a picked colour moves on when a person comes to wear its own.
 - **Saved:** your colour for each character is kept in `port_colors.txt` in the save folder.
 
 The port paints the colours itself when the game loads the outfit, from recipes in `tools/colors.json` (numbers

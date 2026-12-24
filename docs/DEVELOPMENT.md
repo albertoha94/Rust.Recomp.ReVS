@@ -755,8 +755,8 @@ character the outfit hash, the starting colour (shown as the original texture) a
   number is read from the protocol object (`+0x11e8`) there and on `GetEntryNameUncode` 0x77494, which the lobby
   calls every frame.
 - Choices: yours per character, saved in `<home>/port_colors.txt` ("Chris Red" per line); a colour picked on
-  character select for a COM (Local Match lobby) while they keep that character; else (COM) the starting colour, or
-  the next one in the order that nobody else in the match wears (0.4; see "Colours" under "8 players"). `--colors=P1:Red,P3:Teal` forces
+  character select or on the Match screen for a COM, for that character; else (COM) the starting colour, or
+  the next one in the order that no person and no COM before it has (0.4; see "Colours" under "8 players"). `--colors=P1:Red,P3:Teal` forces
   colours for tests.
 - Menus (`colorui.rs`): the lobby is told by its portrait buttons `BtnChara1P`..`4P`, each character by its
   portrait's area on the sheet (42 x 28, x / 42 = character; the button's other pictures are skipped); character
@@ -1115,8 +1115,8 @@ After the third test by hand (2026-12-03):
   screen; a page without it puts the box on OK (`page_start`). A / Enter and Start do nothing during that fade, nor
   for the first second after the results open (`RESULTS_HOLD`; not again on each page). autonav taps by touch, so the hold
   doesn't stop test runs.
-- **Training's setup** has the lobby's portrait buttons but no colours: no "Color" on its actions bar, and character
-  select for a COM there shows no colour or laser bars (colorui.rs `Screen::Setup`, `training`).
+- **Training's setup** (the Match screen in one window) has the lobby's colours since 2026-12-24: LB / RB on every row,
+  the colour bar on a COM's character select (colorui.rs `Screen::Setup`, `set_edit`: the row).
 
 - **Box and bar with their screen** (gfx.rs `Overlay`, lyt.rs `take_drawn`): input.rs works from the buttons of the
   last *complete* frame, up to 2 game steps (0.1 s) older than the picture being presented. So after the inventory or
@@ -1141,7 +1141,7 @@ The game designer's six small items before 0.4 (`out/plans/design-review-2026-12
 - **Computer players' colours** (eight.rs `PL_SET_CH`): `GM_CtrlMain_Player::Set_ChEntry` gets your character in r2
   (game number: 9 for Wesker); both callers pass r3 = 0, and the port read r3. So every window took its own player for
   Chris, and players 5-8 avoided Chris's saved colour instead of yours: in the user's playtest P1 Wesker and P5 Jill were
-  both Red. Seen with `REVS_TWINLOG=1` (`colors: your character N`, `twins: ... worn [...]`).
+  both Red. Seen with `REVS_TWINLOG=1` (`colors: your character N`, `twins: ... characters [...]`).
 - **Help windows** (input.rs `help_window`, `auto_help`): the window with "Auto Help Off" (`BtnAH`) toggles one flag,
   `BioVS_UserData` +0xb (`SetAutoHelp` 0x9d044 from `BioVS_Hdl_Help::OnAction`; byte 28 of `savevs7.dat`: 1 on a new
   save, 0 after the button), so the old box on it made Enter switch off every later help window. A Help window the game
@@ -1590,7 +1590,7 @@ Matches with 4 players behave as before.
   compares it with `GetMyIdx`), so the press goes to player 1's button, `PRESSED_COM` keeps whose it was, and the three
   calls of `BioVS_Hdl_SelectChar` that read and set your character (0xc2854, 0xc3294, 0xc32dc) get that COM's in
   `LOBBY_CHARS` instead (`lobby_com_select`). The colour bar there and LB / RB on the row are the COM's too
-  (colorui.rs `set_lobby_edit`, matchscr.rs `colour_row`); the laser bar isn't shown.
+  (colorui.rs `set_edit`, matchscr.rs `colour_row`); the laser bar isn't shown.
 - **The number in the Local Match lobby** (matchscr.rs `number_in_lobby`, player 1's window, between rounds): the places
   (`SetGamePlayers`, 4 at most), the places past it emptied (`SetEntryPeerID` with peer ID 0; `RemoveEntry` would make
   the place a COM again here), `initJoinRPC` again (its 60 s limit, state and the people's flags are kept) and the game's
@@ -1692,12 +1692,14 @@ Matches with 4 players behave as before.
   parts are drawn again for players 5-8, then put back. With 2-3 players the missing rows are hidden. Team matches
   and plain 4 are left alone. "P5".."P8", "6th".."8th" and the "5P".."8P" marks over characters are made at texture
   upload (textures.rs).
-- **Colours**: every computer player wears its character's own colour or the next one in the order that nobody else in
-  the match wears, whatever the character (10 colours, 8 players). People first (their window decides: picked, or for
-  one who never picked, the first the people before them don't wear; of two people in one colour the later goes on to the next free one, and LB / RB pass over colours others wear), then COMs with a colour
-  picked in the lobby (P3-P8; kept per character until the session ends (split.rs `end` forgets them and the people's colours), sent to the other windows with player 1's colours; it
-  moves on if a person comes to wear it), then the other COMs in player order (recolor.rs `colour_in`; bots 5-8 are
-  painted by twins.rs `twin_colour`, which asks `picked_more` first, then goes around `recolor::worn`), painted at upload. The characters come from the lobby's portraits and, from the match's
+- **Colours**: a computer player wears the colour player 1 picked for it, whoever else wears it; without one, its
+  character's own colour or the next one in the order that no person and no COM before it has, whatever the character
+  (`own_choice`; 10 colours, 8 players; picks for other COMs don't count, so picking one changes no other). People:
+  their window decides: picked, or for one who never picked, the first the people before them don't wear; of two people
+  in one colour the later goes on to the next free one, and LB / RB pass over colours other people wear. Picks are kept
+  per COM and character until the game closes (`coms`, by COM number: `seat` puts them on the rows, as people who join
+  push the COMs down), and sent to the other windows with player 1's colours, whose list replaces theirs. Bots 5-8 are
+  painted by twins.rs `twin_colour` (`picked_more`, else `bot_choice`), painted at upload. The characters come from the lobby's portraits and, from the match's
   entry, from the game's own calls (eight.rs `note_chars` -> `recolor::set_match`; Training has no lobby portraits,
   so until 0.4 its COMs 1-3 all wore the default). All of it is data every window has, so they agree. Comparing
   colour numbers is enough: the characters' own outfits are Green, Blue and Black in `tools/colors.json` and their

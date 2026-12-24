@@ -653,7 +653,8 @@ pub fn host_up() -> bool {
     view(|v| v.on == On::Host).unwrap_or(false) && up() && !help_open()
 }
 
-/// LB / RB change the colour on this row: your own, for player 1 the COMs'.
+/// LB / RB change the colour on this row: your own, for player 1 and on the
+/// setup the COMs'.
 pub fn colour_row(name: &str) -> bool {
     view(|v| match Place::of(name) {
         Some(Place::Row(p)) => v.on == On::Training || v.looks.get(p as usize).is_some_and(|l| l.live),
@@ -928,13 +929,14 @@ pub fn touch_at(id: usize, phase: u32, at: (f32, f32)) -> (f32, f32) {
                 *slot = Some((to.0 - at.0, to.1 - at.1));
             }
             let row = on.and_then(|(p, _)| if let Place::Row(p) = p { Some(p) } else { None });
+            if v.on == On::Training {
+                crate::colorui::set_edit(row.map(|p| p as usize));
+            }
             // (On the setup: the game's player behind the row.)
             let row = if v.on == On::Training { row.map(|r| game_row(r, people(&v.looks))) } else { row };
             PRESSED_ROW.store(row.unwrap_or(0), Relaxed);
-            if v.on == On::Training {
-                crate::colorui::set_bot_edit(row.filter(|&p| p >= 4).map(|p| p as usize));
-            } else if let Some(p) = row {
-                crate::colorui::set_lobby_edit(p as usize);
+            if let Some(p) = row.filter(|_| v.on != On::Training) {
+                crate::colorui::set_edit(Some(p as usize));
             }
             let com = row.filter(|&p| v.on == On::Host && p != v.me);
             let k = com.map(|p| p + 1 - v.looks.iter().filter(|l| !l.com).count() as u32);
@@ -1680,7 +1682,7 @@ fn training(h: &Host, c: &mut Cpu, info: u32) -> Option<View> {
     game.truncate((n + 1 - people) as usize);
     // Each one's colour, as the match will paint it.
     let chars: Vec<Option<usize>> = looks.iter().map(|l| l.ch).collect();
-    for (l, colour) in looks.iter_mut().zip(crate::recolor::match_balls(&chars)) {
+    for (l, colour) in looks.iter_mut().zip(crate::recolor::match_balls(&chars, people as usize)) {
         l.ball = colour.map(crate::recolor::swatch);
     }
     Some(View { frame: 0, on: On::Training, n, teams: None, me: 0, ok: true, ready: false, game, area: around(&areas), from: Vec::new(), changed_at: f64::MIN, looks, solid: 1.0 })
