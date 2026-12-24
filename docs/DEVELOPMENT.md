@@ -1743,6 +1743,17 @@ Matches with 4 players behave as before.
   there smashed the stack (Training with 8 players stopped). `com_text_id` (at `Get_Game`'s entry) has them read
   COM 1's text; `ENTRY_AI` then names them. The score-label sheet is one texture per language ("P1", "J1", "1人"):
   textures.rs `LABEL_SHEETS` makes "P5".."P8" / "J5".. / "5人".. on each.
+- **Doors** (the user, 2026-12-24: a computer player kicked the same fortress door over and over): once open, a door
+  stays open while a character is in the doorway, asked in the host's window (`GM_Hdl_Fix_Door::Main` 0x109710 ->
+  `_Check_DoorAreaInCharObj` 0x10925c: within 6000 of the door and on the side it swung from, or player 1 at any side).
+  The character's place for the side is read at 0x109308 from the ObjBox's object table, the one read there still at the
+  table's old place, now empty: every character stood at the map's origin. So the answer hung on the door: the
+  fortress's fixture 2 stayed open, fixture 3 shut 3 steps after it opened, both ways, for everybody but player 1, with
+  any player count. A port bug (since 0.4.2, when the table moved), not the game's AI. Fixed in `OBJBOX_ACCESS`, so it
+  needs the game library built again. A computer player kicks (45 steps) and walks through after; its door is open
+  about 40 steps now. Left as the game has it: a kick from within about 360 of the hinge (a door is 3000 wide) counts as
+  the wrong side and the door shuts; the player shifts and passes at the 2nd or 3rd kick. And while another character
+  uses the door (`RequestLock`), a computer player asks for its kick again every 2 steps.
 - **Leaving screens**: the game keeps drawing a screen for ~25 frames as it leaves (a Local Match guest's lobby under
   "Beginning mission", Training's setup after OK) with its layout root disabled (+0x50 = 0). lyt.rs doesn't list the
   buttons of a disabled root, so the selection box and the lobby's colour balls go with the screen.

@@ -237,7 +237,7 @@ const OBJBOX_ACCESS: &[(u32, u32)] = &[
     (0x100478, OB_W1), (0x100734, OB_W1), (0x101648, OB_W1), (0x1056dc, OB_W1),
     (0x1060ec, OB_W1), (0x106a08, OB_W1), (0x1072f4, OB_W1), (0x1073c8, OB_W1),
     (0x1074f0, OB_W1), (0x108334, OB_W1), (0x1090d0, OB_B1), (0x1090f0, OB_W1),
-    (0x109284, OB_B1), (0x1092a4, OB_B1), (0x1092b4, OB_W1), (0x10b904, OB_W1),
+    (0x109284, OB_B1), (0x1092a4, OB_B1), (0x1092b4, OB_W1), (0x109308, OB_W1), (0x10b904, OB_W1),
     (0x10c258, OB_B1), (0x10c264, OB_W2), (0x10c274, OB_W1), (0x111ce0, OB_W1),
     (0x112088, OB_W1), (0x114228, OB_W1), (0x114840, OB_B1), (0x1152a4, OB_W1),
     (0x1152b0, OB_W2), (0x115bc8, OB_B1), (0x115d18, OB_W2), (0x115d84, OB_W1),
@@ -645,6 +645,22 @@ mod tests {
             assert_eq!(adds, [RECORDS - RECORDS_OLD], "{at:#x}");
         }
         let mut sites: Vec<u32> = ACCESS.iter().map(|a| a.0).collect();
+        sites.sort();
+        assert!(sites.windows(2).all(|w| w[0] != w[1]));
+    }
+
+    /// A door is held open by a character in the doorway: every read of the
+    /// boxes in `GM_Hdl_Fix_Door::_Check_DoorAreaInCharObj` is moved. With one
+    /// left (0x109308) the fortress's second door shut in the face of whoever
+    /// opened it.
+    #[test]
+    fn door_area_reads_the_moved_boxes() {
+        let list = patches();
+        for (at, table) in [(0x109284, OB_B1), (0x1092a4, OB_B1), (0x1092b4, OB_W1), (0x109308, OB_W1)] {
+            let adds: Vec<u32> = list.iter().filter_map(|p| if let Patch::Ea { at: a, add } = *p { (a == at).then_some(add) } else { None }).collect();
+            assert_eq!(adds, [table], "{at:#x}");
+        }
+        let mut sites: Vec<u32> = OBJBOX_ACCESS.iter().map(|a| a.0).collect();
         sites.sort();
         assert!(sites.windows(2).all(|w| w[0] != w[1]));
     }
