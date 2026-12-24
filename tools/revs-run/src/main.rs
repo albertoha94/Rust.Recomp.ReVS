@@ -36,6 +36,7 @@ mod game;
 mod gamekit;
 mod gfx;
 mod gles;
+mod howto;
 mod nsfile;
 mod objc;
 mod import;
@@ -1159,7 +1160,7 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         loadscr::on_root(host(), &mut *c);
         lyt::on_draw(host(), (*c).r[0]);
         let drawn = rows8::on_draw(host(), &mut *c);
-        if drawn {
+        if drawn || howto::draw(host(), &mut *c) {
             return 1;
         }
     }

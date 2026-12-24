@@ -247,6 +247,11 @@ fn claimed(h: &Host, id: usize, phase: u32, at: (f32, f32)) -> bool {
         flag.store(phase != 3, Relaxed);
         return true;
     }
+    // (How to Play is the port's; only its hidden back button is the game's.)
+    if phase == 0 && !is_down(h, id) && crate::howto::press(at, id == MOUSE, id == crate::input::FIRST + 1) {
+        flag.store(true, Relaxed);
+        return true;
+    }
     // (While the menus are walked behind a kept picture only the walk, the
     // mouse's finger, presses: autonav.rs.)
     if phase == 0 && !is_down(h, id) && (id != MOUSE && crate::split::busy() || presses(id) && (crate::ctlpage::press(at) || crate::results::press(at)) || crate::colorui::press(at, presses(id)) || crate::matchscr::press(at) || crate::split::blocks(at)) {

@@ -1041,6 +1041,10 @@ fn resolve<'a>(list: &[&'a Btn], focus: (f32, f32)) -> Option<&'a Btn> {
     list.iter().copied().find(|b| b.contains(focus)).or_else(|| nearest(list, focus))
 }
 
+fn named<'a>(list: &[&'a Btn], name: &str) -> Option<&'a Btn> {
+    list.iter().copied().find(|b| b.name == name)
+}
+
 /// The next button from `cur` in direction (dx, dy): ahead of it, favouring
 /// the ones nearly in line.
 fn step<'a>(list: &[&'a Btn], cur: &Btn, dx: f32, dy: f32) -> Option<&'a Btn> {
@@ -1178,6 +1182,8 @@ fn game_button(name: &str) -> &str {
         "Inc"
     } else if colorui::is_bar(name) || name == crate::results::PAGE {
         "BtnOK"
+    } else if crate::howto::is_topic(name) {
+        "BtnBack"
     } else {
         crate::matchscr::game_button(name)
     }
@@ -1356,7 +1362,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     let at = touch::window_to_landscape(h, x, y).unwrap_or((-1.0, -1.0));
                     let btns = lyt::buttons();
                     // (A selector can be over it: that press is its own.)
-                    s.mouse_blocked = selector_at(at).is_none() && back_button(&btns).is_some_and(|b| b.contains(at));
+                    s.mouse_blocked = selector_at(at).is_none() && !crate::howto::up() && back_button(&btns).is_some_and(|b| b.contains(at));
                     if btns.iter().any(|b| b.name == "BtnHelp" && b.enabled && b.contains(at)) {
                         s.help_pressed_at = now;
                     }
@@ -1644,7 +1650,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         // results they go for the fade (`page_arrow`).
         let pages = screen == Screen::Menu && paged(&btns);
         let on_ok = || page_start(&list, None);
-        let from_language = crate::langpage::came_from(list.iter().map(|b| b.name.as_str()));
+        // How to Play (howto.rs): its topics, one list; the page follows the box.
+        let howto = crate::howto::up();
+        let from_page = crate::langpage::came_from(list.iter().map(|b| b.name.as_str()));
+        if howto {
+            crate::langpage::back_to(crate::langpage::HOW_TO_PLAY);
+        }
         let same_button = |f: Option<(f32, f32)>| f.and_then(|f| list.iter().copied().find(|b| b.contains(f)));
         let mut cur = if screen == Screen::Inventory && (inventory_opened || sig != s.screen_sig) {
             inventory_focus(h, &list, inventory_opened, s.inv_item)
@@ -1668,7 +1679,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 None if help_window(&btns) && now - s.help_pressed_at > HELP_ASKED_FOR => None,
                 // The Language page: on the language in use.
                 None if crate::langpage::up() => list.iter().copied().find(|b| Some(b.name.as_str()) == crate::langpage::marked_name()).or_else(|| top(&list)),
-                None if from_language.is_some() => list.iter().copied().find(|b| Some(b.name.as_str()) == from_language),
+                None if from_page.is_some() => list.iter().copied().find(|b| Some(b.name.as_str()) == from_page),
+                None if howto => named(&list, &crate::howto::start_name()),
                 None if main_menu(&btns) && crate::flow::coins_last() => list.iter().copied().find(|b| b.name == "BtnSingle").or_else(|| top(&list)),
                 None => safe_start(h, &list, frame <= s.play_frame + DIALOG_FRAMES, frame <= s.setup_frame.max(s.main_frame) + DIALOG_FRAMES).or_else(|| top(&list)),
             }
@@ -1723,7 +1735,17 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             if let Some(from) = cur {
                 let l = ((nav.0 * nav.0 + nav.1 * nav.1) as f32).sqrt();
                 // (The Match screen and character select: fixed neighbours.)
-                cur = if crate::ctlpage::is_value(&from.name) && nav.1 == 0 {
+                cur = if howto {
+                    if nav.1 != 0 {
+                        named(&list, &crate::howto::step(nav.1))
+                    } else {
+                        // (Held, it turns one page.)
+                        if nav != s.nav {
+                            crate::howto::turn(nav.0, By::Key);
+                        }
+                        cur
+                    }
+                } else if crate::ctlpage::is_value(&from.name) && nav.1 == 0 {
                     // Alone on its line: left / right change it.
                     if nav != s.nav {
                         selector::light(&from.name, nav.0, By::Key);
@@ -1761,7 +1783,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         if sig_only_help(&list) && now - s.screen_since < BUILD_UP {
             cur = None;
         }
-        let focused = cur.cloned();
+        let mut focused = cur.cloned();
         // LB / RB (Q / E) on a lobby portrait: that player's colour, one per press.
         let portrait = focused.as_ref().filter(|b| crate::matchscr::colour_row(&b.name)).and_then(|b| colorui::portrait_slot(&b.name));
         // A selector has the focus (selector.rs).
@@ -1799,6 +1821,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 selector::light(crate::results::PAGE, d, By::Key);
             }
         }
+        if howto && lb != rb && (lb && !s.lb_held || rb && !s.rb_held) {
+            crate::howto::turn(if lb { -1 } else { 1 }, By::Key);
+        }
         if !lb && !rb && nav.0 == 0 {
             selector::lift(By::Key);
         }
@@ -1809,12 +1834,18 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             crate::results::turn(h, wheel.signum(), By::Wheel);
         }
         let under = if s.pointer_shown { selector_at(s.pointer).map(str::to_string) } else { value };
-        if let Some(name) = under.filter(|_| wheel != 0) {
+        if howto && wheel != 0 {
+            if let Some(b) = crate::howto::wheel(wheel, s.pointer_shown.then_some(s.pointer)).and_then(|n| named(&list, &n)) {
+                s.focus = Some(b.centre());
+                focused = Some(b.clone());
+            }
+        } else if let Some(name) = under.filter(|_| wheel != 0) {
             selector::light(&name, wheel.signum(), By::Wheel);
             step_value(&name, wheel.signum(), false);
         }
         if let Some(b) = &focused {
             crate::matchscr::at(&b.name);
+            crate::howto::at(&b.name);
         }
         s.lb_held = lb;
         s.rb_held = rb;
@@ -1825,6 +1856,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             s.a_follow = false;
             s.a_at = None;
             match &focused {
+                Some(_) if howto => crate::howto::turn(1, By::Wheel),
                 Some(b) if b.kind == Kind::Slider => slide(h, b),
                 Some(b) => {
                     if b.name == "BtnHelp" {
@@ -1906,6 +1938,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             use crate::actions::Act;
             if s.auto_help && focused.is_none() {
                 acts.push(Act::Close);
+            } else if howto {
+                if crate::howto::has_pages() {
+                    acts.push(Act::Page);
+                }
             } else if bar {
                 acts.push(Act::Change);
             } else if !list.is_empty() {
@@ -2057,8 +2093,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         clear.push(crate::actions::Act::Colour);
     }
     lyt::keep_clear(crate::actions::rect(scheme, &clear));
-    // Interact: E / A next to the game's event icon under the message window.
-    if let Some(r) = lyt::event_icon().filter(|_| play) {
+    // Interact: E / A next to the game's event icon under the message window (not over the controls picture).
+    if let Some(r) = lyt::event_icon().filter(|_| play && !crate::controls::visible()) {
         let c = (r[0] + r[2] + lyt::ICON_KEY_GAP + lyt::ICON_KEY / 2.0, r[1] + r[3] / 2.0);
         let at = port_ui.len();
         port_ui.extend(crate::actions::prompt(scheme, "E", "A", c, lyt::ICON_KEY));

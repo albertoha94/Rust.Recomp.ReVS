@@ -284,12 +284,23 @@ pub mod tests {
     /// (本地: in the game's own "Local Match", text 89; 任务務吗嗎: in its quit question, text 393;
     /// 页頁 for "Page": glyphs 0x9875 / 0x9801 in the font with both Chinese languages, 2026-12-20;
     /// 弹彈 in "Reload": 0x5f39 / 0x5f48 in the font, 2026-12-23;
-    /// 雷射 for "Laser Sight": 0x96f7, 0x5c04 in the font, 2026-12-24; \u{6fc0} of the other word for laser is not.)
+    /// 雷射 for "Laser Sight": 0x96f7, 0x5c04 in the font, 2026-12-24; \u{6fc0} of the other word for laser is not;
+    /// the last lines, How to Play's (howto.rs) and the controls picture's: all in the font, 2026-12-24.)
     const CHINESE: &str = "。中为交人他位余作你使供停備入关其出分切到加助单取可台各合同名后單回团團在型备复\
         多不失头定家对将將對少己已帮幫开弃待後復恢戏或战戰戲所手才把择按换捨接換擇操改敗断\
         斷无时明是時更最有束棄止正每法消游為無玩用由电画畫的真码确確碼离等类組結線續组结\
         续能脑腦自至舍色行装裝角試說請试说请败返这连退选递這連遊遞選重鈕钮開關队隊離電面\
-        頭類餘，：？上与即参置補要需本地任务務吗嗎页頁弹彈雷射";
+        頭類餘，：？上与即参置補要需本地任务務吗嗎页頁弹彈雷射\
+        “”→、一下专两並个之也习了于亡仅仇仍从以伍优会伤伴但低住体佔何來保個倒值偿储傷\
+        僅償優儲先內全兩具内再况准减几击则创別别制則前剩力功动励動勵匕区區占原反发受变只\
+        向命和响器图圖场坏垂執基報場增壞处外大天奖好如始威子存容專就展左币幣并库应度庫延\
+        弱強强归当形影得從快态急性总情意態慢應成打执报拾拿持挥捡据捷揮撿擊據支攻放效敌救\
+        敞数整敵數斗斧斩斬斯新方於旦易显景曾替會服术杀来果枪柔标样根格梯楼榴槍槽樓標樣機\
+        次此武歸死殺比沒没況活渐減準满滿漸火点爬物状狀独獎獨獲率现現生異當發盖目着瞄瞬破\
+        硬示种秒积移種積空立筒算箭箱紅納累經綠緩練總红纳线练经绿缓習者而脫脱致臺與般若草\
+        药获菜落著蓋薄藥處術补表被覆規視规视計設調謂變计设调谓象走起越跚蹒蹣身躲輸轉转输\
+        迅近还进送逐通速造進道遭避還部都量鍵鎖锁键長长門間门间阱防附降限陷随隐隨隱零靠響\
+        項顯项飛飞首體高鬥魔點！（）";
 
     /// Every language has the word, in letters the game's font can draw.
     pub fn check(w: &Word) {

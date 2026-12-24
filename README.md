@@ -59,6 +59,8 @@ it yet, please report what you find. ❌ Not available.
 | Quick inventory: hold RB / Space in a match, pick with the right stick / mouse / wheel, let go to equip, reload or use | ✅ Tested (by script) |
 | Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
 | Language (main menu > the wrench > Language): Simplified and Traditional Chinese too; "Default" follows your computer's language; Esc / B leaves without changing anything | ✅ Tested on Windows (by script); ⚠️ "Default" not tested yet on macOS and Steam Deck |
+| How to Play (main menu > the wrench): rewritten for the PC, 13 topics on one screen, with the keys or buttons you use, in all five languages | ✅ Tested on Windows (by script) |
+| Controls picture (F1 / View in a match) in all five languages | ✅ Tested on Windows (by script) |
 | Help ("?") on Select / F1, moved to the top left under the title bar | ✅ Tested |
 | Online Match greyed on the main menu (not pressable by controller, keyboard or mouse) | ✅ Tested |
 | Match scoreboard (P1-P4) moved down a little, under the header's message | ✅ Tested |
@@ -320,6 +322,8 @@ F1 / View shows these pictures:
 | pause (split-screen: for everyone; in the inventory Esc only closes it) | Start | Esc |
 | controls picture (on / off; follows the scheme in use) | View | F1 |
 
+How to Play (main menu > the wrench) explains the game with these keys: up / down choose a topic, Q / E or LB / RB turn its pages.
+
 Quick inventory: hold the key to see what you carry, put the box on an item and let go. Weapons and grenades go in your
 hand, ammo reloads, healing items are used at once. Dark items can't be used now. Let go with the box on the weapon
 in hand, or press B / Esc / the right mouse button, and nothing is used. The match goes on meanwhile, and you can walk.
@@ -335,7 +339,7 @@ to the main menu; Esc, B or a right click leaves it as it was. "Default" is your
 in Game Mode, Steam's), or English if the game doesn't have it. If you played an earlier version on "Default", you had
 English and keep it until you choose another. In split-screen every part is in player 1's language.
 
-The controls picture (F1) and the port's messages are in English for now.
+The port's messages are in English for now.
 
 ## Licences and credits
 

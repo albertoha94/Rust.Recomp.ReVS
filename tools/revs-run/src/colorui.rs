@@ -254,6 +254,13 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
     ui
 }
 
+/// The two selectors as they look, for a picture of them (howto.rs): name,
+/// value, icon.
+pub fn sample() -> [(&'static str, String, Icon); 2] {
+    let (laser, rgb) = crate::laser::COLOURS[0];
+    [(pick(&COLOUR_WORD), recolor::names()[0].clone(), Icon::Ball(recolor::swatch(0))), (pick(&LASER_WORD), laser.into(), Icon::Laser(rgb))]
+}
+
 /// Character select's page number: the character's place (the pages go in
 /// the same order).
 fn page_number(ui: &mut Vec<Ui>, ch: usize) {

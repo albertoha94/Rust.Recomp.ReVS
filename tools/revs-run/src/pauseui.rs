@@ -459,6 +459,16 @@ fn plate(r: R, text: &str) -> [Ui; 2] {
     [pic(Sheet::Plates, [1.0, 3.0, 154.0, 30.0], r, [1.0; 4]), line(text, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), 143.0, GREEN)]
 }
 
+/// The menu as it looks, for a picture of it (howto.rs).
+pub fn sample() -> Vec<Ui> {
+    let mut ui = back(99.0, 66.0, 282.0, 158.0, [1.0, 1.0, 1.0, 0.93], [0.0; 3]);
+    ui.push(line(pick(&PAUSED), (240.0, 85.0), 250.0, TITLE));
+    for (i, w) in [&GO_ON, &CONTROLS, &END].into_iter().enumerate() {
+        ui.extend(plate(entry(i), pick(w)));
+    }
+    ui
+}
+
 /// The timer's digits (on the OK marks' sheet), large: x and width of 1, 2, 3.
 const DIGITS: [(f32, f32); 3] = [(173.5, 9.5), (186.7, 15.3), (203.3, 14.0)];
 

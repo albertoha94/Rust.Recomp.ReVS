@@ -75,8 +75,9 @@ static BUTTON: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
 /// The page's state and mark, noted each step.
 static NOW: Mutex<(u32, u32)> = Mutex::new((0, 0));
 static BACK: AtomicBool = AtomicBool::new(false);
-/// The page closed with nothing changed: Options is next.
-static CAME_BACK: AtomicBool = AtomicBool::new(false);
+/// Options is next, and the box starts on this button of it: the page closed
+/// with nothing changed, or How to Play (`back_to`).
+static CAME_BACK: Mutex<Option<&'static str>> = Mutex::new(None);
 /// The game's Init runs inside the port's.
 static IN_INIT: AtomicBool = AtomicBool::new(false);
 /// The names for the picture being made.
@@ -94,8 +95,15 @@ pub fn marked_name() -> Option<&'static str> {
 
 /// Options' Language button (`Bio4_CTTask_Option`'s third).
 const IN_OPTIONS: &str = "BtnSel4";
+/// ... and How to Play, its second.
+pub const HOW_TO_PLAY: &str = "BtnSel2";
 
-/// Back in Options from this page: the box is on Language again. `names`: the
+/// Options comes back with the box on this button of it.
+pub fn back_to(button: &'static str) {
+    *CAME_BACK.lock().unwrap() = Some(button);
+}
+
+/// Back in Options from one of its pages: the box is on it again. `names`: the
 /// buttons on screen (another screen's: that is over).
 pub fn came_from<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<&'static str> {
     static SEEN: AtomicBool = AtomicBool::new(false);
@@ -104,13 +112,13 @@ pub fn came_from<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<&'stati
         any = true;
         n == IN_OPTIONS
     }) {
-        let came = CAME_BACK.load(Relaxed);
-        SEEN.store(came, Relaxed);
-        return came.then_some(IN_OPTIONS);
+        let came = *CAME_BACK.lock().unwrap();
+        SEEN.store(came.is_some(), Relaxed);
+        return came;
     }
-    // Another screen, or Options closes again (How to Play has no buttons).
+    // Another screen, or Options closes again.
     if any || SEEN.swap(false, Relaxed) {
-        CAME_BACK.store(false, Relaxed);
+        *CAME_BACK.lock().unwrap() = None;
     }
     None
 }
@@ -152,7 +160,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) -> bool {
             false
         }
         TERM => {
-            CAME_BACK.store(h.rd32(this + MARKED) == h.rd32(this + BEFORE), Relaxed);
+            *CAME_BACK.lock().unwrap() = (h.rd32(this + MARKED) == h.rd32(this + BEFORE)).then_some(IN_OPTIONS);
             PAGE.store(0, Relaxed);
             ROOT.store(0, Relaxed);
             BACK.store(false, Relaxed);

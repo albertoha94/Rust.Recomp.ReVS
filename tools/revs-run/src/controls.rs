@@ -8,6 +8,7 @@
 
 use crate::actions::{keycap, pad_prompt, Pad, PROMPT};
 use crate::gfx::{label_width, Ui};
+use crate::lang::{pick, Word};
 use crate::notice::Scheme;
 use std::sync::Mutex;
 
@@ -146,9 +147,36 @@ fn title(ui: &mut Vec<Ui>, text: &str) {
     ui.push(Ui::Label((240.0 - label_width(text, size) / 2.0, TITLE_Y), text.into(), size, WHITE));
 }
 
+/// The rows' names, letter by letter the same in How to Play (howto.rs).
+pub(crate) mod names {
+    use crate::lang::Word;
+    pub const MOVE: Word = ["Move", "Se déplacer", "Moverse", "移动", "移動"];
+    pub const TURN: Word = ["180 Turn", "Demi-tour rapide", "Giro rápido", "快速转身", "快速轉身"];
+    pub const DASH: Word = ["Dash (Wesker only)", "Ruée (Wesker)", "Embestida (Wesker)", "高速移动（仅 Wesker）", "高速移動（僅 Wesker）"];
+    pub const AIM: Word = ["Aim (Toggle On/Off)", "Viser (oui / non)", "Apuntar (sí / no)", "瞄准（开 / 关）", "瞄準（開 / 關）"];
+    pub const AIMING: Word = ["While aiming - Aim", "En visant : orienter", "Apuntando: mover la mira", "瞄准时：调整方向", "瞄準時：調整方向"];
+    pub const FIRE: Word = ["While aiming - Fire", "En visant : tirer", "Apuntando: disparar", "瞄准时：攻击", "瞄準時：攻擊"];
+    pub const DODGE: Word = ["While aiming - Dodge", "En visant : esquiver", "Apuntando: esquivar", "瞄准时：躲避", "瞄準時：躲避"];
+    pub const KNIFE: Word = ["Knife", "Couteau", "Cuchillo", "匕首", "匕首"];
+    pub const KNIFE_PRESS: Word = ["Knife (press)", "Couteau (appuyer)", "Cuchillo (pulsar)", "匕首（按下）", "匕首（按下）"];
+    pub const INTERACT: Word = ["Interact / Pick up", "Agir / Ramasser", "Actuar / Recoger", "动作 / 捡拾", "動作 / 撿拾"];
+    pub const RELOAD: Word = ["Reload", "Recharger", "Recargar", "装弹", "裝彈"];
+    pub const SWAP: Word = ["Weapon swap", "Changer d'arme", "Cambiar de arma", "更换武器", "更換武器"];
+    pub const PREVIOUS: Word = ["Previous weapon", "Arme précédente", "Arma anterior", "上一个武器", "上一個武器"];
+    pub const QUICK: Word = ["Quick inventory (hold)", "Inventaire rapide (maintenir)", "Inventario rápido (mantener)", "快速道具库（按住）", "快速道具庫（按住）"];
+    pub const HEAL: Word = ["Quick heal", "Soin rapide", "Curación rápida", "快速恢复", "快速恢復"];
+    pub const INVENTORY: Word = ["Inventory", "Inventaire", "Inventario", "道具库", "道具庫"];
+    pub const PAUSE: Word = ["Pause", "Pause", "Pausa", "停止游戏", "停止遊戲"];
+    pub const CONTROLS: Word = ["Controls", "Commandes", "Controles", "操作说明", "操作說明"];
+}
+/// The two pages' titles. (The game's Chinese font lacks the letters of "mouse" and "controller": there
+/// both say "Controls".)
+const KEYBOARD_TITLE: Word = ["Keyboard and mouse", "Clavier et souris", "Teclado y ratón", "操作说明", "操作說明"];
+const CONTROLLER_TITLE: Word = ["Controller", "Manette", "Mando", "操作说明", "操作說明"];
+
 /// Mouse buttons.
 #[derive(Clone, Copy, PartialEq)]
-enum Click {
+pub(crate) enum Click {
     Left,
     Right,
     Wheel,
@@ -159,87 +187,124 @@ enum Click {
 /// D-pad arms lit: up, down, left, right.
 type Arms = [bool; 4];
 
-/// What a row shows before its label.
-enum Prompt {
+/// A key or button as the rows show it (How to Play's texts too).
+#[derive(Clone, Copy)]
+pub(crate) enum Prompt {
     /// Key caps joined by "+".
     Keys(&'static [&'static str]),
+    /// Either of them: "Q / E".
+    Either(&'static [&'static str]),
     /// A small mouse with one button lit, or none and an arrow on each side.
     Mouse(Click),
     /// A round face button (A, B, X, Y) or Menu.
     Face(Pad),
     /// The View button (two windows).
     View,
-    /// A pill with its name (LB, RT...).
-    Pill(&'static str),
+    /// Pills with their names (LB, RT...).
+    Pill(&'static [&'static str]),
     /// A thumbstick, "L" or "R".
     Stick(&'static str),
     /// The D-pad's cross with these arms lit.
     DPad(Arms),
 }
 
-fn row(ui: &mut Vec<Ui>, col: usize, i: usize, p: Prompt, label: &str, label_x: [f32; 2]) {
+/// A round prompt's size, and a pill's and the space between two.
+const ROUND: f32 = PROMPT + 1.0;
+const PILL: f32 = 20.0;
+const PILL_GAP: f32 = 2.0;
+
+impl Prompt {
+    pub(crate) fn width(&self) -> f32 {
+        let joined = |keys: &[&str]| keys.iter().map(|k| key_w(k)).sum::<f32>() + 8.0 * (keys.len() as f32 - 1.0);
+        match self {
+            Prompt::Keys(keys) | Prompt::Either(keys) => joined(keys),
+            Prompt::Mouse(Click::Move) => 20.0,
+            Prompt::Mouse(_) => 12.0,
+            Prompt::Pill(names) => names.iter().map(|n| pill_w(n)).sum::<f32>() + PILL_GAP * (names.len() as f32 - 1.0),
+            _ => ROUND,
+        }
+    }
+
+    /// Draws it from `x` on, its middle at `cy`.
+    pub(crate) fn draw(&self, ui: &mut Vec<Ui>, x: f32, cy: f32) {
+        let mid = (x + ROUND / 2.0, cy);
+        match *self {
+            Prompt::Keys(keys) | Prompt::Either(keys) => {
+                let (between, dx) = if matches!(self, Prompt::Keys(_)) { ("+", 1.0) } else { ("/", 2.0) };
+                let mut kx = x;
+                for (n, k) in keys.iter().enumerate() {
+                    if n > 0 {
+                        ui.push(Ui::Label((kx + dx, cy), between.into(), 10.0, TEAL_HI));
+                        kx += 8.0;
+                    }
+                    let w = key_w(k);
+                    keycap(ui, k, [kx, cy - ROUND / 2.0, w, ROUND]);
+                    kx += w;
+                }
+            }
+            Prompt::Mouse(b) => {
+                let left = if b == Click::Move { x + 4.0 } else { x };
+                mouse(ui, [left, cy - 8.5, 12.0, 17.0], Some(b));
+                if b == Click::Move {
+                    for (tip, base) in [(x, x + 3.0), (x + 20.0, x + 17.0)] {
+                        ui.push(Ui::Tri([(tip, cy), (base, cy - 2.5), (base, cy + 2.5)], [TEAL_HI[0], TEAL_HI[1], TEAL_HI[2]]));
+                    }
+                }
+            }
+            Prompt::Face(pad) => pad_prompt(ui, pad, mid),
+            Prompt::View => {
+                pad_prompt(ui, Pad::Face(""), mid);
+                view_glyph(ui, mid, 1.0, TEAL_HI);
+            }
+            Prompt::Pill(names) => {
+                let mut px = x;
+                for n in names {
+                    keycap(ui, n, [px, cy - ROUND / 2.0 + 1.0, pill_w(n), ROUND - 2.0]);
+                    px += pill_w(n) + PILL_GAP;
+                }
+            }
+            Prompt::Stick(side) => {
+                // The stick's cap from above: rim, a groove, and its letter.
+                let r = ROUND / 2.0;
+                ui.push(Ui::Circle(mid, r, TEAL_HI));
+                ui.push(Ui::Circle(mid, r - 1.2, INK));
+                ui.push(Ui::Circle(mid, r - 2.4, TEAL));
+                ui.push(Ui::Circle(mid, r - 3.2, INK));
+                let w = label_width(side, 9.0);
+                ui.push(Ui::Label((mid.0 - w / 2.0, mid.1), side.into(), 9.0, TEAL_HI));
+            }
+            Prompt::DPad(arms) => dpad(ui, mid, ROUND / 2.0, arms),
+        }
+    }
+}
+
+fn key_w(k: &str) -> f32 {
+    (label_width(k, 10.0) + 6.0).max(PROMPT)
+}
+
+fn pill_w(n: &str) -> f32 {
+    (label_width(n, 10.0) + 6.0).max(PILL)
+}
+
+fn row(ui: &mut Vec<Ui>, col: usize, i: usize, p: Prompt, label: &Word, label_x: [f32; 2]) {
     let x = COLS[col];
     let cy = ROW_Y + ROW_STEP * i as f32;
-    let h = PROMPT + 1.0;
     // The controller's prompts: centred in the slot, so they line up.
-    let mid = (x + SLOT / 2.0, cy);
-    let end = match p {
-        Prompt::Keys(keys) => {
-            let mut kx = x;
-            for (n, k) in keys.iter().enumerate() {
-                if n > 0 {
-                    ui.push(Ui::Label((kx + 1.0, cy), "+".into(), 10.0, TEAL_HI));
-                    kx += 8.0;
-                }
-                let w = (label_width(k, 10.0) + 6.0).max(PROMPT);
-                keycap(ui, k, [kx, cy - h / 2.0, w, h]);
-                kx += w;
-            }
-            kx
-        }
-        Prompt::Mouse(b) => {
-            mouse(ui, [x + 2.0, cy - 8.5, 12.0, 17.0], Some(b));
-            if b == Click::Move {
-                for (tip, base) in [(x - 2.0, x + 1.0), (x + 18.0, x + 15.0)] {
-                    ui.push(Ui::Tri([(tip, cy), (base, cy - 2.5), (base, cy + 2.5)], [TEAL_HI[0], TEAL_HI[1], TEAL_HI[2]]));
-                }
-                x + 18.0
-            } else {
-                x + 14.0
-            }
-        }
-        Prompt::Face(pad) => {
-            pad_prompt(ui, pad, mid);
-            x + SLOT
-        }
-        Prompt::View => {
-            pad_prompt(ui, Pad::Face(""), mid);
-            view_glyph(ui, mid, 1.0, TEAL_HI);
-            x + SLOT
-        }
-        Prompt::Pill(name) => {
-            let w = (label_width(name, 10.0) + 6.0).max(20.0);
-            keycap(ui, name, [mid.0 - w / 2.0, cy - h / 2.0 + 1.0, w, h - 2.0]);
-            mid.0 + w / 2.0
-        }
-        Prompt::Stick(side) => {
-            // The stick's cap from above: rim, a groove, and its letter.
-            let r = PROMPT / 2.0 + 0.5;
-            ui.push(Ui::Circle(mid, r, TEAL_HI));
-            ui.push(Ui::Circle(mid, r - 1.2, INK));
-            ui.push(Ui::Circle(mid, r - 2.4, TEAL));
-            ui.push(Ui::Circle(mid, r - 3.2, INK));
-            let w = label_width(side, 9.0);
-            ui.push(Ui::Label((mid.0 - w / 2.0, mid.1), side.into(), 9.0, TEAL_HI));
-            x + SLOT
-        }
-        Prompt::DPad(arms) => {
-            dpad(ui, mid, PROMPT / 2.0 + 0.5, arms);
-            x + SLOT
-        }
+    let px = match p {
+        Prompt::Keys(_) | Prompt::Either(_) => x,
+        Prompt::Mouse(Click::Move) => x - 2.0,
+        Prompt::Mouse(_) => x + 2.0,
+        _ => x + (SLOT - p.width()) / 2.0,
     };
-    let lx = (x + label_x[col]).max(end + 6.0);
-    ui.push(Ui::Label((lx, cy), label.into(), TEXT, WHITE));
+    p.draw(ui, px, cy);
+    let lx = (x + label_x[col]).max(px + p.width() + 6.0);
+    // (Smaller where a language's name is longer than its column.)
+    let end = [COLS[1], PANEL[0] + PANEL[2]][col] - 6.0;
+    let (label, mut size) = (pick(label), TEXT);
+    while label_width(label, size) > end - lx && size > 8.0 {
+        size -= 0.25;
+    }
+    ui.push(Ui::Label((lx, cy), label.into(), size, WHITE));
 }
 
 /// A D-pad of half-size `r` centred on `c`: the lit arms bright, the others dim.
@@ -353,7 +418,7 @@ fn controller_outline() -> Vec<(f32, f32)> {
 /// The controller: an Xbox-style drawing, and the actions.
 fn controller() -> Vec<Ui> {
     let mut ui = Vec::new();
-    title(&mut ui, "Controller");
+    title(&mut ui, pick(&CONTROLLER_TITLE));
     // Drawn around (0, 0), then scaled into place.
     let mut d = Vec::new();
     // Triggers (behind) and bumpers along the top.
@@ -406,28 +471,30 @@ fn controller() -> Vec<Ui> {
         }
     }
     ui.extend(d.into_iter().map(|u| u.scaled(0.92, DRAWING)));
+    use names as n;
     use Prompt::*;
-    let rows: [(usize, Prompt, &str); 15] = [
-        (0, Stick("L"), "Move"),
-        (0, DPad([false, true, false, false]), "180 Turn"),
-        (0, DPad([true, false, false, false]), "Dash (Wesker only)"),
-        (0, DPad([true; 4]), "While aiming - Dodge"),
-        (0, Pill("LT"), "Aim (Toggle On/Off)"),
-        (0, Stick("R"), "Knife (press)"),
-        (0, View, "Controls"),
-        (0, Face(Pad::Menu), "Pause"),
-        (1, Pill("LB"), "Previous weapon"),
-        (1, Pill("RB"), "Quick inventory (hold)"),
-        (1, Pill("RT"), "While aiming - Fire"),
-        (1, Face(Pad::Face("A")), "Interact / Pick up"),
-        (1, Face(Pad::Face("X")), "Reload"),
-        (1, Face(Pad::Face("Y")), "Inventory"),
-        (1, Face(Pad::Face("B")), "Quick heal"),
+    let rows: [(usize, Prompt, &Word); 16] = [
+        (0, Stick("L"), &n::MOVE),
+        (0, DPad([false, true, false, false]), &n::TURN),
+        (0, DPad([true, false, false, false]), &n::DASH),
+        (0, DPad([true; 4]), &n::DODGE),
+        (0, Pill(&["LT"]), &n::AIM),
+        (0, Stick("R"), &n::KNIFE_PRESS),
+        (0, View, &n::CONTROLS),
+        (0, Face(Pad::Menu), &n::PAUSE),
+        (1, Pill(&["LB"]), &n::PREVIOUS),
+        (1, Pill(&["RB"]), &n::QUICK),
+        (1, Stick("L"), &n::AIMING),
+        (1, Pill(&["RT"]), &n::FIRE),
+        (1, Face(Pad::Face("A")), &n::INTERACT),
+        (1, Face(Pad::Face("X")), &n::RELOAD),
+        (1, Face(Pad::Face("Y")), &n::INVENTORY),
+        (1, Face(Pad::Face("B")), &n::HEAL),
     ];
-    let mut n = [0; 2];
+    let mut count = [0; 2];
     for (col, p, label) in rows {
-        row(&mut ui, col, n[col], p, label, PAD_LABEL_X);
-        n[col] += 1;
+        row(&mut ui, col, count[col], p, label, PAD_LABEL_X);
+        count[col] += 1;
     }
     ui
 }
@@ -457,7 +524,7 @@ fn mouse(ui: &mut Vec<Ui>, r: [f32; 4], lit: Option<Click>) {
 /// The keyboard and mouse: a drawing with the keys used lit, and the actions.
 fn keyboard() -> Vec<Ui> {
     let mut ui = Vec::new();
-    title(&mut ui, "Keyboard and mouse");
+    title(&mut ui, pick(&KEYBOARD_TITLE));
     // Keys: (name, x, y, width) from the drawing's top left.
     let (ox, oy) = (172.0, 59.0);
     let k = 17.0;
@@ -481,29 +548,65 @@ fn keyboard() -> Vec<Ui> {
     }
     // The mouse: both buttons and the wheel lit.
     mouse(&mut ui, [ox + 122.0, oy + 14.0, 32.0, 56.0], None);
+    use names as n;
     use Prompt::*;
-    let rows: [(usize, Prompt, &str); 16] = [
-        (0, Keys(&["WASD"]), "Move"),
-        (0, Keys(&["Shift", "S"]), "180 Turn"),
-        (0, Keys(&["Shift", "W"]), "Dash (Wesker only)"),
-        (0, Keys(&["Shift", "WASD"]), "While aiming - Dodge"),
-        (0, Keys(&["E"]), "Interact / Pick up"),
-        (0, Keys(&["R"]), "Reload"),
-        (0, Keys(&["F"]), "Knife"),
-        (0, Keys(&["Q"]), "Quick heal"),
-        (1, Mouse(Click::Right), "Aim (Toggle On/Off)"),
-        (1, Mouse(Click::Left), "While aiming - Fire"),
-        (1, Mouse(Click::Move), "While aiming - Aim"),
-        (1, Mouse(Click::Wheel), "Weapon swap"),
-        (1, Keys(&["Tab"]), "Inventory"),
-        (1, Keys(&["Esc"]), "Pause"),
-        (1, Keys(&["F1"]), "Controls"),
-        (1, Keys(&["Space"]), "Quick inventory (hold)"),
+    let rows: [(usize, Prompt, &Word); 16] = [
+        (0, Keys(&["WASD"]), &n::MOVE),
+        (0, Keys(&["Shift", "S"]), &n::TURN),
+        (0, Keys(&["Shift", "W"]), &n::DASH),
+        (0, Keys(&["Shift", "WASD"]), &n::DODGE),
+        (0, Keys(&["E"]), &n::INTERACT),
+        (0, Keys(&["R"]), &n::RELOAD),
+        (0, Keys(&["F"]), &n::KNIFE),
+        (0, Keys(&["Q"]), &n::HEAL),
+        (1, Mouse(Click::Right), &n::AIM),
+        (1, Mouse(Click::Left), &n::FIRE),
+        (1, Mouse(Click::Move), &n::AIMING),
+        (1, Mouse(Click::Wheel), &n::SWAP),
+        (1, Keys(&["Tab"]), &n::INVENTORY),
+        (1, Keys(&["Esc"]), &n::PAUSE),
+        (1, Keys(&["F1"]), &n::CONTROLS),
+        (1, Keys(&["Space"]), &n::QUICK),
     ];
-    let mut n = [0; 2];
+    let mut count = [0; 2];
     for (col, p, label) in rows {
-        row(&mut ui, col, n[col], p, label, KEY_LABEL_X);
-        n[col] += 1;
+        row(&mut ui, col, count[col], p, label, KEY_LABEL_X);
+        count[col] += 1;
     }
     ui
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_name_in_every_language() {
+        use names::*;
+        for w in [MOVE, TURN, DASH, AIM, AIMING, FIRE, DODGE, KNIFE, KNIFE_PRESS, INTERACT, RELOAD, SWAP, PREVIOUS, QUICK, HEAL, INVENTORY, PAUSE, CONTROLS] {
+            crate::lang::tests::check(&w);
+        }
+        crate::lang::tests::check(&KEYBOARD_TITLE);
+        crate::lang::tests::check(&CONTROLLER_TITLE);
+    }
+
+    #[test]
+    fn a_prompt_is_as_wide_as_it_says() {
+        use Prompt::*;
+        for p in [Keys(&["Shift", "WASD"]), Either(&["Q", "E"]), Mouse(Click::Move), Mouse(Click::Left), Face(Pad::Menu), View, Pill(&["LB", "RB"]), Stick("L"), DPad([true; 4])] {
+            let mut ui = Vec::new();
+            p.draw(&mut ui, 100.0, 50.0);
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for u in ui {
+                let (a, b) = match u {
+                    Ui::Rect(r, _) | Ui::RoundRect(r, ..) => (r[0], r[0] + r[2]),
+                    Ui::Circle(c, r, _) => (c.0 - r, c.0 + r),
+                    Ui::Tri(t, _) => (t.iter().map(|p| p.0).fold(f32::MAX, f32::min), t.iter().map(|p| p.0).fold(f32::MIN, f32::max)),
+                    _ => continue,
+                };
+                (lo, hi) = (lo.min(a), hi.max(b));
+            }
+            assert!((lo - 100.0).abs() < 0.6 && (hi - 100.0 - p.width()).abs() < 0.6, "{lo} {hi} {}", p.width());
+        }
+    }
 }

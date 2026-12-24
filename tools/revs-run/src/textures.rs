@@ -424,6 +424,9 @@ pub enum Sheet {
     Items,
     Hud,
     Digits,
+    /// `2d_howto_01`: How to Play's pictures (howto.rs; the port's copy,
+    /// `want_help`: the game loads its own only in its own pages).
+    Help,
 }
 /// Each sheet's hashes, and its size in the game's texels.
 const SHEETS: [(Sheet, &[u64], (f32, f32)); 8] = [
@@ -467,6 +470,12 @@ pub fn sheet(s: Sheet) -> Option<(u32, f32, f32)> {
         // SAFETY: asked while drawing, the GL context current.
         return unsafe { crate::langpage::names() };
     }
+    if s == Sheet::Help {
+        return match *HELP.lock().unwrap() {
+            Faces::Ready(tex) => Some((tex, 1024.0, 512.0)),
+            _ => None,
+        };
+    }
     if s == Sheet::Faces {
         return match *FACES.lock().unwrap() {
             Faces::Ready(tex) => Some((tex, 512.0, 512.0)),
@@ -500,6 +509,7 @@ static FACES: Mutex<Faces> = Mutex::new(Faces::No);
 /// some screens only, not on the main menu, where "Quit game?" (pauseui.rs)
 /// is drawn with it.
 static WINDOWS: Mutex<Faces> = Mutex::new(Faces::No);
+static HELP: Mutex<Faces> = Mutex::new(Faces::No);
 
 /// Loads the port's copy of the character select sheet (2d_mychara_00.mct in
 /// the game's Acv_Tex.bin; with the same replacement or enlarging as the
@@ -512,6 +522,11 @@ pub fn want_faces(h: &mut crate::Host) {
 /// `want_faces` (the main menu on).
 pub fn want_windows(h: &mut crate::Host) {
     want_own(h, &WINDOWS, "2d_cmn_00.mct", "the windows' sheet");
+}
+
+/// Loads How to Play's pictures, as `want_faces` (from Options on).
+pub fn want_help(h: &mut crate::Host) {
+    want_own(h, &HELP, "2d_howto_01.mct", "How to Play's pictures");
 }
 
 /// A sheet of the game's, read from Acv_Tex.bin by the port (`file`), loaded
@@ -538,8 +553,13 @@ fn want_own(h: &mut crate::Host, own: &Mutex<Faces>, file: &str, what: &str) {
             };
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
+                let has_file = file.is_some();
                 let made = file.and_then(|p| std::fs::read(p).ok()).and_then(|b| png_read(&b).ok()).unwrap_or_else(|| {
                     let px = crate::mcts::decode(fmt, w, ht, &data);
+                    // (As on_upload: a folder set up before this one was listed.)
+                    if let Some(k) = kind.filter(|_| !has_file) {
+                        crate::esrgan::later(key, k, w, ht, &px);
+                    }
                     kind.map_or((w, ht, px.clone()), |k| auto_upscale(k, w, ht, &px))
                 });
                 let _ = tx.send(Some(made));
@@ -1632,7 +1652,7 @@ mod tests {
             assert_eq!((w, h, up.len()), (28, 12, 28 * 12 * 4));
             assert!(up.chunks(4).all(|p| p[3] == 128 && (p[0] as i32 - 200).abs() <= 1 && (p[1] as i32 - 40).abs() <= 1 && (p[2] as i32 - 10).abs() <= 1), "{kind:?}");
         }
-        assert_eq!(super::builtin_list().len(), 42);
+        assert_eq!(super::builtin_list().len(), 43);
     }
 
     /// Side-by-side sheets of the busiest part of each listed image: the

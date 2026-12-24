@@ -568,7 +568,7 @@ Game font and actions bar (UI stage 2, 2026-11-24; `font.rs`, `actions.rs`, `tex
   too (the corner message shrinks to `CORNER_W`).
 - The port's own words (`lang.rs`: `Word`, `pick`) are in the game's five languages: the actions bar and the Match screen.
   A unit test checks that each language has the word and that the game's font has its letters (the list in the test comes
-  from the font's table). The controls picture and the messages are still English only.
+  from the font's table). The controls picture is translated too (2026-12-24); the messages are still English only.
 - Actions bar (`actions.rs`): bottom left in menus (not in a match or the inventory), on the header's plate.
   Select (A / Enter) when something is selectable, Back (B / Esc) when there is a back button or Cancel, Quit
   instead on the main menu, Help (View / F1) when there is a "?" button, OK (Menu; controller only) when there is
@@ -1236,7 +1236,7 @@ computer's).
   Windows `GetUserPreferredUILanguages`, macOS `CFLocaleCopyPreferredLanguages`, Linux `LANGUAGE`, then `HOST_LC_ALL`, `LC_ALL`,
   `LC_MESSAGES`, `LANG` without `C` / `POSIX` (Steam starts games with `LC_ALL=C` and keeps the real one in `HOST_LC_ALL`), and in
   Game Mode Steam's own language from `registry.vdf`. The first language in the list that the game has wins; none: English.
-- Still English only: the controls picture and the port's messages. Not run yet on a real Mac or Deck.
+- Still English only: the port's messages. Not run yet on a real Mac or Deck.
 
 ## Pickups fill your stacks (2026-12-22)
 
@@ -1430,6 +1430,38 @@ Local Match; else nothing is touched).
 - **Turning a page** is always a press on the game's own arrow: Q / E and LB / RB on their touch points as before; a press on the
   page number is moved there (`touch_at`: left arrow back, the rest on); the wheel and left / right tap it (`turn`,
   `input::tap`). While a page fades the game has no buttons, so nothing is counted twice.
+
+## How to Play (2026-12-24)
+
+Options > How to Play is the port's own page (`howto.rs`): 13 topics on the left, the chosen one's page on the right, 35 pages.
+Spec `out/plans/how-to-play.md` (layout A), texts `out/plans/how-to-play-texts.md`, mocks `out/mocks/how-to-play/`.
+
+- **The game's part:** the list (`BioVS_Hdl_SelHowTo`: OnInit 0xc68d0, OnFrame 0xc62d0, OnAction 0xc6d64) stays the screen that is open.
+  At each draw of its layout the part `SelHTblView` is hidden (+0x51) and the port draws its page after it, into the game's
+  picture; title, background and the hidden `BtnBack` are the game's. Its pages (`BioVS_Hdl_HowTo`, 0x18a728) can't be opened any more.
+- **Input:** `howto::fix` gives the topics as buttons (`PortHowTo1`..`13`) in lyt.rs's list, so box and pointer work as elsewhere.
+  input.rs has the few extra rules (up / down with `howto::step`, left / right, LB / RB, A, the wheel: `howto::turn`), touch.rs gives
+  every press but the back button's to `howto::press`. Sounds: 9 for the box, 7 for a page (the game's own for its pages).
+  Back: `langpage::back_to` keeps the button Options starts on (also the Language page's).
+- **Texts:** `howto_text.rs`, `{Name}` = a key or button of the scheme in use (`howto::key`). `lay` breaks the lines: at spaces, in Chinese
+  between any two letters but not before a full stop or comma; the French space before ":" is `\u{a0}`, which doesn't break.
+- **Pictures:** cells of the game's own sheet `2d_howto_01.mct` (`a76b2623545ba3d7`), read from the player's copy (`Sheet::Help`,
+  `want_help`, from Options on). The five new ones are put together at run time, nothing is shipped: quick inventory (item cells
+  and the port's box), Players (four cells), Match Type & Colors (the real selectors), Pause (the real menu, small), Revenge (two cells).
+- **Setup:** the sheet is in `tools/textures.txt`, so `--prepare-textures` upscales it; a folder that lacks it gets it from the
+  update's setup or, with Real-ESRGAN there, in the background from the page itself (`esrgan::later`), sharp from the next start.
+- **F1 / View picture** (`controls.rs`): `Prompt` (`width`, `draw`) and the rows' names (`names`) are shared with the page's two lists of keys, in five
+  languages. The controller page has "While aiming - Aim" (left stick) too. Its titles in Chinese are both "Controls": the
+  game's font lacks letters of "mouse" and "controller".
+- **What the game does** (read in its code; healing and the gauge also seen in matches): time bonus objects +30 s, a kill by physical attack +3 s (`_AddTime` 0x12b298); the Destruction Bonus at
+  every 10th enemy, from a table of ten (`OnDefeatCreature` 0x12ffb4); a coin's points grow with the coins destroyed by anyone, up to 100
+  (`OnDestroyCoin` 0x12e6c0); the action button while a door opens throws it open (`_State_Obj_DoorOpen` 0x14abe0, bit 0x20); healing reaches a
+  partner in touch (`Heal` 0x13c450). Nothing but a respawn refills
+  the dying gauge (character +0x22c+0x98, 2000 = full): `_SelfHeal` (0x13b34c, leaves 1 health), a partner's revive and `Heal` leave it
+  (seen in matches: 1475 before and after a spray, 1980 after a partner's revive). Page 6.3 says otherwise: wording to be decided.
+- **Checked** on Windows, hidden: every page in five languages with keyboard and controller texts, all inputs, one sound each, back to Options with the box
+  in place, scheme change while open; split-screen (Options can't be reached while it runs: going back closes it first); F1 / View in
+  five languages; setup on a folder without the sheet. Read in the code only: +30 s, +3 s, Destruction Bonus, coins, the door.
 
 ## Quick inventory (2026-12-23)
 

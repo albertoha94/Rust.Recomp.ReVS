@@ -2191,6 +2191,11 @@ const FREE: Word = ["Free For All", "Match \u{e0} mort", "Solo", "单人", "單�
 const TEAM: Word = ["Team", "\u{c9}quipe", "Equipo", "团队", "團隊"];
 const TWO_TWO: Word = ["2 against 2", "2 contre 2", "2 contra 2", "2 对 2", "2 對 2"];
 
+/// Match Type and its first value (howto.rs).
+pub fn type_words() -> (&'static str, &'static str) {
+    (pick(&TYPE_WORD), pick(&FREE))
+}
+
 /// The Match Type selector; `live`: it can be changed (not once split).
 fn type_ui(team: bool, live: bool) -> Vec<Ui> {
     let value = pick(if team { &TEAM } else { &FREE });

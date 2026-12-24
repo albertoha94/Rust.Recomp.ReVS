@@ -103,4 +103,22 @@ Asked for: Total Results and Player Kills in the Match screen's rows. Spec `out/
 | Players from before | A save on Default was in English until now: it is set to English once. |
 | Split-screen | Every part in player 1's language; the other players' saves keep theirs. |
 
-Open: the controls picture and the port's messages are English only (a separate job).
+Open: the port's messages are English only (a separate job).
+
+## How to Play (2026-12-24)
+
+Asked for: a new How to Play for the PC. Spec `out/plans/how-to-play.md`, mocks `out/mocks/how-to-play/` (layout A approved
+2026-12-23: "How to play: A").
+
+| Question | Decision |
+|---|---|
+| The page | Topics on the left, the chosen topic's page on the right; it changes as the box moves. 13 topics, 35 pages. |
+| Up / Down, W / S, D-pad, left stick, the mouse over a row | Choose a topic; past the ends it goes round. A new topic opens at its page 1. |
+| Q / E, LB / RB, Left / Right, A / D, click on an arrow, the wheel over the page | The page before / after. Nothing at the ends (that arrow is dark). Held: one page. |
+| Enter, Space, A, a click on the page | The next page. |
+| Wheel over the list | One topic a notch. |
+| Esc, Backspace, B, right click | Back to Options, box on How to Play. |
+| Where the box starts | On topic 1; on the last topic when opened again while the game runs. |
+| Keys in the texts | Those of the control scheme in use; they change at once with it. |
+| The bar | "Page" and "Back"; only "Back" where a topic has one page. |
+| F1 / View picture | Translated in the same change, with the same row names as Basic Controls; the controller page got "While aiming - Aim". |
