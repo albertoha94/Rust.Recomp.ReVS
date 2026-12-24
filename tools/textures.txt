@@ -12,6 +12,10 @@
 #   model  3D atlases (characters, stages;  x4plus                         none: Real-ESRGAN only (a 4x of a
 #          PVRTC, dumped as *_pvrtc.png)                                   1024 atlas is too slow at load)
 #
+#   letters  the Chinese font, its two      none                           the letters drawn at 4x from open fonts,
+#          halves (named by their rows                                     put in the game's cells (zhfont.rs)
+#          with letters)
+#
 # Images not listed are left as they are: lightmaps (baked shadows, meant to be soft), small 3D bits, effects,
 # and some 2D ones that looked worse upscaled (stage thumbnails came out smeared; the menu panels' soft
 # scanlines came out as hard white lines).
@@ -35,6 +39,30 @@ f52f165001d08abf ui     round HUD parts
 15ef9d7494941d83 sharp  character portraits, framed (lobby rows)
 c3f8df546a3b7101 sharp  character portraits (character select)
 e58389e3b234fda7 photo  character art (character select)
+# The other languages' versions of the five English sheets with words on them (Acv_Tex.bin, 2d_cmn_01 / 02 / 03 / 06 /
+# 07 with _fr, _sp, _ch1, _ch2): the same kinds as the English ones.
+6e0bc79cde6fa52a ui     mission text, French
+e9ea5a76876c56e8 font   small HUD digits, French
+20f1e612843b02ad ui     HUD numbers, French
+242df2cb8849e21d ui     menu buttons, French
+9df7329aa0b7b7ec ui     rank texts, French
+9ba7ce58bef537a1 ui     mission text, Spanish
+04722f4ef54a6ad9 font   small HUD digits, Spanish
+d8a89e74785f307b ui     HUD numbers, Spanish
+eab4ee4535f804c4 ui     menu buttons, Spanish
+fe980daa18f1c7b9 ui     rank texts, Spanish
+c3c1f0c4ff1e4d47 ui     mission text, Simplified Chinese
+0e2a3119c61aa3c6 font   small HUD digits, Simplified Chinese
+618c232ad04db5cf ui     HUD numbers, Simplified Chinese
+fb30bc48c1a3dac2 ui     menu buttons, Simplified Chinese
+c5bee3becee88e3a ui     rank texts, Simplified Chinese
+a0a14b2bd618c23c ui     mission text, Traditional Chinese
+313902e66bc126a7 font   small HUD digits, Traditional Chinese
+8f9074e1d202fa25 ui     HUD numbers, Traditional Chinese
+17b1eb4b3abf4c22 ui     menu buttons, Traditional Chinese
+6ebd742e6140b661 ui     rank texts, Traditional Chinese
+1bf4a893a5c6de2e letters  Chinese font, first half
+0322a99c508b1037 letters  Chinese font, second half
 b9d0f460448a9e07 model  Docks stage (rock, bricks, crates, door)
 f19809ab9e3a9a51 model  Chris
 8ce1c573307acd24 model  Jill

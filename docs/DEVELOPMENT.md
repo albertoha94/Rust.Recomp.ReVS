@@ -858,6 +858,27 @@ Version 0.2.2 fixes (2026-11-27):
   keeps the files it finds in `load/`, so an update doesn't redo the red one: at start `esrgan::redo_red_font` does, in
   the background, clean from the next start. It first upscales the old way again and only replaces the file if that
   gives the same picture (8 of 255 allowed for another graphics card), so a player's own picture stays.
+- Every language as sharp as English (2026-12-23): `tools/textures.txt` listed only the English versions of the sheets with
+  words. In `Acv_Tex.bin` five sheets exist per language, laid out alike: `2d_cmn_01` (mission text), `_02` (HUD digits,
+  labels), `_03` (HUD numbers, OK), `_06` (menu buttons) and `_07` (ranks), with `_en`, `_fr`, `_sp`, `_ch1` (Simplified) and
+  `_ch2` (Traditional); without an ending it is Japanese, which this version never uploads. All 20 are listed now. The
+  other `_en` / `_ch` files (`2d_bg_0N`, `2d_cmn_04`, `_05`, `2d_title`) are the same picture under two names, and
+  `2d_keybord_*` is left alone in English too.
+  - The `font` kind's step on alpha makes the glow of "New record" / "Lose" on `_02` solid and drops the faint `00'00"00`.
+    The new sheets keep those parts soft (`textures.rs` `soft_parts`); the English one is as it always was.
+  - **Updates:** setup makes the images `load/` has no file for, whatever that file's kind and ending (a player's own
+    `<hash>_anything.png` counts). A player who only copies the new files over gets the built-in upscaler at once and
+    `esrgan::later` for the next start: one image at a time (`TURN`), only in player 1's game.
+- The Chinese font (`zhfont.rs`): 16-texel letters turn to blobs with any upscaler, so the port draws its own at 4x
+  in the game's cells. `tools/make-chinese-letters.py` makes `assets/chinese_letters.dat` from Noto Sans CJK Regular,
+  thickened by 0.22 texels a side, at 12.8 texels, and Noto Serif Condensed Bold for the ASCII letters. (The best fit
+  to the game's own letters is 13.4 and 0.29; a little less, as the game draws only the 13 texels of a letter's
+  advance.) Codes and cells come from the game's glyph table (`REVS_FONTDUMP=1`), which it reads before it uploads
+  the sheet. 1376 letters (three cells are empty in the game too), 339 with a Traditional form of their own, picked
+  by the language in use at the upload; from one Chinese language to the other the game keeps the uploaded font, so
+  the port draws the halves again (`textures.rs` `letters_for`). The halves are known by a hash of their rows with
+  letters only (494 and 456): the rows below differ at each load. A file for `1bf4a893a5c6de2e` / `0322a99c508b1037`
+  in `load/` still wins, and `--upscale=off` shows the game's own.
 
 Version 0.3.2, Rocket Launcher fix (2026-11-29):
 - Rocket Launcher aim: firing (left mouse / RT) and lowering (right mouse / LT) did nothing once it was aimed. The

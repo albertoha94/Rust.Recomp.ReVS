@@ -128,13 +128,16 @@ pub fn prepare(fs: &mut crate::fs::Fs, build: &Path, tool_arg: Option<&str>) -> 
     let jobs = list();
     let mut todo: Vec<(PathBuf, PathBuf, Job)> = Vec::new();
     let mut found = HashSet::new();
+    // Any file for an image counts, whatever its kind and ending: the player may
+    // have put a picture of their own there (textures.rs goes by the hash).
+    let have: HashSet<u64> = crate::textures::files(&load).into_iter().map(|(h, _)| h).collect();
     for e in std::fs::read_dir(&dump).map_err(|e| e.to_string())?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let Some(h) = name.get(..16).and_then(|s| u64::from_str_radix(s, 16).ok()) else { continue };
         let Some(&j) = jobs.get(&h) else { continue };
         found.insert(h);
         let out = load.join(out_name(&name, j));
-        if !out.is_file() {
+        if !have.contains(&h) {
             todo.push((e.path(), out, j));
         }
     }
@@ -189,9 +192,16 @@ pub fn prepare(fs: &mut crate::fs::Fs, build: &Path, tool_arg: Option<&str>) -> 
 /// Hashes being upscaled in the background this run.
 static LATER: Mutex<Option<(PathBuf, PathBuf, HashSet<u64>)>> = Mutex::new(None);
 
+/// One image at a time in the background: Real-ESRGAN takes over a GB of the
+/// graphics card's memory, and a language's first screen uploads several.
+static TURN: Mutex<()> = Mutex::new(());
+
 /// At start: background upscaling is on when setup upscaled with Real-ESRGAN
-/// and the tool is there.
+/// and the tool is there. (In split-screen, player 1's game does it for all.)
 pub fn init(build: &Path) {
+    if crate::split::child().is_some() {
+        return;
+    }
     let dir = build.join("textures");
     let Ok(m) = std::fs::read_to_string(dir.join(MARKER)) else { return };
     if m.contains("real-esrgan: off") {
@@ -212,6 +222,8 @@ pub fn later(key: u64, kind: Kind, w: u32, h: u32, px: &[u8]) {
         Kind::Photo => job("photo"),
         Kind::Font => job("font"),
         Kind::Sharp => job("sharp"),
+        // Drawn anew each time, from the port's own letters.
+        Kind::Letters => None,
     };
     let Some(j) = j else { return };
     if !started.insert(key) {
@@ -221,6 +233,7 @@ pub fn later(key: u64, kind: Kind, w: u32, h: u32, px: &[u8]) {
     let name = format!("{key:016x}_{w}x{h}.png");
     let png = fill_hidden(w, h, px);
     std::thread::spawn(move || {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = dir.join("dump");
         let _ = std::fs::create_dir_all(&tmp);
         let src = tmp.join(&name);
@@ -265,6 +278,7 @@ pub fn redo_red_font(file: &Path, w: u32, h: u32, px: &[u8], (w2, h2, big): (u32
     }
     let (exe, tmp, file, px) = (exe.clone(), dir.join("dump"), file.to_path_buf(), px.to_vec());
     std::thread::spawn(move || {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let _ = std::fs::create_dir_all(&tmp);
         let (src, old) = (tmp.join(&name), tmp.join("old.png"));
         let read = |p: &Path| std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| crate::textures::png_read(&b));

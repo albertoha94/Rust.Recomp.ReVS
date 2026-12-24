@@ -40,19 +40,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// with `upscale`, enlarges the listed images itself (tools/textures.txt).
 pub fn init(build: &Path, dump: bool, upscale: bool) {
     let dir = build.join("textures");
-    let mut load = HashMap::new();
-    if let Ok(rd) = std::fs::read_dir(dir.join("load")) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            // `.part.png`: one the upscaler was still writing when the game was closed.
-            if !name.to_ascii_lowercase().ends_with(".png") || name.ends_with(".part.png") {
-                continue;
-            }
-            if let Some(h) = name.get(..16).and_then(|s| u64::from_str_radix(s, 16).ok()) {
-                load.insert(h, e.path());
-            }
-        }
-    }
+    let load: HashMap<u64, PathBuf> = files(&dir.join("load")).into_iter().collect();
     let dump = dump.then(|| dir.join("dump"));
     if let Some(d) = &dump {
         let _ = std::fs::create_dir_all(d);
@@ -66,6 +54,21 @@ pub fn init(build: &Path, dump: bool, upscale: bool) {
         println!("textures: the port enlarges {} 2D images itself (--upscale=off: as the game drew them)", auto.len());
     }
     *STATE.lock().unwrap() = Some(State { dump, load, dumped: HashSet::new(), replaced: HashSet::new(), auto });
+}
+
+/// The pictures in a `load` folder and the hash each one is for.
+pub fn files(load: &Path) -> Vec<(u64, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(load) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            // `.part.png`: one the upscaler was still writing when the game was closed.
+            if !name.to_ascii_lowercase().ends_with(".png") || name.ends_with(".part.png") {
+                return None;
+            }
+            Some((u64::from_str_radix(name.get(..16)?, 16).ok()?, e.path()))
+        })
+        .collect()
 }
 
 /// REVS_TEXLOG=1: one line per texture upload (GL name, mip level, format,
@@ -139,7 +142,11 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
     if size == 0 {
         return;
     }
-    let key = hash(fmt, w, h, std::slice::from_raw_parts(data, size));
+    let pixels = std::slice::from_raw_parts(data, size);
+    // The Chinese font's halves: always the same name, though their unused
+    // rows differ each time.
+    let half = crate::zhfont::half(fmt, w, h, pixels);
+    let key = half.map_or_else(|| hash(fmt, w, h, pixels), |k| FONTS[k + 1]);
     if tex_log() {
         println!("texlog hash tex={tex} {key:016x}");
     }
@@ -174,7 +181,9 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
                 }
                 let lower = path.to_string_lossy().to_ascii_lowercase();
                 if lower.ends_with(".font.png") {
-                    sharpen_alpha(&mut px);
+                    // (A player's own of another size: everywhere.)
+                    let soft = if w2 == 4 * w { soft_parts(key) } else { &[] };
+                    sharpen_alpha(w2, &mut px, soft);
                 }
                 let (w2, h2) = if lower.ends_with(".sharp.png") {
                     let (w4, h4, up) = sharp_upscale(w2, h2, &px);
@@ -199,7 +208,16 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
         gl21::GetTexImage(gl21::TEXTURE_2D, 0, gl21::RGBA, gl21::UNSIGNED_BYTE, px.as_mut_ptr() as *mut _);
         // Real-ESRGAN's version for the next start (made at run time, not in the .ipa).
         crate::esrgan::later(key, kind, w, h, &px);
-        let (w2, h2, big) = auto_upscale(kind, w, h, &px);
+        let (w2, h2, big) = match (half, crate::font::get()) {
+            // (The game looks a letter up before it draws, so the table is there.)
+            (Some(k), Some(font)) if font.chinese => {
+                let traditional = crate::font::traditional();
+                let big = crate::zhfont::draw(k, &font, traditional, &px);
+                LETTERS.lock().unwrap()[k] = Some((tex, traditional, px));
+                big
+            }
+            _ => auto_upscale_but(kind, w, h, &px, soft_parts(key)),
+        };
         upload_big(g, w2, h2, &big);
         st.replaced.insert(tex);
         tex_w = w2;
@@ -637,6 +655,33 @@ unsafe fn upload_big(g: &mut dyn GLES, w: u32, h: u32, px: &[u8]) {
     gl21::TexParameteri(gl21::TEXTURE_2D, gl21::TEXTURE_MAG_FILTER, gl21::LINEAR as _);
 }
 
+/// The halves of the Chinese font the port drew: GL name, whether with the
+/// Traditional forms, and the game's pixels.
+static LETTERS: Mutex<[Option<(u32, bool, Vec<u8>)>; 2]> = Mutex::new([None, None]);
+
+/// From one Chinese language to the other the game keeps its font (it is the
+/// same one): the letters written differently in the two are drawn again.
+/// On the game's thread, with its GL context current.
+pub fn letters_for(font: &crate::font::Font, traditional: bool) {
+    for (k, half) in LETTERS.lock().unwrap().iter_mut().enumerate() {
+        let Some((tex, drawn, px)) = half else { continue };
+        if *drawn == traditional || font_tex(k + 1) != Some(*tex) {
+            continue;
+        }
+        *drawn = traditional;
+        let (w, h, big) = crate::zhfont::draw(k, font, traditional, px);
+        // SAFETY: as above; the texture has this size since `on_upload`.
+        unsafe {
+            let mut bound = 0;
+            gl21::GetIntegerv(gl21::TEXTURE_BINDING_2D, &mut bound);
+            gl21::BindTexture(gl21::TEXTURE_2D, *tex);
+            // (Its smaller copies are made anew by GL: GENERATE_MIPMAP.)
+            gl21::TexSubImage2D(gl21::TEXTURE_2D, 0, 0, 0, w as _, h as _, gl21::RGBA, gl21::UNSIGNED_BYTE, big.as_ptr() as *const _);
+            gl21::BindTexture(gl21::TEXTURE_2D, bound as u32);
+        }
+    }
+}
+
 /// The title screen's sheet (logos and the "(c) CAPCOM 2011" line).
 const TITLE_SHEET: u64 = 0x1f7cd367695d3dc5;
 /// Where the game's copyright line is on it, and where the port puts the
@@ -1048,6 +1093,8 @@ pub enum Kind {
     Font,
     /// Tiny pictures: bicubic and a mild sharpen.
     Sharp,
+    /// The Chinese font: drawn from the port's own letters (zhfont.rs).
+    Letters,
 }
 
 /// tools/textures.txt: texture hash -> kind. Hashes only (no game content).
@@ -1066,6 +1113,7 @@ pub fn builtin_list() -> HashMap<u64, Kind> {
                 "photo" => Kind::Photo,
                 "font" => Kind::Font,
                 "sharp" => Kind::Sharp,
+                "letters" => Kind::Letters,
                 _ => return None,
             };
             Some((h, k))
@@ -1075,22 +1123,30 @@ pub fn builtin_list() -> HashMap<u64, Kind> {
 
 /// The built-in enlargement: 4x, RGBA8 in and out.
 pub fn auto_upscale(kind: Kind, w: u32, h: u32, px: &[u8]) -> (u32, u32, Vec<u8>) {
+    auto_upscale_but(kind, w, h, px, &[])
+}
+
+/// The same, with a text sheet's `soft_parts`.
+fn auto_upscale_but(kind: Kind, w: u32, h: u32, px: &[u8], soft: &[[u32; 4]]) -> (u32, u32, Vec<u8>) {
     if kind == Kind::Sharp {
         return sharp_upscale(w, h, px);
     }
     let (w4, h4) = (4 * w as usize, 4 * h as usize);
     let mut big = edge_upscale(w as usize, h as usize, px, 4);
     match kind {
-        Kind::Ui | Kind::Font => sharpen(w4, h4, &mut big, 0.7),
+        Kind::Ui | Kind::Font | Kind::Letters => sharpen(w4, h4, &mut big, 0.7),
         Kind::Photo => sharpen(w4, h4, &mut big, 0.35),
         _ => {}
     }
     let mut out = unpremultiply(&big);
-    if kind == Kind::Font {
+    if matches!(kind, Kind::Font | Kind::Letters) {
         // Softer than sharpen_alpha (made for the AI's thicker strokes): the
         // game's thin glyphs are only partly opaque, and a high cut-off would
         // eat holes into them.
-        for p in out.chunks_mut(4) {
+        for (i, p) in out.chunks_mut(4).enumerate() {
+            if within(soft, (i % w4) as u32, (i / w4) as u32) {
+                continue;
+            }
             let t = ((p[3] as f32 / 255.0 - 0.2) / 0.35).clamp(0.0, 1.0);
             p[3] = (255.0 * t * t * (3.0 - 2.0 * t)).round() as u8;
         }
@@ -1349,10 +1405,30 @@ fn sharp_upscale(w: u32, h: u32, px: &[u8]) -> (u32, u32, Vec<u8>) {
     (w4 as u32, h4 as u32, out)
 }
 
+/// Parts of a text sheet whose alpha is left as it is (x, y, w, h, the game's
+/// texels): the label sheets' "New record" and "Lose" have a glow that the step
+/// below makes as solid as the letters in it, and the faint "00'00"00" vanishes.
+/// (The English sheet has always had the step everywhere, and still has.)
+fn soft_parts(key: u64) -> &'static [[u32; 4]] {
+    if key != SCORE_LABELS && label_style(key).is_some() {
+        &[[0, 76, 200, 26], [345, 56, 125, 36]]
+    } else {
+        &[]
+    }
+}
+
+/// Whether a pixel of the 4x image is in one of `parts`.
+fn within(parts: &[[u32; 4]], x: u32, y: u32) -> bool {
+    parts.iter().any(|&[px, py, w, h]| (4 * px..4 * (px + w)).contains(&x) && (4 * py..4 * (py + h)).contains(&y))
+}
+
 /// Text sheets (`*.font.png`): an upscaled glyph has soft, wide edges; a
 /// smooth step on alpha (0.35..0.65) makes them crisp at the same weight.
-fn sharpen_alpha(px: &mut [u8]) {
-    for p in px.chunks_mut(4) {
+fn sharpen_alpha(w: u32, px: &mut [u8], soft: &[[u32; 4]]) {
+    for (i, p) in px.chunks_mut(4).enumerate() {
+        if within(soft, i as u32 % w, i as u32 / w) {
+            continue;
+        }
         let t = ((p[3] as f32 / 255.0 - 0.35) / 0.3).clamp(0.0, 1.0);
         p[3] = (255.0 * t * t * (3.0 - 2.0 * t)).round() as u8;
     }
@@ -1509,7 +1585,7 @@ mod tests {
             assert_eq!((w, h, up.len()), (28, 12, 28 * 12 * 4));
             assert!(up.chunks(4).all(|p| p[3] == 128 && (p[0] as i32 - 200).abs() <= 1 && (p[1] as i32 - 40).abs() <= 1 && (p[2] as i32 - 10).abs() <= 1), "{kind:?}");
         }
-        assert_eq!(super::builtin_list().len(), 20);
+        assert_eq!(super::builtin_list().len(), 42);
     }
 
     /// Side-by-side sheets of the busiest part of each listed image: the
@@ -1538,7 +1614,7 @@ mod tests {
                 let name = p.to_string_lossy().to_ascii_lowercase();
                 let (w2, h2, mut q) = super::png_read(&std::fs::read(&p).unwrap()).unwrap();
                 if name.ends_with(".font.png") {
-                    super::sharpen_alpha(&mut q);
+                    super::sharpen_alpha(w2, &mut q, super::soft_parts(h));
                 }
                 if name.ends_with(".sharp.png") { super::sharp_upscale(w2, h2, &q).2 } else { q }
             });
@@ -1591,6 +1667,51 @@ mod tests {
             std::fs::write(out.join(format!("{h:016x}_{kind:?}.png")), super::png_write(sw, ph, &sheet)).unwrap();
             println!("{h:016x} {kind:?} {w}x{hh}: {ms} ms");
         }
+    }
+
+    #[test]
+    fn every_language_like_english() {
+        let list = super::builtin_list();
+        let mut groups: Vec<Vec<u64>> = super::SHEETS.iter().filter(|s| s.1.len() == 6).map(|s| s.1.to_vec()).collect();
+        assert_eq!(groups.len(), 3);
+        // (The second of each is the Japanese one, which no language here uses.)
+        for g in &mut groups {
+            g.remove(1);
+        }
+        groups.push(super::RANK_SHEETS.iter().map(|r| r.0).collect());
+        groups.push(vec![0x6db1dad46511154f, 0x6e0bc79cde6fa52a, 0x9ba7ce58bef537a1, 0xc3c1f0c4ff1e4d47, 0xa0a14b2bd618c23c]);
+        for g in groups {
+            assert_eq!(g.len(), 5);
+            assert!(g.iter().all(|h| list.contains_key(h) && list[h] == list[&g[0]]), "{g:016x?}");
+        }
+    }
+
+    #[test]
+    fn glow_kept_in_the_new_label_sheets() {
+        assert!(super::soft_parts(0xb740f865892d6fd1).is_empty());
+        let soft = super::soft_parts(0xe9ea5a76876c56e8);
+        let px = || [255u8, 255, 255, 60].repeat(8);
+        // The first eight pixels aren't in a part: too faint for a letter.
+        let mut a = px();
+        super::sharpen_alpha(2048, &mut a, soft);
+        assert!(a.chunks(4).all(|p| p[3] == 0));
+        let (mut b, all) = (px(), [[0, 0, 512, 256]]);
+        super::sharpen_alpha(2048, &mut b, &all);
+        assert_eq!(b, px());
+        assert!(super::within(soft, 4 * 100, 4 * 90) && !super::within(soft, 4 * 100, 4 * 60));
+    }
+
+    #[test]
+    fn pictures_in_the_load_folder() {
+        let dir = std::env::temp_dir().join(format!("revs-load-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["00000000000000ab_64x64.png", "00000000000000ac_my own.PNG", "00000000000000ad_64x64.font.part.png", "00000000000000ae.txt", "readme.png"] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        let mut got: Vec<u64> = super::files(&dir).into_iter().map(|f| f.0).collect();
+        got.sort();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [0xab, 0xac]);
     }
 
     #[test]

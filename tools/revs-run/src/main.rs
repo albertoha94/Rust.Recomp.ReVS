@@ -72,6 +72,7 @@ mod pauseui;
 mod watch;
 mod watchdog;
 mod window;
+mod zhfont;
 
 use revs_analyze::{image, macho};
 use std::collections::HashMap;

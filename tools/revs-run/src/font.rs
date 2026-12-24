@@ -16,7 +16,7 @@
 use crate::gles::gl21compat_raw as gl21;
 use crate::{Cpu, Host};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 /// `rcx::font::ImageFont::FindGlyph(unsigned short) const`.
@@ -52,7 +52,7 @@ pub struct Font {
     pub tex_w: f32,
     pub tex_h: f32,
     /// The Chinese font (cell 19, for both Chinese languages).
-    chinese: bool,
+    pub chinese: bool,
 }
 
 /// The Chinese font's image is 512 x 950: the game uploads it as two 512 x
@@ -79,9 +79,17 @@ fn chinese_size(size: f32) -> f32 {
 /// language's font may come to the same place) and its table, once seen.
 static FONT: Mutex<Option<([u32; 3], Arc<Font>)>> = Mutex::new(None);
 
+/// The language in use is Traditional Chinese (as of the last upload).
+static TRADITIONAL: AtomicBool = AtomicBool::new(false);
+
+pub fn traditional() -> bool {
+    TRADITIONAL.load(Relaxed)
+}
+
 /// At the entry of a HOOKS function.
 pub fn on_enter(h: &Host, addr: u32, c: &Cpu) {
     if addr == UPLOAD {
+        TRADITIONAL.store(crate::lang::in_use(h) == 5, Relaxed);
         GRAPHICS.store(c.r[1], Relaxed);
         return;
     }
@@ -128,6 +136,9 @@ fn read(h: &Host, f: u32) -> Font {
 /// main menu's bar): it is uploaded with the game's own function.
 pub fn pump(h: &mut Host, c: &mut Cpu) {
     let (tex_font, graphics) = (TEX_FONT.load(Relaxed), GRAPHICS.load(Relaxed));
+    if let (Some(f), language @ 4..=5, true) = (get().filter(|f| f.chinese), crate::lang::in_use(h), h.gfx.is_some()) {
+        crate::textures::letters_for(&f, language == 5);
+    }
     if tex_font == 0 || graphics == 0 || h.gfx.is_none() || get().is_none_or(|f| !f.chinese || f.pages().is_some()) {
         return;
     }
@@ -189,6 +200,18 @@ impl Font {
     /// The height of the cells for text of `size` (the European font's sizes).
     pub fn height(&self, size: f32) -> f32 {
         if self.chinese { chinese_size(size) } else { size }
+    }
+
+    /// A Chinese font with these letters (column, row).
+    #[cfg(test)]
+    pub fn for_tests(letters: &[(char, u16, u16)]) -> Font {
+        let glyphs = letters.iter().map(|&(c, col, row)| (c, Glyph { x: col as f32 * 18.0 + 2.0, y: row as f32 * 19.0, w: 13.0 })).collect();
+        Font { glyphs, cell_h: 19.0, tex_w: 512.0, tex_h: 512.0, chinese: true }
+    }
+
+    /// Every letter it has.
+    pub fn glyphs(&self) -> impl Iterator<Item = (char, Glyph)> + '_ {
+        self.glyphs.iter().map(|(&c, &g)| (c, g))
     }
 
     /// Its textures, if they are all there: each one's GL name and the row of

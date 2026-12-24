@@ -126,10 +126,11 @@ revs-run.exe  includes:
               - SDL2 (zlib licence, https://libsdl.org) through touchHLE's rust-sdl2 fork (MIT)
               - Imagination Technologies' PVRTC decoder (MIT, vendor/PVRTDecompress)
               - symphonia (MPL-2.0, https://github.com/pdeljanov/Symphonia)
-              - the languages' names in the Language menu, a picture drawn with Noto Serif
-                (Copyright 2015 Google Inc.) and Noto Sans CJK (Copyright 2014, 2015, 2018
-                Adobe), SIL Open Font License 1.1 (https://openfontlicense.org); the fonts
-                themselves are not included
+              - the languages' names in the Language menu and the letters of the
+                Chinese texts, pictures drawn with Noto Serif (Copyright 2015 Google
+                Inc.) and Noto Sans CJK (Copyright 2014, 2015, 2018 Adobe for the
+                names, 2014-2016 Adobe for the letters), SIL Open Font License 1.1
+                (https://openfontlicense.org); the fonts themselves are not included
               - other Rust crates listed in Cargo.lock in the repository, under their own
                 licences (MIT and/or Apache-2.0)
 realesrgan/   Real-ESRGAN (BSD-3-Clause) with realesrgan-ncnn-vulkan (MIT) and ncnn
