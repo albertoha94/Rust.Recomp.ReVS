@@ -13,6 +13,10 @@
 //!   session listens on the first free port in that range. A browsing session
 //!   (client or peer mode) reports announced peers as available, and as
 //!   unavailable once their announcements stop.
+//! - A split-screen's session is for its own players only (`net_id`): it has a
+//!   name of its own on the wire and is announced on this computer alone.
+//!   Without that, a player 2-4 joined whichever session on the home network
+//!   it heard first (seen 2026-12-25, a PC's player in a Steam Deck's match).
 //! - Connections and data: TCP, frames `[u32 LE length][u8 type][payload]`
 //!   (Hello, Accept, Deny, Data, Bye). Both data modes are sent reliably.
 //!
@@ -29,6 +33,7 @@ use std::time::{Duration, Instant};
 
 /// UDP ports used for discovery; each session binds the first free one.
 const DISCOVERY_PORTS: std::ops::RangeInclusive<u16> = 41794..=41801;
+const TEST_PORTS: std::ops::RangeInclusive<u16> = 42794..=42801;
 const ANNOUNCE_EVERY: Duration = Duration::from_millis(250);
 /// A peer that hasn't announced itself for this long becomes unavailable.
 const PEER_EXPIRY: Duration = Duration::from_millis(3500);
@@ -332,6 +337,12 @@ fn with<R>(o: u32, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
     g.get_or_insert_with(HashMap::new).get_mut(&o).map(f)
 }
 
+/// The session's name on the wire: the game's, and in a split-screen also
+/// which one (split.rs `group`), so no other copy of the port joins it.
+fn net_id(session_id: &str, group: Option<&str>) -> String {
+    group.map_or_else(|| session_id.to_string(), |g| format!("{session_id}/{g}"))
+}
+
 fn new_peer_id() -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     // A positive 31-bit decimal number, like GameKit's peer IDs.
@@ -377,7 +388,8 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
             let id = objc::string_of(h, m.arg(h, c, 0)).unwrap_or_else(|| "jp.co.capcom.biovsus".into());
             let name = objc::string_of(h, m.arg(h, c, 1)).unwrap_or_else(|| "RE VS".into());
             let mode = m.arg(h, c, 2);
-            let listener = TcpListener::bind(("0.0.0.0", 0));
+            let bind_to = if isolated() { "127.0.0.1" } else { "0.0.0.0" };
+            let listener = TcpListener::bind((bind_to, 0));
             let (listener, tcp_port) = match listener {
                 Ok(l) => {
                     let _ = l.set_nonblocking(true);
@@ -389,12 +401,12 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
                     (None, 0)
                 }
             };
-            let udp = DISCOVERY_PORTS.clone().find_map(|port| UdpSocket::bind(("0.0.0.0", port)).ok());
+            let udp = discovery_ports().find_map(|port| UdpSocket::bind((bind_to, port)).ok());
             if let Some(u) = &udp {
                 let _ = u.set_nonblocking(true);
                 let _ = u.set_broadcast(true);
             } else {
-                println!("GKSession: no free discovery port in {DISCOVERY_PORTS:?}");
+                println!("GKSession: no free discovery port in {:?}", discovery_ports());
             }
             let peer_id = new_peer_id();
             crate::recolor::forget_others();
@@ -524,7 +536,7 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
             let timeout = f64::from_bits(bits);
             println!("GKSession {:#x}: connectToPeer:{peer_id} withTimeout:{timeout}", m.this);
             with(m.this, |s| {
-                let hello = [s.peer_id.as_bytes(), b"\0", s.display_name.as_bytes(), b"\0", s.session_id.as_bytes()].concat();
+                let hello = [s.peer_id.as_bytes(), b"\0", s.display_name.as_bytes(), b"\0", net_id(&s.session_id, crate::split::group().as_deref()).as_bytes()].concat();
                 let Some(peer) = s.peers.get_mut(&peer_id) else {
                     s.queued.push(Event::ConnectionFailed(peer_id));
                     return;
@@ -665,11 +677,24 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
     })
 }
 
+/// REVS_GK_LOCAL=1 (tests): this window is on 127.0.0.1 only and on discovery
+/// ports of its own: nobody on the network can see or reach it, nor it them.
+fn isolated() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("REVS_GK_LOCAL").is_some())
+}
+
+fn discovery_ports() -> std::ops::RangeInclusive<u16> {
+    if isolated() { TEST_PORTS } else { DISCOVERY_PORTS }
+}
+
 /// Network work for one session: announcing, discovery, accepting, reading
 /// and writing. Returns the events to report to the game.
 fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
     let mut events = std::mem::take(&mut s.queued);
     let now = Instant::now();
+    let group = crate::split::group();
+    let net_id = net_id(&s.session_id, group.as_deref());
     let advertising = s.available && s.mode != MODE_CLIENT;
     let browsing = s.available && s.mode != MODE_SERVER;
 
@@ -679,12 +704,15 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
         if let Some(udp) = &s.udp {
             let msg = format!(
                 "{ANNOUNCE_MAGIC}\t{}\t{}\t{}\t{}\t{}",
-                s.session_id, s.peer_id, s.mode, s.tcp_port, s.display_name
+                net_id, s.peer_id, s.mode, s.tcp_port, s.display_name
             );
             let own = udp.local_addr().ok().map(|a| a.port());
-            for port in DISCOVERY_PORTS {
+            for port in discovery_ports() {
                 if Some(port) != own {
                     let _ = udp.send_to(msg.as_bytes(), SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port));
+                }
+                if group.is_some() || isolated() {
+                    continue;
                 }
                 let _ = udp.send_to(msg.as_bytes(), SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), port));
                 for extra in extra_hosts {
@@ -705,7 +733,7 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
             let text = String::from_utf8_lossy(&buf[..n]);
             let parts: Vec<&str> = text.splitn(6, '\t').collect();
             let [magic, session_id, peer_id, mode, tcp_port, name] = parts[..] else { continue };
-            if magic != ANNOUNCE_MAGIC || session_id != s.session_id || peer_id == s.peer_id || !browsing {
+            if magic != ANNOUNCE_MAGIC || session_id != net_id || peer_id == s.peer_id || !browsing {
                 continue;
             }
             let (Ok(mode), Ok(tcp_port)) = (mode.parse::<u32>(), tcp_port.parse::<u16>()) else { continue };
@@ -746,7 +774,7 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
                 let fields = split_nul(&payload);
                 let peer_id = fields.first().cloned().unwrap_or_default();
                 let name = fields.get(1).cloned().unwrap_or_default();
-                let session_ok = fields.get(2).is_none_or(|x| *x == s.session_id);
+                let session_ok = fields.get(2).is_none_or(|x| *x == net_id);
                 if !session_ok || !advertising {
                     conn.send(Frame::Deny, &[]);
                     continue;
@@ -1072,5 +1100,21 @@ fn dispatch(h: &mut Host, c: &mut Cpu, session: u32, delegate: u32, handler: u32
             crate::msg8::receive_end(sp);
         }
         Event::Score(player, points) => crate::eight::add_bot_score(h, c, player, points),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_split_screen_is_a_session_of_its_own() {
+        let (mine, other) = (net_id("BioVS_Local", Some("revs-split-1-0")), net_id("BioVS_Local", Some("revs-split-2-0")));
+        // Without one: the game's own name, as touchHLE and older versions use.
+        assert_eq!(net_id("BioVS_Local", None), "BioVS_Local");
+        assert!(mine != other && mine != "BioVS_Local");
+        // The announcement's and Hello's separators stay out of it.
+        assert!(!mine.contains(['\t', '\0']));
+        assert!(TEST_PORTS.clone().all(|p| !DISCOVERY_PORTS.contains(&p)));
     }
 }

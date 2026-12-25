@@ -619,6 +619,9 @@ Local Match (Phase 4 milestone 4, 2026-11-20; `tools/revs-run/src/gamekit.rs`): 
 (adapted from the touchHLE fork's `gk_session.rs`, MPL-2.0) with the same wire protocol, so port windows can play
 each other and touchHLE. Discovery: UDP on ports 41794-41801, `touchHLE-GKSession-1<TAB>session<TAB>peer<TAB>mode<TAB>tcpport<TAB>name`
 announced to this computer, the LAN broadcast address and each `--gk-peer=HOST`; data: TCP frames
+(a split-screen's session, since 2026-12-25: `session/revs-split-<pid>-<n>`, this computer only: its players 2-4 used to join
+any session they heard first, also another computer's; `gamekit.rs` `net_id`. So touchHLE and older versions can't join a
+split-screen's match; a host in one window is announced as before)
 `[u32 LE length][u8 type][payload]` (Hello 1, Accept 2, Deny 3, Data 4, Bye 5; port-only: Colors 6). Delegate calls
 (`session:peer:didChangeState:`, connection requests, failures) and the data handler run from the run loop.
 The game's own C++ wrapper (`gkcpp::GKSessionCPPWrapper`) needed two more Foundation methods: `-[NSString
@@ -1902,6 +1905,7 @@ above.
 | `REVS_EIGHT_NAMES=1` | each `EntryAI` of players 5-8 with the game's text, callers asking their names, every announcement |
 | `REVS_LANG=N` | the game's language is N (0-1 English, 2 French, 3 Spanish, 4 / 5 Chinese) from the start, whatever the save has. The save keeps its own; a choice on the Language page wins from then on and is saved |
 | `REVS_SYSTEM_LANGS=a,b` | the computer's languages are these (`fr-CA,en-US`), for what "Default" gives |
+| `REVS_GK_LOCAL=1` | Local Match on 127.0.0.1 only, on discovery ports of its own (42794-42801): nobody on the network can see or reach the window, nor it them. For every test with a host or a guest: the log's "discovery Some(127.0.0.1:..)" shows it |
 | `REVS_GK_LEGACY=W` | window W (1 the host, 2-4 split players) acts like touchHLE: sends none of the port's frames and skips them |
 | `REVS_EIGHT_SHOTS=1` | with `--screenshot`: a shot every 12 frames (20 at most) while the loading screen with 8 rows, Total Results or Player Kills is drawn |
 | `REVS_MSG8=1` | true senders and targets noted and given to the 2-bit reads, tags sent and received |

@@ -452,7 +452,26 @@ pub fn forward(p: u32, e: &Input) {
 static GEN: AtomicU32 = AtomicU32::new(0);
 
 fn shm_name(player: u32) -> String {
-    format!("revs-split-{}-{}-{player}", std::process::id(), GEN.load(Ordering::Relaxed))
+    format!("{}-{player}", own_group())
+}
+
+fn own_group() -> String {
+    format!("revs-split-{}-{}", std::process::id(), GEN.load(Ordering::Relaxed))
+}
+
+/// The split-screen this process is part of: the same words in player 1's
+/// process and its players 2-N, others in any other copy of the port. None:
+/// no split-screen.
+pub fn group() -> Option<String> {
+    match CHILD.get() {
+        Some(c) => Some(c.group.clone()),
+        None => (players() > 1).then(own_group),
+    }
+}
+
+/// `group` of the child whose shared memory has this name.
+fn group_of(shm: &str) -> String {
+    shm.rsplit_once('-').map_or(shm, |(g, _)| g).to_string()
 }
 
 /// Player 1, once its window is open (`w` x `h` drawable pixels): starts
@@ -738,6 +757,7 @@ struct ChildState {
     player: u32,
     size: (u32, u32),
     shm: Option<Shm>,
+    group: String,
     input: Mutex<Option<Receiver<Input>>>,
 }
 
@@ -777,7 +797,7 @@ pub fn set_child(player: u32, frame: &str) -> Result<(), String> {
         }
         // stdin closed: player 1 is gone; dropping tx tells the run loop.
     });
-    let _ = CHILD.set(ChildState { player, size, shm: Some(shm), input: Mutex::new(Some(rx)) });
+    let _ = CHILD.set(ChildState { player, size, shm: Some(shm), group: group_of(name), input: Mutex::new(Some(rx)) });
     Ok(())
 }
 
@@ -863,6 +883,12 @@ mod tests {
         assert_eq!(c[2][1], 542.0);
         assert!((c[0][0] - (1920.0 - 1618.0) / 2.0).abs() < 0.01);
         assert_eq!(dividers(4, 1920.0, 1080.0).len(), 2);
+    }
+
+    #[test]
+    fn a_child_knows_its_group() {
+        assert_eq!(group_of(&shm_name(2)), own_group());
+        assert_eq!(group_of(&shm_name(4)), own_group());
     }
 
     #[test]
