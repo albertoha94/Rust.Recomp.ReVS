@@ -65,12 +65,14 @@ pub struct Ui {
     pub extra_at: Vec<(f64, u32, u32)>,
     pub log: Vec<String>,
     /// Game speed, for the end-of-run summary: onTick steps run, the time and
-    /// interval of the first, seconds of steps lost (the game re-arms a
-    /// one-shot timer each step, minus the time the step took, so a step that
-    /// starts late is never made up), in-between frames skipped.
+    /// interval of the first, seconds of steps lost (steps that started too
+    /// late to make up, see `carry`), in-between frames skipped.
     pub steps: u64,
     pub first_step: Option<(f64, f64)>,
     pub lost: f64,
+    /// How late the running step started, taken off the timer it arms for the
+    /// next one (`carry`); 0 outside a step.
+    pub carry: f64,
     /// Seconds steps ran past their interval (loading happens inside a step).
     pub long_steps: f64,
     pub extras_skipped: u64,
@@ -100,6 +102,7 @@ impl Ui {
             steps: 0,
             first_step: None,
             lost: 0.0,
+            carry: 0.0,
             extras_skipped: 0,
             long_steps: 0.0,
             frame_cost: 0.0,
@@ -250,6 +253,16 @@ pub fn post(h: &mut Host, c: &mut Cpu, name: &str, object: u32) {
 /// The game step timer's selector (`onTick`), once it has fired.
 static TICK_SEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// How much of a step's lateness the next one makes up. The game re-arms a
+/// one-shot timer each step, 50 ms from the step's start, so without this every
+/// late wake-up (1-2 ms on macOS) or in-between frame that ran over made the
+/// game that much slower than real time. A step later than half its length is a
+/// stall (a dragged window, the computer asleep): the game goes on from there,
+/// with no burst of fast steps.
+fn carry(late: f64) -> f64 {
+    if (0.0..=0.025).contains(&late) { late } else { 0.0 }
+}
+
 /// What UIKit does after launching: the app becomes active, then the main
 /// run loop fires timers until the window closes (or --frames is reached).
 pub fn run_loop(h: &mut Host, c: &mut Cpu) {
@@ -334,6 +347,7 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
             }
             if t.next <= now {
                 let (obj, target, s, interval) = (t.obj, t.target, t.sel, t.interval);
+                let (t_repeats, t_next) = (t.repeats, t.next);
                 let mut lost = now - t.next;
                 if t.repeats {
                     let due = t.next + t.interval.max(0.001);
@@ -350,10 +364,17 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
                 if tick {
                     h.ui.steps += 1;
                     h.ui.first_step.get_or_insert((now, interval));
-                    h.ui.lost += lost;
+                    // The time since `now` counts too: it is up to date only at
+                    // the top of this pass.
+                    if !t_repeats && !turbo {
+                        lost = h.ui.now() - t_next;
+                        h.ui.carry = carry(lost);
+                    }
+                    h.ui.lost += lost - h.ui.carry;
                     crate::interp::begin_step();
                 }
                 send(h, c, target, &sn, &[obj]);
+                h.ui.carry = 0.0;
                 fired = true;
                 crate::render_diff(h, c);
                 if tick {
@@ -404,7 +425,7 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
                 break;
             }
             let wait = (next - h.ui.now()).clamp(0.0, 0.05);
-            std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+            std::thread::sleep(std::time::Duration::from_secs_f64(wait + oversleep()));
         } else {
             idle_since = None;
         }
@@ -413,6 +434,13 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
         g.window.hold_pointer(false, "closing");
     }
     speed_summary(h);
+}
+
+/// REVS_OVERSLEEP=<ms> (tests): every wait of the run loop ends that much too
+/// late, as on macOS (1-2 ms, about 10 for a program started over SSH).
+fn oversleep() -> f64 {
+    static MS: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| std::env::var("REVS_OVERSLEEP").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0).clamp(0.0, 100.0) / 1000.0)
 }
 
 /// End-of-run line on the game's speed: how much of real time the 20 steps a
@@ -800,7 +828,10 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
                 let scheduled = objc::sel_name(h, m.sel).starts_with("scheduled");
                 let cls = objc::native_class(h, "NSTimer");
                 let obj = objc::alloc_instance(h, cls);
-                let next = h.ui.now() + interval;
+                let mut next = h.ui.now() + interval;
+                if s == TICK_SEL.load(std::sync::atomic::Ordering::Relaxed) {
+                    next -= std::mem::take(&mut h.ui.carry);
+                }
                 // REVS_TIMER_LOG=1: every timer the game schedules (time, interval, presented frames).
                 if std::env::var_os("REVS_TIMER_LOG").is_some() {
                     let frames = h.gfx.as_ref().map_or(0, |g| g.frames);
@@ -1018,4 +1049,15 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
         ("NSFileManager", true, "defaultManager") => |h, _, _| singleton(h, "NSFileManager"),
         _ => return crate::nsfile::native_imp(class, meta, s),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_steps_are_made_up_but_not_stalls() {
+        assert_eq!((carry(0.0), carry(0.002), carry(0.025)), (0.0, 0.002, 0.025));
+        assert_eq!((carry(0.026), carry(4.0), carry(-0.001)), (0.0, 0.0, 0.0));
+    }
 }

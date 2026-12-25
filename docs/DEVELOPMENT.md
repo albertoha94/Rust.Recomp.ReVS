@@ -1917,6 +1917,7 @@ above.
 | `REVS_EIGHT_NO_MELEE=1` | the melee prompt on players 5-8 is off (to compare) |
 | `REVS_BARREL_AT=P[,P2]` | barrel i is kept at player list[i % len]'s place, in every window |
 | `REVS_STAGE=N` | the stage is N (0-2) in every window, whatever the menus pick |
+| `REVS_OVERSLEEP=MS` | every wait of the run loop ends MS ms too late, as on macOS (1-2; about 10 for a program started over SSH): the game must still run at full speed (`uikit.rs` `carry`) |
 | `REVS_STEPLOG=MS` | every game step that took longer, or started later, than MS ms |
 | `REVS_STALL=W:S:SEC` | window W (1 host, 2-4 the split children) stops once for SEC s after step S |
 | `REVS_TWINLOG=1` | each bot's colour and each recoloured copy |
