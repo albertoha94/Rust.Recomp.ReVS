@@ -312,6 +312,7 @@ fn title_press(h: &Host, root: u32) {
         return;
     }
     let Some(touch) = find(h, root, "ImgTouch", 0) else { return };
+    crate::textures::press_language();
     let (ax, ay) = crate::textures::PRESS_AT;
     if [0x98, 0x9c].map(|k| h.rd32(touch + k)) == [ax, ay] {
         return;
@@ -340,7 +341,29 @@ fn title_press(h: &Host, root: u32) {
     }
 }
 
+/// Auto-aim's page: the text's box (`Mess`, 240 points wide in a window of 360)
+/// cut off both ends of its longest lines: wider, in the same place.
+const MESS: [i32; 2] = [120, 240];
+const MESS_WIDE: [u32; 2] = [80, 320];
+
+fn wide_message(h: &Host, root: u32) {
+    if root == 0 || find(h, root, "Swt", 0).is_none() {
+        return;
+    }
+    let Some(o) = find(h, root, "Mess", 0) else { return };
+    if [0x58, 0x44].map(|k| h.rd32(o + k) as i32) != MESS {
+        return;
+    }
+    for k in [0x30, 0x3c, 0x58, 0x64] {
+        h.wr32(o + k, MESS_WIDE[0]);
+    }
+    for k in [0x44, 0x6c] {
+        h.wr32(o + k, MESS_WIDE[1]);
+    }
+}
+
 /// The port's changes to the menu screens, made just before each draw:
+/// - Auto-aim: its text's box wider (`wide_message`);
 /// - title menu: the video button (and its animated overlay) removed;
 /// - Options: "Get More" removed and "Language" moved up into its place;
 /// - Other Settings: the "Icon Layout" arrows removed, so the on-screen
@@ -372,6 +395,7 @@ fn edit_screens(h: &Host, root: u32) {
     }
     event_prompt(h, root);
     page_counter(h, root);
+    wide_message(h, root);
     coin_stage(h, root);
     select_ok(h, root);
     if let Some(n) = name.strip_prefix("Sub_lytScore").and_then(|n| n.parse::<i32>().ok()) {

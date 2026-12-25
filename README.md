@@ -65,7 +65,7 @@ it yet, please report what you find. ❌ Not available.
 | Online Match greyed on the main menu (not pressable by controller, keyboard or mouse) | ✅ Tested |
 | Match scoreboard (P1-P4) moved down a little, under the header's message | ✅ Tested |
 | Lobby: a colour ball on each player's portrait (LB / RB or Q / E change it); results and records show it too | ✅ Tested |
-| Title screen: "Tap" reads "Press any key", in the same style | ✅ Tested |
+| Title screen: "Tap" reads "Press any key", in the same style and in the game's language | ✅ Tested |
 | Main menu logo: drawn sharp, from the title screen's logo | ✅ Tested |
 | Slide-to-confirm bars pressed with A / Enter | ✅ Tested |
 | Button badges (menus and inventory, shown while the controller is in use) | ✅ Tested |

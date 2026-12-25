@@ -1412,6 +1412,11 @@ it the value between two arrow buttons. Spec `out/plans/selectors.md`, mocks `ou
   through its own `doMsgProc` (0x44728). Left / right move the knob; the word it leaves free is the choice. Up / down visit every row (`next_row`). Icon Transparency and
   Shake Sensitivity never take the box: the port keeps both at 0. They must not go through `clear_bar`: +0xb4 and +0xc8 are not
   touch areas there. A slider's +0xb0 (its finger) isn't set until the first touch: never test it.
+- **Auto-aim's text** (2026-12-25): its box (`Mess`) is 240 points wide and cut both ends of the longest lines off;
+  `lyt.rs` `wide_message` makes it 320 (the window behind it is 360).
+- **The last English-only texts** (2026-12-25): notice.rs's messages are `Word`s (English until the game's font is there),
+  and "Press any key" has a picture per language (`title_press*.png`, all from `tools/make-title-press.ps1`). The title's
+  sheet comes before the game has loaded its texts, so `textures.rs` `press_language` changes the picture on it later.
 - **Checked** (hidden runs, Windows): keyboard, mouse and scripted controller on every selector; one sound per change; both ends;
   Team; colours others wear; a computer player; Coin Shoot; split-screen 2 to 4; all five languages with the three stage names;
   1280x800; the page from OK to the match. Not checked: a real controller, a real mouse, Mac, Deck.

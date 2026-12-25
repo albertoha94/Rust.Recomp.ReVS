@@ -15,6 +15,7 @@
 //! The scheme is whatever sent the last input (input.rs calls `used`).
 
 use crate::gfx::{label_width, Ui};
+use crate::lang::{pick, Word};
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -43,7 +44,7 @@ struct State {
     /// None until the first input (the icon then follows the controllers).
     scheme: Option<Scheme>,
     /// The message and when it was shown.
-    msg: Option<(String, f64)>,
+    msg: Option<(&'static Word, f64)>,
     /// When the first input came (the start icon fades after it).
     first_input: Option<f64>,
     /// When the header was first drawn (the start icon fades in from then).
@@ -55,8 +56,21 @@ struct State {
     last: f64,
 }
 
-/// What a split-screen player whose controller dropped out reads.
-const LOST: &str = "Controller disconnected. Press A to continue";
+const CHANGED: Word = ["Control scheme changed.", "Commandes changées.", "Controles cambiados.", "操作方式已更改", "操作方式已變更"];
+const UNPLUGGED: Word = ["Control disconnected", "Manette déconnectée", "Mando desconectado", "连接已断开", "手把已中斷連線"];
+
+/// The word in the game's language; in English until the game's font is there
+/// (the port's small letters, which stand in for it, are ASCII).
+fn say(w: &Word) -> &'static str {
+    if crate::font::get().is_some_and(|f| f.pages().is_some()) { pick(w) } else { w[0] }
+}
+
+/// What a split-screen player whose controller dropped out reads: the pause's
+/// two lines as one.
+fn lost_text() -> String {
+    let [gone, press] = crate::pauseui::YOURS_GONE.each_ref().map(say);
+    format!("{gone}{}{press}", if gone.is_ascii() || gone.ends_with('.') { " " } else { "，" })
+}
 
 static STATE: Mutex<State> = Mutex::new(State { scheme: None, msg: None, first_input: None, start: None, lost: false, lost_a: 0.0, last: 0.0 });
 
@@ -64,7 +78,7 @@ static STATE: Mutex<State> = Mutex::new(State { scheme: None, msg: None, first_i
 pub fn used(s: Scheme, now: f64) {
     let mut st = STATE.lock().unwrap();
     if st.scheme.is_some_and(|old| old != s) {
-        st.msg = Some(("Control scheme changed.".to_string(), now));
+        st.msg = Some((&CHANGED, now));
     }
     if st.scheme != Some(s) {
         println!("control scheme: {s:?}");
@@ -76,7 +90,7 @@ pub fn used(s: Scheme, now: f64) {
 /// A controller was unplugged; `left` are still connected.
 pub fn disconnected(left: usize, now: f64) {
     let mut st = STATE.lock().unwrap();
-    st.msg = Some(("Control disconnected".to_string(), now));
+    st.msg = Some((&UNPLUGGED, now));
     if left == 0 && st.scheme == Some(Scheme::Controller) {
         st.scheme = Some(Scheme::Keyboard);
     }
@@ -88,7 +102,7 @@ pub fn pad_lost() {
     let mut st = STATE.lock().unwrap();
     st.lost = true;
     st.msg = None;
-    println!("notice: {LOST}");
+    println!("notice: {} {}", crate::pauseui::YOURS_GONE[0][0], crate::pauseui::YOURS_GONE[1][0]);
 }
 
 /// Another controller took its place (or player 1 went on with the keyboard,
@@ -133,7 +147,7 @@ pub fn frame(now: f64, pads: usize) -> Vec<Ui> {
     st.lost_a = if st.lost { (st.lost_a + step / FADE_IN as f32).min(1.0) } else { (st.lost_a - step / FADE as f32).max(0.0) };
     // (The pause for everyone says it in its own window: pauseui.rs.)
     let lost_a = if crate::pauseui::covers() { 0.0 } else { st.lost_a };
-    let msg = st.msg.as_ref().map(|(text, since)| (text, *since, fade_in(now, *since) * fade_out(now, *since))).filter(|m| m.2 > 0.0);
+    let msg = st.msg.as_ref().map(|(word, since)| (say(word), *since, fade_in(now, *since) * fade_out(now, *since))).filter(|m| m.2 > 0.0);
     // The icon: with a message, and at start until after the first input.
     let start_a = fade_in(now, start) * st.first_input.map_or(1.0, |t| fade_out(now, t));
     let msg_a = msg.map_or(0.0, |m| m.2);
@@ -143,13 +157,14 @@ pub fn frame(now: f64, pads: usize) -> Vec<Ui> {
     let shown_since = msg.map_or(start, |m| m.1.max(start));
     let mut ui = Vec::new();
     // (The lost controller's message has the place to itself.)
-    let lost_at = ((480.0 - label_width(LOST, TEXT) - 12.0) / 2.0, LOST_Y);
-    let plate = if lost_a > 0.0 { Some((LOST, lost_a, lost_at)) } else { msg.map(|(text, _, a)| (text.as_str(), a, (MARGIN, MARGIN))) };
+    let lost = lost_text();
+    let lost_at = ((480.0 - label_width(&lost, TEXT) - 12.0) / 2.0, LOST_Y);
+    let plate = if lost_a > 0.0 { Some((lost.as_str(), lost_a, lost_at)) } else { msg.map(|(text, _, a)| (text, a, (MARGIN, MARGIN))) };
     if let Some((text, a, (x, y))) = plate {
         // A see-through plate with a teal underline, like the game's bars.
         // (The Chinese font's Latin letters are wide: smaller, so that the
         // message in the corner ends before the match's "?".)
-        let room = if text == LOST { f32::MAX } else { CORNER_W };
+        let room = if lost_a > 0.0 { f32::MAX } else { CORNER_W };
         let mut size = TEXT;
         while label_width(text, size) + 12.0 > room && size > TEXT * 0.6 {
             size -= 0.5;
@@ -253,6 +268,11 @@ pub fn icon(s: Scheme, c: (f32, f32), a: f32) -> Vec<Ui> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words() {
+        [CHANGED, UNPLUGGED].iter().for_each(crate::lang::tests::check);
+    }
 
     #[test]
     fn messages_and_scheme() {

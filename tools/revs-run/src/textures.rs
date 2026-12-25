@@ -1039,10 +1039,21 @@ unsafe fn add_ranks(g: &mut dyn GLES, k: u32, w: u32, h: u32, png: &[u8]) {
     g.TexSubImage2D(gles11::TEXTURE_2D, 0, ax as _, ay as _, rw as _, rh as _, gles11::RGBA, gles11::UNSIGNED_BYTE, px.as_ptr() as *const _);
 }
 
-/// "Press any key" (tools/make-title-press.ps1, 4x), for the title screen's
-/// "Tap": put in another empty area of the title sheet, under the copyright
-/// line; lyt.rs points the "Tap" part at it.
-const PRESS_PNG: &[u8] = include_bytes!("../assets/title_press.png");
+/// "Press any key" (tools/make-title-press.ps1, 4x; a picture per language, as
+/// `lang::Word`), for the title screen's "Tap": put in another empty area of
+/// the title sheet, under the copyright line; lyt.rs points the "Tap" part at it.
+const PRESS_PNG: [&[u8]; 5] = [
+    include_bytes!("../assets/title_press.png"),
+    include_bytes!("../assets/title_press_fr.png"),
+    include_bytes!("../assets/title_press_es.png"),
+    include_bytes!("../assets/title_press_zh_hans.png"),
+    include_bytes!("../assets/title_press_zh_hant.png"),
+];
+/// The area it goes in (game points): every picture is centred in it, so one
+/// covers the one of the language before.
+const PRESS_AREA: (u32, u32) = (254, 48);
+/// The title sheet: its GL name, its scale, and the language on it.
+static PRESS_ON: Mutex<Option<(u32, u32, usize)>> = Mutex::new(None);
 pub const PRESS_AT: (u32, u32) = (2, 398);
 /// Its size in game points, once it is on the sheet.
 static PRESS_SIZE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1054,8 +1065,8 @@ pub fn press_size() -> Option<(u32, u32)> {
 }
 
 unsafe fn add_title_press(g: &mut dyn GLES, k: u32, w: u32, h: u32) {
-    let Ok((w4, h4, px)) = png_read(PRESS_PNG) else { return };
-    let (pw, ph, px) = shrink_4x(&px, w4, h4, k);
+    let language = crate::lang::index();
+    let Some((pw, ph, px)) = press_picture(language, k) else { return };
     let (ax, ay) = (PRESS_AT.0 * k, PRESS_AT.1 * k);
     if ax + pw > w * k || ay + ph > h * k {
         return;
@@ -1063,6 +1074,48 @@ unsafe fn add_title_press(g: &mut dyn GLES, k: u32, w: u32, h: u32) {
     g.PixelStorei(gles11::UNPACK_ALIGNMENT, 1);
     g.TexSubImage2D(gles11::TEXTURE_2D, 0, ax as _, ay as _, pw as _, ph as _, gles11::RGBA, gles11::UNSIGNED_BYTE, px.as_ptr() as *const _);
     PRESS_SIZE.store((pw / k) << 16 | (ph / k), std::sync::atomic::Ordering::Relaxed);
+    let mut tex = 0;
+    gl21::GetIntegerv(gl21::TEXTURE_BINDING_2D, &mut tex);
+    *PRESS_ON.lock().unwrap() = Some((tex as u32, k, language));
+}
+
+/// The picture for `language` in the middle of its area, at scale `k`.
+fn press_picture(language: usize, k: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let (w4, h4, px) = png_read(PRESS_PNG[language]).ok()?;
+    let (w, h, px) = shrink_4x(&px, w4, h4, k);
+    let (aw, ah) = (PRESS_AREA.0 * k, PRESS_AREA.1 * k);
+    if w > aw || h > ah {
+        return None;
+    }
+    let (x, y) = ((aw - w) / 2, (ah - h) / 2);
+    let mut out = vec![0u8; (aw * ah * 4) as usize];
+    for (row, line) in px.chunks_exact(4 * w as usize).enumerate() {
+        let at = 4 * ((y as usize + row) * aw as usize + x as usize);
+        out[at..at + line.len()].copy_from_slice(line);
+    }
+    Some((aw, ah, out))
+}
+
+/// Before the title screen is drawn (lyt.rs): the sheet comes before the game
+/// has loaded its texts, and the language may change later.
+/// On the game's thread, with its GL context current.
+pub fn press_language() {
+    let language = crate::lang::index();
+    let mut on = PRESS_ON.lock().unwrap();
+    let Some((tex, k, shown)) = on.as_mut().filter(|o| o.2 != language) else { return };
+    *shown = language;
+    let Some((w, h, px)) = press_picture(language, *k) else { return };
+    // SAFETY: as above; the sheet has that area since `add_title_press`.
+    unsafe {
+        let (mut bound, mut align) = (0, 0);
+        gl21::GetIntegerv(gl21::TEXTURE_BINDING_2D, &mut bound);
+        gl21::GetIntegerv(gl21::UNPACK_ALIGNMENT, &mut align);
+        gl21::BindTexture(gl21::TEXTURE_2D, *tex);
+        gl21::PixelStorei(gl21::UNPACK_ALIGNMENT, 1);
+        gl21::TexSubImage2D(gl21::TEXTURE_2D, 0, (PRESS_AT.0 * *k) as _, (PRESS_AT.1 * *k) as _, w as _, h as _, gl21::RGBA, gl21::UNSIGNED_BYTE, px.as_ptr() as *const _);
+        gl21::PixelStorei(gl21::UNPACK_ALIGNMENT, align);
+        gl21::BindTexture(gl21::TEXTURE_2D, bound as u32);
+    }
 }
 
 /// glDeleteTextures: the GL names are free for other textures (the game reuses
@@ -1075,6 +1128,7 @@ pub fn on_delete(names: &[u32]) {
     }
     drop(marks);
     for &n in names {
+        PRESS_ON.lock().unwrap().take_if(|o| o.0 == n);
         forget_art(n);
         forget_logo(n);
         forget_sheet(n);

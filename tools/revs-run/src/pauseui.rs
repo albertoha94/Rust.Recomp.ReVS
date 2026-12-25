@@ -54,7 +54,7 @@ const PAD_GONE: Word = [
     "\u{73a9}\u{5bb6} #\u{ff1a}\u{8fde}\u{63a5}\u{5df2}\u{65ad}\u{5f00}",
     "\u{73a9}\u{5bb6} #\u{ff1a}\u{624b}\u{628a}\u{5df2}\u{4e2d}\u{65b7}\u{9023}\u{7dda}",
 ];
-const YOURS_GONE: [Word; 2] = [
+pub const YOURS_GONE: [Word; 2] = [
     ["Controller disconnected.", "Manette d\u{e9}connect\u{e9}e.", "Mando desconectado.", "\u{8fde}\u{63a5}\u{5df2}\u{65ad}\u{5f00}", "\u{624b}\u{628a}\u{5df2}\u{4e2d}\u{65b7}\u{9023}\u{7dda}"],
     ["Press A to continue", "Appuyez sur A", "Pulsa A", "\u{8bf7}\u{6309} A", "\u{8acb}\u{6309} A"],
 ];
