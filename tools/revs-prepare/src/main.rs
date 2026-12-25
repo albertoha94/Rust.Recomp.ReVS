@@ -46,6 +46,10 @@ const DLL: &str = if cfg!(windows) {
     "librc_game.so"
 };
 
+/// What rc_game.version says after a setup with this program. `--build-id`
+/// prints it (tools/release/unix/launcher.sh compares them).
+const BUILD: &str = concat!("revs-prepare ", env!("CARGO_PKG_VERSION"));
+
 static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
 fn log(s: &str) {
@@ -91,6 +95,10 @@ fn run(args: &[String], files: &[PathBuf]) -> Result<(), String> {
         println!("Without --ipa: a file dropped on it, or the .ipa in the game folder or next to this program.");
         return Ok(());
     }
+    if args.iter().any(|a| a == "--build-id") {
+        println!("{BUILD}");
+        return Ok(());
+    }
     let exe_dir = std::env::current_exe().map_err(|e| e.to_string())?.parent().unwrap().to_path_buf();
     let out = arg(args, "out").map(PathBuf::from).unwrap_or_else(|| exe_dir.join("game"));
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -115,19 +123,31 @@ fn run(args: &[String], files: &[PathBuf]) -> Result<(), String> {
     // built from the same .ipa is kept (only the images are left to do).
     let dll = out.join(DLL);
     let marker = out.join("textures").join("upscaled.txt");
-    let _ = std::fs::remove_file(&marker);
     let stamp = out.join("rc_game.version");
-    let built = format!("revs-prepare {}", env!("CARGO_PKG_VERSION"));
     let keep = ipa.as_ref().is_none_or(|ipa| same_file(ipa, &out.join("game.ipa")))
         && dll.is_file()
-        && std::fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == built);
+        && out.join("recomp/images.json").is_file()
+        && std::fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == BUILD);
+    // What can stop setup at once is looked at before anything is taken away:
+    // a wrong .ipa over a finished setup must leave the game playable.
+    let cc = if keep {
+        PathBuf::new()
+    } else {
+        progress(0.0, "Checking your copy of the game");
+        if let Some(ipa) = &ipa {
+            check_copy(ipa)?;
+        }
+        compiler(args, &exe_dir)?
+    };
+    let _ = std::fs::remove_file(&marker);
     if keep {
-        say(&format!("{} was built by this release: keeping it", dll.display()));
+        say(&format!("{} was built by this release: keeping it", find::shown(&dll)));
+        copy_libs(&exe_dir, &out, true)?;
     } else {
         let _ = std::fs::remove_file(&stamp);
         let _ = std::fs::remove_file(&dll);
-        build(args, ipa.as_deref(), &exe_dir, &out, &dll)?;
-        std::fs::write(&stamp, &built).map_err(|e| e.to_string())?;
+        build(args, ipa.as_deref(), &cc, &exe_dir, &out, &dll)?;
+        std::fs::write(&stamp, BUILD).map_err(|e| e.to_string())?;
     }
 
     // 7. The game's images, upscaled (revs-run from the same release).
@@ -137,8 +157,13 @@ fn run(args: &[String], files: &[PathBuf]) -> Result<(), String> {
     if !marker.is_file() {
         return Err(format!("{} wasn't written", marker.display()));
     }
+    // Setup is finished without Real-ESRGAN too, but the player should know.
+    if let Some(why) = std::fs::read_to_string(&marker).ok().as_deref().and_then(no_ai) {
+        say(&format!("note: the images weren't upscaled with AI: {why}. The port enlarges them itself while you play."));
+        say(&format!("To try again, delete {} and run setup again.", find::shown(&marker)));
+    }
     progress(1.0, "Done");
-    say(&format!("set up: {}", dll.display()));
+    say(&format!("set up: {}", find::shown(&dll)));
     if by_hand {
         let default = std::fs::canonicalize(exe_dir.join("game")).is_ok_and(|g| g == out);
         let folder = if default { String::new() } else { format!(" \"{}\"", find::shown(&out)) };
@@ -149,17 +174,11 @@ fn run(args: &[String], files: &[PathBuf]) -> Result<(), String> {
 
 /// Steps 1-6: the player's copy, the libraries, mapping, recompiling,
 /// compiling and linking `dll`. `ipa`: the file to copy to game.ipa; None: the
-/// copy already there (checked by find.rs).
-fn build(args: &[String], ipa: Option<&Path>, exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), String> {
+/// copy already there. Both are checked before (find.rs, `check_copy`).
+fn build(args: &[String], ipa: Option<&Path>, cc: &Path, exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), String> {
     // 1. The player's copy.
-    progress(0.0, "Checking your copy of the game");
     let kept = out.join("game.ipa");
     if let Some(ipa) = ipa {
-        if !ipa.is_file() {
-            return Err(format!("{} not found", ipa.display()));
-        }
-        // Before copying anything: the port only works with one game version.
-        revs_analyze::ipa::check_game(ipa).map_err(|e| format!("{}: {e}", ipa.display()))?;
         if std::fs::canonicalize(ipa).ok() != std::fs::canonicalize(&kept).ok() {
             // Through another name: a copy that stops halfway (full disk,
             // window closed) never looks like a game.ipa.
@@ -175,12 +194,7 @@ fn build(args: &[String], ipa: Option<&Path>, exe_dir: &Path, out: &Path, dll: &
     }
 
     // 2. touchHLE's libraries, copied next to it so the folder stands on its own.
-    let dylibs = out.join("dylibs");
-    std::fs::create_dir_all(&dylibs).map_err(|e| e.to_string())?;
-    for (file, _, _) in LIBS {
-        let from = exe_dir.join("dylibs").join(file);
-        std::fs::copy(&from, dylibs.join(file)).map_err(|e| format!("{}: {e} (is the release complete?)", from.display()))?;
-    }
+    copy_libs(exe_dir, out, false)?;
 
     // 3. Map and recompile (revs-analyze, from the same release).
     let analyze = exe_dir.join(if cfg!(windows) { "revs-analyze.exe" } else { "revs-analyze" });
@@ -211,7 +225,6 @@ fn build(args: &[String], ipa: Option<&Path>, exe_dir: &Path, out: &Path, dll: &
     files.sort();
     let runtime = exe_dir.join("runtime");
     files.push(runtime.join("rc_runtime.c"));
-    let cc = compiler(args, exe_dir)?;
     let obj = out.join("obj");
     let _ = std::fs::remove_dir_all(&obj);
     std::fs::create_dir_all(&obj).map_err(|e| e.to_string())?;
@@ -233,7 +246,7 @@ fn build(args: &[String], ipa: Option<&Path>, exe_dir: &Path, out: &Path, dll: &
                 }
                 let src = &files[i];
                 let o = obj.join(format!("{i:03}.o"));
-                let mut cmd = Command::new(&cc);
+                let mut cmd = Command::new(cc);
                 cmd.args(cflags()).arg("-I").arg(&runtime).arg("-c").arg(src).arg("-o").arg(&o);
                 if let Err(e) = run_cmd(cmd, out) {
                     *failed.lock().unwrap() = Some(format!("{}: {e}", src.display()));
@@ -251,7 +264,7 @@ fn build(args: &[String], ipa: Option<&Path>, exe_dir: &Path, out: &Path, dll: &
     // 5. Link.
     progress(0.81, "Linking");
     let tmp = out.join(format!("{DLL}.tmp"));
-    let mut cmd = Command::new(&cc);
+    let mut cmd = Command::new(cc);
     cmd.args(ldflags()).arg("-o").arg(&tmp);
     for i in 0..files.len() {
         cmd.arg(obj.join(format!("{i:03}.o")));
@@ -265,6 +278,41 @@ fn build(args: &[String], ipa: Option<&Path>, exe_dir: &Path, out: &Path, dll: &
     }
     let _ = std::fs::remove_dir_all(&obj);
     Ok(())
+}
+
+/// The port only works with one game version: Ok if `ipa` is it.
+fn check_copy(ipa: &Path) -> Result<(), String> {
+    if !ipa.is_file() {
+        return Err(format!("{} not found", ipa.display()));
+    }
+    revs_analyze::ipa::check_game(ipa).map_err(|e| {
+        // RecompLauncher marks the copy wrong with this reason and asks again.
+        say(&format!("wrong-input ipa {}", capitalised(&e.replace('\n', " "))));
+        format!("{}: {e}", ipa.display())
+    })
+}
+
+/// The release's libraries into <out>/dylibs; `missing`: only those not there.
+fn copy_libs(exe_dir: &Path, out: &Path, missing: bool) -> Result<(), String> {
+    let dylibs = out.join("dylibs");
+    std::fs::create_dir_all(&dylibs).map_err(|e| e.to_string())?;
+    for (file, _, _) in LIBS {
+        let (from, to) = (exe_dir.join("dylibs").join(file), dylibs.join(file));
+        if !(missing && to.is_file()) {
+            std::fs::copy(&from, &to).map_err(|e| format!("{}: {e} (is the release complete?)", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// Why Real-ESRGAN wasn't used, from upscaled.txt (revs-run's esrgan.rs).
+fn no_ai(marker: &str) -> Option<&str> {
+    marker.lines().find_map(|l| l.strip_prefix("real-esrgan: off: "))
 }
 
 /// The same file (by size and contents), e.g. the launcher passing the copy kept in --out.
@@ -337,7 +385,21 @@ fn compiler(args: &[String], exe_dir: &Path) -> Result<PathBuf, String> {
         let c = exe_dir.join("clang/bin/clang.exe");
         return if c.is_file() { Ok(c) } else { Err(format!("{} not found (is the release complete?)", c.display())) };
     }
-    Ok(PathBuf::from(std::env::var("CC").unwrap_or_else(|_| "cc".into())))
+    let c = PathBuf::from(std::env::var("CC").unwrap_or_else(|_| "cc".into()));
+    match Command::new(&c).arg("--version").output() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(no_compiler(&c)),
+        _ => Ok(c),
+    }
+}
+
+/// Said before any work: without it setup stopped minutes later, at the first file.
+fn no_compiler(c: &Path) -> String {
+    let how = if cfg!(target_os = "macos") {
+        "Open Terminal and run \"xcode-select --install\" (Apple's Command Line Tools), then set the game up again."
+    } else {
+        "On a Steam Deck use the AppImage, which has its own. Elsewhere install gcc or clang, then set the game up again."
+    };
+    format!("a C compiler is needed and \"{}\" wasn't found.\n{how}", c.display())
 }
 
 /// Runs revs-analyze in `dir`, its output into the log.
@@ -380,4 +442,21 @@ fn relative_images(out: &Path) -> Result<(), String> {
         }
     }
     std::fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_when_the_ai_was_not_used() {
+        let off = "# Made by revs-run\nupscaled 0, failed 1\nreal-esrgan: off: Real-ESRGAN could not run (x)\n";
+        assert_eq!(no_ai(off), Some("Real-ESRGAN could not run (x)"));
+        assert_eq!(no_ai("# Made by revs-run\nupscaled 246, failed 0\n"), None);
+    }
+
+    #[test]
+    fn a_missing_compiler_is_named() {
+        assert!(no_compiler(Path::new("cc")).starts_with("a C compiler is needed and \"cc\""));
+    }
 }

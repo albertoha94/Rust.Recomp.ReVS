@@ -1,0 +1,33 @@
+Resident Evil: The Mercenaries VS. (Rust.Recomp.ReVS) for macOS (Apple Silicon)
+===============================================================================
+
+No game files are included. The first time you open the app it asks for
+your own copy of the iOS game (Resident_Evil_Mercenaries_VS._1.10.10_ios_4.2.ipa,
+version 1.10.10, unedited), recompiles it on your Mac and upscales its images.
+That takes several minutes; the game starts by itself when it is done. From
+then on the app starts the game straight away.
+
+1. Drag "RE Mercenaries VS" into Applications.
+
+2. Setup needs Apple's Command Line Tools (the C compiler). If you don't
+   have them, open Terminal and run:
+
+       xcode-select --install
+
+3. The app isn't signed by an Apple developer account, so macOS blocks it
+   the first time. Open it once, click Done, then go to System Settings >
+   Privacy & Security, scroll down and click "Open Anyway" next to
+   "RE Mercenaries VS", and confirm. (On macOS 14 and older you can also
+   right-click the app, choose Open, then Open again.)
+
+Your game, its upscaled images and the setup log (prepare.log) are kept in
+~/Library/Application Support/Rust.Recomp.ReVS/game, your saves in
+~/Library/Application Support/Rust.Recomp.ReVS/home. To start over with
+another copy, delete the game folder there and keep home (your saves).
+
+Options can be passed from Terminal:
+
+    "/Applications/RE Mercenaries VS.app/Contents/MacOS/revs-launcher" --windowed --scale=2
+
+See README.md (in the app: Contents/Resources/revs) for controls and all options.
+Licences: LICENSE and THIRD-PARTY.txt in the same folder.

@@ -46,13 +46,25 @@ A release must never hold game code, so the runner is split in two:
   SHA-256) into `realesrgan/` with their licences (`realesrgan/LICENSE.txt`). It makes
   `Rust.Recomp.ReVS-v<version>-windows-x64.zip` and refuses a developer `revs-run` or anything made from a game.
   `tools/release/recomplauncher.json` is the launcher manifest (`@VERSION@` filled in).
-- `.github/workflows/release.yml` does all of it on a `v*` tag and makes a GitHub pre-release.
+- **macOS and Linux (Steam Deck) packages** (after Rust.Recomp.RE4's): `tools/release/package-unix.sh <version>`, run on
+  the machine the package is for. Linux: an AppImage with Zig 0.17.1 inside (SteamOS has no C compiler; `zig cc` is
+  given to revs-prepare as `--cc`), the static type2 runtime (no FUSE 2 needed); in a distrobox without `file` it stops
+  after laying the files out, and `--appimage` on the host finishes it. macOS: a `.dmg` and a zip for RecompLauncher
+  with an ad-hoc signed app; the player's Command Line Tools compile the game. Third-party parts go to
+  `build/release-deps` at fixed versions, checked by SHA-256. `tools/release/unix/launcher.sh` is the app's program /
+  the AppImage's `AppRun`: it asks for the `.ipa` (zenity, kdialog or osascript), shows setup's progress in a window
+  and any error in a dialog, then starts `revs-run`. Data: `~/.local/share/Rust.Recomp.ReVS` or
+  `~/Library/Application Support/Rust.Recomp.ReVS` (`game/`, `home/`). Setup runs again when `rc_game.version` isn't
+  what `revs-prepare --build-id` printed when the package was made. With RecompLauncher's arguments it only passes
+  them on. Tests: `REVS_DATA`, `REVS_IPA`, `REVS_HIDDEN=1` (no dialogs), see the script. Zig is copied out of the
+  AppImage first: started from the mount, its own path can turn into "zig (deleted)" and a compile fails.
+- `.github/workflows/release.yml` makes the Windows zip and a GitHub pre-release on a `v*` tag (not the other packages: upload those by hand).
 - **The icon** (revs-analyze `icon.rs`): the game's is the .ipa's `iTunesArtwork` (a 512 x 512 JPEG at the top of
   the .ipa; the app's own `resVS_L.png` is 114 px). Every build sets it as the window's icon at start (window.rs
   `set_icon`, 64 px, from the player's .ipa: no game file is kept). A developer build also embeds it in the exe
   (build.rs `exe_icon`: the .ipa `build/image.json` names, an RT_GROUP_ICON of 16-256 px in a `.res` the MSVC
-  linker takes). The release (`--features dll`) is built without it: its exe keeps the default icon. The zip has
-  no AppImage or .dmg, so nothing else carries an icon. `jpeg-decoder` (no default features) decodes it; it is in
+  linker takes). The release (`--features dll`) is built without it: its exe keeps the default icon. The AppImage
+  has the port's own drawing (`unix/icon.svg`), the macOS app none. `jpeg-decoder` (no default features) decodes it; it is in
   the release's runner too, for the window icon.
 
 Checked by hand (2026-11-22): the zip unpacked into a new folder, setup with only Windows' own folders on PATH

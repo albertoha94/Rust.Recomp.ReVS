@@ -12,14 +12,14 @@
     }
   ],
   "prepare": {
-    "program": ["revs-prepare.exe"],
+    "program": ["revs-prepare.exe", "RE Mercenaries VS.app", "Rust.Recomp.ReVS-v@VERSION@-linux-x86_64.AppImage"],
     "args": ["--ipa={input:ipa}", "--out={install}/game"],
     "label": "Recompiling the game from your copy and upscaling its images (a few minutes)",
-    "done": ["{install}/game/rc_game.dll", "{install}/game/game.ipa", "{install}/game/textures/upscaled.txt"],
+    "done": ["{install}/game/rc_game.version", "{install}/game/game.ipa", "{install}/game/textures/upscaled.txt"],
     "keeps_copy": true
   },
   "start": {
-    "program": ["revs-run.exe"],
+    "program": ["revs-run.exe", "RE Mercenaries VS.app", "Rust.Recomp.ReVS-v@VERSION@-linux-x86_64.AppImage"],
     "args": ["{install}/game", "--home={data}/home"]
   },
   "settings": [
@@ -78,6 +78,8 @@
     "1": "The game's files are missing or were made for another version: run its setup again."
   },
   "system": {
-    "windows": { "version": "10", "graphics": { "opengl": "2.1" } }
+    "windows": { "version": "10", "graphics": { "opengl": "2.1" } },
+    "linux": { "glibc": "2.39", "graphics": { "opengl": "2.1" } },
+    "macos": { "version": "11", "graphics": { "opengl": "2.1" } }
   }
 }

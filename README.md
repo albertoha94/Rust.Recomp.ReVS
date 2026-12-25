@@ -93,10 +93,12 @@ v0.3.2 the port only creates sessions ("Join Session" is gone with the game's Lo
 
 ### With RecompLauncher, or from a release
 
-Releases are Windows zips with **no game files in them**. A setup step recompiles the game on your PC from your own
+Releases hold **no game files**: a zip for Windows, an `.AppImage` for the Steam Deck (and other 64-bit PCs with
+Linux) and an app for Macs with Apple Silicon. A setup step recompiles the game on your computer from your own
 `Resident_Evil_Mercenaries_VS._1.10.10_ios_4.2.ipa` (unedited, from your own purchase), then upscales its images
-4x with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). It takes a few minutes and needs nothing else
-installed: the zip brings a small C compiler (clang from llvm-mingw) and Real-ESRGAN. Upscaling uses your graphics
+4x with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). It takes several minutes and needs nothing else
+installed on Windows and the Steam Deck: the download brings a C compiler (clang from llvm-mingw, or Zig) and
+Real-ESRGAN. On a Mac it needs Apple's Command Line Tools. Upscaling uses your graphics
 card through Vulkan; without it, setup still finishes and the port enlarges the 2D images itself.
 
 Only version **1.10.10** works for now. Setup checks the game's code first and says so if your copy is another
@@ -104,7 +106,13 @@ version (such as 1.10.20) or isn't the unedited game.
 
 - **RecompLauncher:** install the game, pick your `.ipa` when it asks, let setup finish, then Play. Saves go in the
   launcher's data folder.
-- **By hand:**
+- **Steam Deck / Linux, by hand:** download the `.AppImage` in Desktop Mode, right-click it > Properties > Permissions
+  and allow it to run as a program, then double-click it. The first time it asks for your `.ipa`, shows how far setup
+  is, and starts the game when it is done; after that it goes straight to the game. For Gaming Mode, add it to Steam
+  (right-click > Add to Steam). The game's files and your saves are in `~/.local/share/Rust.Recomp.ReVS`, so a new
+  version just takes the old file's place: it sets itself up again from the copy it kept.
+- **macOS, by hand:** open the `.dmg` and see "Read me first.txt" in it.
+- **Windows, by hand:**
   1. Unzip the whole release into a folder of its own.
   2. Put your `.ipa` in that folder, next to `revs-prepare.exe` (or in a folder called `game` there). Any name will do,
      as long as it ends in `.ipa`.
