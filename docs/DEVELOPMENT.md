@@ -1402,6 +1402,13 @@ it the value between two arrow buttons. Spec `out/plans/selectors.md`, mocks `ou
   `PortAimKnife`). A step sends the game's button its own events (`LYT_CmpProduct::postEvent` 0x33838: 0 down, 1 up on it), so
   the game changes, saves and sounds. The arrow at an end is grey (picture colour +0xac = 0x6b6b6bff) and sends nothing. A button's
   pictures are at +0x90 (`Wait`) and +0x94 (`Press`). The game writes the save on the page's OK, as before.
+- **Sliders and switches** (`setpages.rs`, 2026-12-24): Sound (`SldBGM`, `SldSE`: 0 to 10), Auto-aim, Auto Help and Profile
+  Display (`Swt`), Other Settings' "Inverted Controls" (`SwtFlip`). The game has them for a finger only; now lyt.rs lists them
+  (`Kind::Level`, `Kind::Switch`), so they take the box: left / right, Q / E, LB / RB and the wheel change them, Enter / A is one
+  step up or flips the switch. A slider is set with `SetVal` (0x44aa4) and sent a drag's events (0, 2 or 3, 1); a switch gets a tap
+  through its own `doMsgProc` (0x44728). Left / right move the knob; the word it leaves free is the choice. Up / down visit every row (`next_row`). Icon Transparency and
+  Shake Sensitivity never take the box: the port keeps both at 0. They must not go through `clear_bar`: +0xb4 and +0xc8 are not
+  touch areas there. A slider's +0xb0 (its finger) isn't set until the first touch: never test it.
 - **Checked** (hidden runs, Windows): keyboard, mouse and scripted controller on every selector; one sound per change; both ends;
   Team; colours others wear; a computer player; Coin Shoot; split-screen 2 to 4; all five languages with the three stage names;
   1280x800; the page from OK to the match. Not checked: a real controller, a real mouse, Mac, Deck.

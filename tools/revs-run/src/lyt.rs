@@ -426,6 +426,9 @@ pub enum Kind {
     Button,
     Action,
     Slider,
+    /// A slider and a two-way switch of a settings page (setpages.rs).
+    Level,
+    Switch,
 }
 
 #[derive(Clone, Debug)]
@@ -498,8 +501,14 @@ struct Lists {
 static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
 
 /// Each button class's own `doMsgProc` (vtable slot 12 of every LYT part).
-const MARKS: [(u32, Kind); 4] =
-    [(0x42b4c, Kind::Button), (0x59f64, Kind::Button), (0x470bc, Kind::Action), (0x45f14, Kind::Slider)];
+const MARKS: [(u32, Kind); 6] = [
+    (0x42b4c, Kind::Button),
+    (0x59f64, Kind::Button),
+    (0x470bc, Kind::Action),
+    (0x45f14, Kind::Slider),
+    (0x44b9c, Kind::Level),
+    (0x44728, Kind::Switch),
+];
 const MSGPROC_SLOT: u32 = 12;
 
 pub(crate) fn name_of(h: &Host, o: u32) -> String {
@@ -599,12 +608,19 @@ fn walk(h: &Host, l: &mut Lists, o: u32, root: &str, depth: u32, alpha: f32) {
             // Backtrack: the button stays, its pictures are not drawn.
             hide_pics(h, o);
         }
-        if name != "BtnBack" {
+        if matches!(kind, Kind::Level | Kind::Switch) {
+            // (No touch areas of their own to move: not `clear_bar`.)
+            crate::setpages::seen(h, o, &name);
+            if !crate::setpages::is_value(&name) {
+                return;
+            }
+        } else if name != "BtnBack" {
             clear_bar(h, o);
         }
         let enabled = h.rd8(o + 0x50) != 0;
         let pics = pics_of(h, o);
-        l.current.push(Btn { name, root: root.to_string(), kind, enabled, rect: rect_of(h, o), pics });
+        let rect = if matches!(kind, Kind::Level | Kind::Switch) { crate::setpages::rect(h, o) } else { rect_of(h, o) };
+        l.current.push(Btn { name, root: root.to_string(), kind, enabled, rect, pics });
         // A button's children are its own pictures and texts.
         return;
     }

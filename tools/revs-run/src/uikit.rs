@@ -275,6 +275,7 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
         crate::input::pump(h, c, events);
         crate::font::pump(h, c);
         crate::ctlpage::pump(h, c);
+        crate::setpages::pump(h, c);
         crate::howto::pump(h);
         crate::matchscr::pump(h, c);
         crate::gamekit::pump(h, c);

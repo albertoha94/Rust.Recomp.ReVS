@@ -1120,12 +1120,17 @@ fn hold(h: &mut Host, c: &mut Cpu, id: usize, down: bool, at: (f32, f32)) {
 
 /// The button is a selector: a value to step through (selector.rs).
 fn is_selector(name: &str) -> bool {
-    crate::matchscr::is_value(name) || colorui::is_bar(name) || crate::ctlpage::is_value(name)
+    crate::matchscr::is_value(name) || colorui::is_bar(name) || alone_on_line(name)
+}
+
+/// A value alone on its line: left / right change it too.
+fn alone_on_line(name: &str) -> bool {
+    crate::ctlpage::is_value(name) || crate::setpages::is_value(name)
 }
 
 /// The selector at `at` that can be changed now.
 fn selector_at(at: (f32, f32)) -> Option<&'static str> {
-    crate::matchscr::value_at(at).or_else(|| colorui::value_at(at)).or_else(|| crate::ctlpage::value_at(at))
+    crate::matchscr::value_at(at).or_else(|| colorui::value_at(at)).or_else(|| crate::ctlpage::value_at(at)).or_else(|| crate::setpages::value_at(at))
 }
 
 /// Steps it; `held`: not the first step of a held button (only values in order
@@ -1133,6 +1138,8 @@ fn selector_at(at: (f32, f32)) -> Option<&'static str> {
 fn step_value(name: &str, d: i32, held: bool) {
     if crate::ctlpage::is_value(name) {
         crate::ctlpage::step(name, d);
+    } else if crate::setpages::is_value(name) {
+        crate::setpages::step(name, d);
     } else if colorui::is_bar(name) {
         if !held {
             colorui::step_bar(name, d);
@@ -1146,6 +1153,8 @@ fn step_value(name: &str, d: i32, held: bool) {
 fn game_button(name: &str) -> &str {
     if crate::ctlpage::is_value(name) {
         "Inc"
+    } else if crate::setpages::is_value(name) {
+        name
     } else if colorui::is_bar(name) || name == crate::results::PAGE {
         "BtnOK"
     } else if crate::howto::is_topic(name) {
@@ -1705,13 +1714,15 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                         }
                         cur
                     }
-                } else if crate::ctlpage::is_value(&from.name) && nav.1 == 0 {
+                } else if alone_on_line(&from.name) && nav.1 == 0 {
                     // Alone on its line: left / right change it.
                     if nav != s.nav {
                         selector::light(&from.name, nav.0, By::Key);
                     }
-                    crate::ctlpage::step(&from.name, nav.0);
+                    step_value(&from.name, nav.0, nav == s.nav);
                     cur
+                } else if let Some(to) = (nav.0 == 0).then(|| crate::setpages::next_row(&list, from, nav.1 > 0)).flatten() {
+                    Some(to)
                 } else if crate::matchscr::up() {
                     crate::matchscr::step(&list, from, nav)
                 } else if crate::results::shown() {
@@ -1818,6 +1829,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             match &focused {
                 Some(_) if howto => crate::howto::turn(1, By::Wheel),
                 Some(b) if b.kind == Kind::Slider => slide(h, b),
+                Some(b) if crate::setpages::is_value(&b.name) => crate::setpages::step(&b.name, 0),
                 Some(b) => {
                     if b.name == "BtnHelp" {
                         s.help_pressed_at = now;

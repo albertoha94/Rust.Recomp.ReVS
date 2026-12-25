@@ -69,6 +69,7 @@ mod records;
 mod results;
 mod rows8;
 mod selector;
+mod setpages;
 mod melee8;
 mod msg8;
 mod stack;
