@@ -875,6 +875,9 @@ Version 0.2.2 fixes (2026-11-27):
   the port draws the halves again (`textures.rs` `letters_for`). The halves are known by a hash of their rows with
   letters only (494 and 456): the rows below differ at each load. A file for `1bf4a893a5c6de2e` / `0322a99c508b1037`
   in `load/` still wins, and `--upscale=off` shows the game's own.
+  Letters the font lacks and the port's words need (the names of colours, 2026-12-25: 黄黃棕橙灰紫青黑粉) are in
+  `assets/chinese_extra.dat` (`tools/make-chinese-extra.py`, Noto Sans JP) and go in the sheet's empty row 50 (the
+  game's last is 49; the row has room for 28); without the port's sheet those names stay in English (`colorui.rs` `colour_name`).
 
 Version 0.3.2, Rocket Launcher fix (2026-11-29):
 - Rocket Launcher aim: firing (left mouse / RT) and lowering (right mouse / LT) did nothing once it was aimed. The

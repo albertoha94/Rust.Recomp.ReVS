@@ -353,7 +353,8 @@ The port's messages are in English for now.
   (https://openfontlicense.org). The fonts themselves are not included.
 - `tools/revs-run/assets/chinese_letters.dat` (sharp letters for the game's Chinese font): pictures of the letters,
   drawn with Noto Sans CJK Regular 1.005 (© 2014-2016 Adobe) and Noto Serif (Copyright 2015 Google Inc.), SIL Open Font License
-  1.1 as well; the fonts themselves are not included (`tools/make-chinese-letters.py`).
+  1.1 as well; the fonts themselves are not included (`tools/make-chinese-letters.py`). `chinese_extra.dat` beside it
+  (letters that font lacks) is drawn with Noto Sans JP Regular, same licence (`tools/make-chinese-extra.py`).
 - Built at compile time, not stored here: SDL2 (zlib licence) through touchHLE's rust-sdl2 fork (MIT), symphonia
   (MPL-2.0) and the other crates in `Cargo.lock` under their own licences.
 - Resident Evil: The Mercenaries VS. and everything in it belong to Capcom. This repository holds none of it, and it

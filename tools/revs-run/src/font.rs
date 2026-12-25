@@ -128,6 +128,12 @@ fn read(h: &Host, f: u32) -> Font {
         }
         g += 8;
     }
+    if ih > 512 {
+        // (As wide as the game's own, and as far in the cell.)
+        for (c, x, y) in crate::zhfont::extra_cells() {
+            glyphs.entry(c).or_insert(Glyph { x: x as f32 + 2.0, y: y as f32, w: 13.0 });
+        }
+    }
     Font { glyphs, cell_h: ch, tex_w: iw.next_power_of_two() as f32, tex_h: ih.next_power_of_two().min(512) as f32, chinese: ih > 512 }
 }
 

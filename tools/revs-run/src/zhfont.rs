@@ -11,6 +11,11 @@
 //! Both Chinese languages use this font; a letter that is written differently
 //! in the two (過, 需) gets the form of the language in use.
 //!
+//! The port's words need a few letters the game's font lacks (the names of
+//! colours: `EXTRA`). They go in the empty row below its last letters, and
+//! font.rs adds them to its table; `extra_drawn` tells whether they are there
+//! (not with the game's own sheet, --upscale=off, or a player's file for it).
+//!
 //! The sheet comes in two halves (font.rs). `half` knows them by their
 //! letters: below the last row the game sends whatever was in memory, so the
 //! whole upload is not the same twice.
@@ -19,9 +24,16 @@ use crate::font::Font;
 use crate::textures::{auto_upscale, hash, Kind};
 use std::collections::HashMap;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::OnceLock;
 
 const LETTERS: &[u8] = include_bytes!("../assets/chinese_letters.dat");
+/// The letters of `extra` (tools/make-chinese-extra.py).
+const EXTRA: &[u8] = include_bytes!("../assets/chinese_extra.dat");
+/// The font's row they go in: the game's last is 49.
+const EXTRA_ROW: usize = 50;
+/// They are on the sheet in use.
+static EXTRA_DRAWN: AtomicBool = AtomicBool::new(false);
 /// A cell of the game's font, in its texels.
 const CELL: (usize, usize) = (18, 19);
 /// The port's letters are this much bigger.
@@ -42,19 +54,50 @@ struct Letters {
     data: Vec<u8>,
 }
 
+fn load(file: &[u8]) -> Letters {
+    let mut data = Vec::new();
+    flate2::read::ZlibDecoder::new(file).read_to_end(&mut data).expect("Chinese letters");
+    let u16_at = |o: usize| u16::from_le_bytes([data[o], data[o + 1]]);
+    assert_eq!(&data[..4], b"ZHL1");
+    let (n, t) = (u16_at(4) as usize, u16_at(6) as usize);
+    let one = CELL.0 * K * CELL.1 * K / 2;
+    let at = |i: usize| (char::from_u32(u16_at(8 + 2 * i) as u32).unwrap_or('?'), 8 + 2 * (n + t) + one * i);
+    let (common, traditional) = ((0..n).map(at).collect(), (n..n + t).map(at).collect());
+    Letters { common, traditional, data }
+}
+
 fn letters() -> &'static Letters {
     static L: OnceLock<Letters> = OnceLock::new();
-    L.get_or_init(|| {
-        let mut data = Vec::new();
-        flate2::read::ZlibDecoder::new(LETTERS).read_to_end(&mut data).expect("chinese_letters.dat");
-        let u16_at = |o: usize| u16::from_le_bytes([data[o], data[o + 1]]);
-        assert_eq!(&data[..4], b"ZHL1");
-        let (n, t) = (u16_at(4) as usize, u16_at(6) as usize);
-        let one = CELL.0 * K * CELL.1 * K / 2;
-        let at = |i: usize| (char::from_u32(u16_at(8 + 2 * i) as u32).unwrap_or('?'), 8 + 2 * (n + t) + one * i);
-        let (common, traditional) = ((0..n).map(at).collect(), (n..n + t).map(at).collect());
-        Letters { common, traditional, data }
-    })
+    L.get_or_init(|| load(LETTERS))
+}
+
+fn extra() -> &'static Letters {
+    static L: OnceLock<Letters> = OnceLock::new();
+    L.get_or_init(|| load(EXTRA))
+}
+
+/// The letters the port adds to the font: each one and the corner of its cell
+/// (texels of the font's image), in the order of their codes.
+pub fn extra_cells() -> Vec<(char, usize, usize)> {
+    let mut cs: Vec<char> = extra().common.keys().copied().collect();
+    cs.sort_unstable();
+    cs.into_iter().enumerate().map(|(i, c)| (c, i * CELL.0, EXTRA_ROW * CELL.1)).collect()
+}
+
+/// The sheet in use has them.
+pub fn extra_drawn() -> bool {
+    EXTRA_DRAWN.load(Relaxed)
+}
+
+/// A letter's picture (at `o` in `l`) into the cell at (`x0`, `y0`) of a half.
+fn put(out: &mut [u8], l: &Letters, o: usize, x0: usize, y0: usize) {
+    let (w, h) = (CELL.0 * K, CELL.1 * K);
+    for y in 0..h {
+        for x in 0..w {
+            let b = l.data[o + (y * w + x) / 2];
+            out[4 * ((y0 * K + y) * SIDE * K + x0 * K + x) + 3] = 17 * if x % 2 == 0 { b & 15 } else { b >> 4 };
+        }
+    }
 }
 
 /// Which half of the Chinese font an upload is.
@@ -82,12 +125,7 @@ pub fn draw(k: usize, font: &Font, traditional: bool, px: &[u8]) -> (u32, u32, V
         let at = |x: usize, y: usize| 4 * ((y0 * K + y) * side + x0 * K + x) + 3;
         let own = if traditional { l.traditional.get(&c) } else { None };
         if let Some(&o) = own.or_else(|| l.common.get(&c)) {
-            for y in 0..h {
-                for x in 0..w {
-                    let b = l.data[o + (y * w + x) / 2];
-                    out[at(x, y)] = 17 * if x % 2 == 0 { b & 15 } else { b >> 4 };
-                }
-            }
+            put(&mut out, l, o, x0, y0);
             continue;
         }
         let cell: Vec<u8> = (0..CELL.1).flat_map(|y| px[4 * ((y0 + y) * SIDE + x0)..][..4 * CELL.0].iter().copied()).collect();
@@ -100,6 +138,12 @@ pub fn draw(k: usize, font: &Font, traditional: bool, px: &[u8]) -> (u32, u32, V
                 out[at(x, y)] = big[4 * (y * w + x) + 3];
             }
         }
+    }
+    if k == 1 {
+        for (c, x, y) in extra_cells() {
+            put(&mut out, extra(), extra().common[&c], x, y - first);
+        }
+        EXTRA_DRAWN.store(true, Relaxed);
     }
     (side as u32, side as u32, out)
 }
@@ -133,14 +177,23 @@ mod tests {
             let (w, h) = (CELL.0 * K, CELL.1 * K);
             (0..w * h).map(|i| p[4 * ((row * h + i / w) * side + col * w + i % w) + 3] as u64).sum::<u64>()
         };
-        let all = |p: &[u8]| p.chunks(4).map(|p| p[3] as u64).sum::<u64>();
+        // (Without the port's added letters, row 50: the second half's 24.)
+        let all = |p: &[u8]| p[..4 * SIDE * K * ROWS[1] * K].chunks(4).map(|p| p[3] as u64).sum::<u64>();
         let (w, h, first) = draw(0, &font, false, &px);
         assert_eq!((w, h), (2048, 2048));
         assert!(ink(&first, 1, 0) > 255 * 1000 && ink(&first, 1, 0) == all(&first));
         let (simplified, traditional) = (draw(1, &font, false, &px).2, draw(1, &font, true, &px).2);
+        assert!((0..extra_cells().len()).all(|c| ink(&simplified, c, 24) > 255 * 400));
         // (Row 27 is the second half's row 1.)
         assert!(ink(&simplified, 3, 1) > 255 * 1000 && ink(&simplified, 3, 1) == all(&simplified));
         assert!(simplified != traditional && ink(&traditional, 3, 1) == all(&traditional));
+    }
+
+    #[test]
+    fn letters_added() {
+        let cells = extra_cells();
+        assert!(cells.len() * CELL.0 <= SIDE && ROWS[0] + SIDE >= (EXTRA_ROW + 1) * CELL.1);
+        assert!(cells.iter().all(|(c, _, y)| !letters().common.contains_key(c) && *y >= ROWS[0] + ROWS[1]));
     }
 
     #[test]

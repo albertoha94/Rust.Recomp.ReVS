@@ -285,12 +285,13 @@ pub mod tests {
     /// 页頁 for "Page": glyphs 0x9875 / 0x9801 in the font with both Chinese languages, 2026-12-20;
     /// 弹彈 in "Reload": 0x5f39 / 0x5f48 in the font, 2026-12-23;
     /// 雷射 for "Laser Sight": 0x96f7, 0x5c04 in the font, 2026-12-24; \u{6fc0} of the other word for laser is not;
+    /// 蓝藍红紅绿綠白 and 色: in the font; 黄黃棕橙灰紫青黑粉: not, the port adds them (zhfont.rs), 2026-12-25;
     /// the last lines, How to Play's (howto.rs) and the controls picture's: all in the font, 2026-12-24.)
     const CHINESE: &str = "。中为交人他位余作你使供停備入关其出分切到加助单取可台各合同名后單回团團在型备复\
         多不失头定家对将將對少己已帮幫开弃待後復恢戏或战戰戲所手才把择按换捨接換擇操改敗断\
         斷无时明是時更最有束棄止正每法消游為無玩用由电画畫的真码确確碼离等类組結線續组结\
         续能脑腦自至舍色行装裝角試說請试说请败返这连退选递這連遊遞選重鈕钮開關队隊離電面\
-        頭類餘，：？上与即参置補要需本地任务務吗嗎页頁弹彈雷射\
+        頭類餘，：？上与即参置補要需本地任务務吗嗎页頁弹彈雷射蓝藍红紅绿綠白黄黃棕橙灰紫青黑粉\
         “”→、一下专两並个之也习了于亡仅仇仍从以伍优会伤伴但低住体佔何來保個倒值偿储傷\
         僅償優儲先內全兩具内再况准减几击则创別别制則前剩力功动励動勵匕区區占原反发受变只\
         向命和响器图圖场坏垂執基報場增壞处外大天奖好如始威子存容專就展左币幣并库应度庫延\

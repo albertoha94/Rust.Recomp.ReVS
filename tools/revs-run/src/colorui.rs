@@ -46,6 +46,31 @@ const ART_W: u32 = 158;
 /// "colour" and of "laser" as the simplified script writes it.)
 const COLOUR_WORD: Word = ["Color", "Couleur", "Color", "换色", "換色"];
 const LASER_WORD: Word = ["Laser Sight", "Laser", "L\u{e1}ser", "雷射", "雷射"];
+/// The colours' names on the screen, the characters' and the laser's; the first
+/// is the name in tools/colors.json, laser.rs and the port's files.
+const COLOUR_NAMES: [Word; 12] = [
+    ["Blue", "Bleu", "Azul", "蓝色", "藍色"],
+    ["Red", "Rouge", "Rojo", "红色", "紅色"],
+    ["Yellow", "Jaune", "Amarillo", "黄色", "黃色"],
+    ["Brown", "Marron", "Marr\u{f3}n", "棕色", "棕色"],
+    ["Orange", "Orange", "Naranja", "橙色", "橙色"],
+    ["Green", "Vert", "Verde", "绿色", "綠色"],
+    ["Gray", "Gris", "Gris", "灰色", "灰色"],
+    ["Purple", "Violet", "Morado", "紫色", "紫色"],
+    ["Teal", "Turquoise", "Turquesa", "青色", "青色"],
+    ["Black", "Noir", "Negro", "黑色", "黑色"],
+    ["Pink", "Rose", "Rosa", "粉色", "粉色"],
+    ["White", "Blanc", "Blanco", "白色", "白色"],
+];
+
+/// A colour's name in the game's language (English if the sheet in use lacks
+/// the letters the port adds: zhfont.rs).
+fn colour_name(name: &str) -> &str {
+    match COLOUR_NAMES.iter().find(|w| w[0] == name) {
+        Some(w) if !crate::lang::chinese() || crate::zhfont::extra_drawn() => pick(w),
+        _ => name,
+    }
+}
 /// The page number's frame, the game's menu green, and its bright edge.
 const TEAL: [f32; 3] = [0.33, 0.78, 0.68];
 const TEAL_HI: [f32; 3] = [0.66, 0.97, 0.88];
@@ -222,14 +247,14 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
         // The character's picture in that colour.
         // SAFETY: called on the game's thread, whose GL context is current.
         unsafe { crate::textures::show_art(Some((ch, colour))) };
-        let name = recolor::names()[colour].clone();
+        let name = colour_name(&recolor::names()[colour]);
         // (Both go round: no ends.)
         let look = |at, id, name, value, icon| selector::ui(&Selector { at, id, name: Some(name), value, icon, left: true, right: true, live: true });
-        ui.extend(look(BAR, BAR_NAME, pick(&COLOUR_WORD), &name, Icon::Ball(recolor::swatch(colour))));
+        ui.extend(look(BAR, BAR_NAME, pick(&COLOUR_WORD), name, Icon::Ball(recolor::swatch(colour))));
         page_number(&mut ui, ch);
         if s.edit.is_none_or(|e| e == recolor::local_player()) {
             let (name, rgb) = crate::laser::COLOURS[crate::laser::choice()];
-            ui.extend(look(LASER_BAR, LASER_BAR_NAME, pick(&LASER_WORD), name, Icon::Laser(rgb)));
+            ui.extend(look(LASER_BAR, LASER_BAR_NAME, pick(&LASER_WORD), colour_name(name), Icon::Laser(rgb)));
             s.laser = true;
         } else {
             s.laser = false;
@@ -247,7 +272,7 @@ pub fn frame(h: &Host, btns: &[Btn], menu: bool) -> Vec<Ui> {
 /// value, icon.
 pub fn sample() -> [(&'static str, String, Icon); 2] {
     let (laser, rgb) = crate::laser::COLOURS[0];
-    [(pick(&COLOUR_WORD), recolor::names()[0].clone(), Icon::Ball(recolor::swatch(0))), (pick(&LASER_WORD), laser.into(), Icon::Laser(rgb))]
+    [(pick(&COLOUR_WORD), colour_name(&recolor::names()[0]).to_string(), Icon::Ball(recolor::swatch(0))), (pick(&LASER_WORD), colour_name(laser).to_string(), Icon::Laser(rgb))]
 }
 
 /// Character select's page number: the character's place (the pages go in
@@ -459,6 +484,10 @@ mod tests {
     #[test]
     fn words() {
         [COLOUR_WORD, LASER_WORD].iter().for_each(crate::lang::tests::check);
+        COLOUR_NAMES.iter().for_each(crate::lang::tests::check);
+        // Every colour there is has one.
+        let all = recolor::names().iter().map(String::as_str).chain(crate::laser::COLOURS.iter().map(|c| c.0));
+        all.for_each(|n| assert!(COLOUR_NAMES.iter().any(|w| w[0] == n), "{n}"));
     }
 
     #[test]
