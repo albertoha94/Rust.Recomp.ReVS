@@ -27,7 +27,7 @@
 use crate::fs::Fs;
 use std::path::Path;
 
-const ARCHIVES: [&str; 5] = ["Acv_3DBase.bin", "Acv_3DChar.bin", "Acv_3DStg01.bin", "Acv_3DStg02.bin", "Acv_3DStg03.bin"];
+pub(crate) const ARCHIVES: [&str; 5] = ["Acv_3DBase.bin", "Acv_3DChar.bin", "Acv_3DStg01.bin", "Acv_3DStg02.bin", "Acv_3DStg03.bin"];
 
 const PVRTC_4: u32 = 0x8c02;
 const PVRTC_2: u32 = 0x8c03;
@@ -39,7 +39,7 @@ const RGB: u32 = 0x1907;
 
 /// `Acv_*.bin`: u32 count, names offset, data offset, then count x (name
 /// start, length) and count x (data start, size).
-fn acv_entries(d: &[u8]) -> Vec<(String, &[u8])> {
+pub(crate) fn acv_entries(d: &[u8]) -> Vec<(String, &[u8])> {
     let u = |o: usize| d.get(o..o + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
     let (n, names, data) = (u(0), u(4), u(8));
     (0..n)
@@ -50,6 +50,36 @@ fn acv_entries(d: &[u8]) -> Vec<(String, &[u8])> {
             Some((name, d.get(data + o..data + o + sz)?))
         })
         .collect()
+}
+
+/// The same archive with some entries' contents swapped (name -> new
+/// contents). Entries are packed back to back in table order with no
+/// padding, like the game's own files; names and order stay as they were.
+pub(crate) fn acv_replace(d: &[u8], new: &std::collections::HashMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
+    let entries = acv_entries(d);
+    let u = |o: usize| d.get(o..o + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let (n, data) = (u(0), u(8));
+    if entries.len() != n {
+        return Err("archive table points past the end".into());
+    }
+    let mut out = d.get(..data).ok_or("short archive")?.to_vec();
+    let mut at = 0usize;
+    for (i, (name, old)) in entries.iter().enumerate() {
+        let body: &[u8] = new.get(name).map_or(old, |v| v);
+        let t = 12 + 8 * n + 8 * i;
+        out[t..t + 4].copy_from_slice(&(at as u32).to_le_bytes());
+        out[t + 4..t + 8].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(body);
+        at += body.len();
+    }
+    // Read it back: every entry is the old one or its replacement.
+    let back = acv_entries(&out);
+    let same = back.len() == n
+        && back.iter().zip(&entries).all(|((bn, bd), (on, od))| bn == on && *bd == new.get(on).map_or(*od, |v| v.as_slice()));
+    if !same {
+        return Err("rebuilt archive doesn't read back".into());
+    }
+    Ok(out)
 }
 
 fn mcts_entries(b: &[u8]) -> Vec<&[u8]> {
@@ -80,6 +110,11 @@ fn mct(e: &[u8], flat: bool) -> Option<(u32, u32, u32, &[u8])> {
         _ => return None,
     };
     Some((fmt, w, h, data))
+}
+
+/// The keys (texture hashes) of a 3D `.mcts` file's textures.
+pub fn keys(file: &[u8]) -> Vec<u64> {
+    mcts_entries(file).into_iter().filter_map(|e| mct(e, false)).map(|(f, w, h, d)| crate::textures::hash(f, w, h, d)).collect()
 }
 
 /// One 2D image of `Acv_Tex.bin` (`d`) by its file name.

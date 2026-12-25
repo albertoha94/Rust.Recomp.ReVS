@@ -23,6 +23,7 @@
 
 mod audio;
 mod autonav;
+mod character;
 mod colorui;
 mod ctlpage;
 mod controls;
@@ -45,6 +46,7 @@ mod laser;
 mod input;
 mod lyt;
 mod mcts;
+mod model;
 mod recolor;
 mod split;
 mod texload;
@@ -495,7 +497,7 @@ fn main() {
         autonav::enable_if_off(autonav::Mode::Assist);
     }
     // Options the split-screen children get too.
-    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=") || *a == "--slow-join" || *a == "--mute").cloned().collect();
+    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=") || *a == "--mods=off" || *a == "--slow-join" || *a == "--mute").cloned().collect();
     // --child=N --split-frame=NAME:WxH: started by player 1's --split, as
     // player N (split.rs; not for use by hand).
     let child: Option<u32> = args.iter().find_map(|a| a.strip_prefix("--child=")?.parse().ok());
@@ -608,6 +610,15 @@ fn main() {
     args.retain(|a| a != "--prepare-textures");
     let realesrgan = args.iter().find_map(|a| a.strip_prefix("--realesrgan=")).map(str::to_string);
     args.retain(|a| !a.starts_with("--realesrgan="));
+    // --import-character=FROM:TO --from=OTHER.ipa: write a character of
+    // another game's .ipa (the user's own) into <build>/mods in place of one of
+    // this game's, then quit (character.rs). --mods=off: play without the
+    // files there.
+    let import_character = args.iter().find_map(|a| a.strip_prefix("--import-character=")).map(str::to_string);
+    let import_ipa = args.iter().find_map(|a| a.strip_prefix("--from=")).map(PathBuf::from);
+    args.retain(|a| !a.starts_with("--import-character=") && !a.starts_with("--from="));
+    let mods = !args.iter().any(|a| a == "--mods=off");
+    args.retain(|a| a != "--mods=off");
     // --upscale=off: no built-in enlargement of the 2D images (files in
     // textures/load are still used).
     let upscale = !args.iter().any(|a| a == "--upscale=off");
@@ -741,6 +752,17 @@ fn main() {
         let n = mcts::extract(&mut h.fs, &out);
         println!("textures: saved {n} textures to {} (list: index.txt)", out.display());
         return;
+    }
+    if let Some(arg) = import_character {
+        let done = import_ipa.ok_or("--import-character needs --from=<the other game's .ipa>".to_string()).and_then(|ipa| character::import(&mut h.fs, &arg, &ipa, &build.join("mods")));
+        if let Err(e) = done {
+            eprintln!("character: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if mods {
+        character::load_mods(&mut h.fs, &build.join("mods"));
     }
     if prepare_textures {
         if let Err(e) = esrgan::prepare(&mut h.fs, &build, realesrgan.as_deref()) {

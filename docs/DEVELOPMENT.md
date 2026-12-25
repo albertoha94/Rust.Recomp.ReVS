@@ -1935,3 +1935,29 @@ REVS_FAKE_PADS=N REVS_AUTOREADY=1 target/release/revs-run build --hidden --mute 
 
 `--controller=9` keeps a plugged-in pad from driving the test windows. Single Player: `--gk-auto=single` instead of
 `--split=N --gk-auto=host`, no `REVS_FAKE_PADS` (`REVS_HOLD_TAPS=5` stops on Training's setup).
+
+## Characters from another game (prototype, 2026-12-24)
+
+`character.rs`, `model.rs`: a character of another Mascot Capsule game of the player's own (tried: RE4 iOS) in place of
+one of this game's. `revs-run <game folder> --import-character=ch_leon:ch_chris "--from=<RE4 .ipa>"` writes
+`mods/ch_chris.mcms` and `.mcts` in the game folder and quits; at every start the files in `mods/` take the place of the
+3D archives' entries of the same name (`fs.rs` overlay, in memory). No folder, or `--mods=off`: nothing is different.
+The files hold game data: never in the repository or a release. A file that is damaged or made for another character is
+left out with a line in the log ("mods: ..."), and so is the other half of its pair; the import quits with a message and
+code 1 on a wrong path or name and leaves earlier files alone.
+
+- RE4's people and this game's stand in the same T with the same bones; only the numbering differs (Leon has one hips
+  node more above, his chest and neck bones bend a little higher). `body` finds the parts by the skeleton's branches.
+- The target keeps its skeleton, animations, material numbers (100 the solid part, 101 the see-through one) and
+  texture number (Appearance +0x2d, `MCT_` +0x1a); it gets the shape, the skin weights, the texture and each
+  material's drawing state (Appearance +0x14..0x1c: alpha limit, blending).
+- This game's meshes are stored with the hips at 0, Leon's with the feet at 0 (`bind_offset`).
+- The outfit colours don't apply (recipes go by the texture's hash); `recolor.rs` counts the stand-in's upload, so the
+  others keep theirs from the second match on.
+- Stays the replaced character's: name, portraits, voice, weapons, and the outfit colour shown in the menus. Chris's knife
+  on the back is part of his model, so Leon has none there (the knife in the hand is there).
+- In split-screen every window reads the same `mods/`; an online match shows it only to the player who has it (not tried).
+- Looked at with Leon on Windows (2026-12-24, a circling test camera): all three stages, moving, every weapon of Chris, the
+  Rocket Launcher, Jill's and Wesker's long guns (raised only: Chris can't fire them), grenades, reloads, knife, uppercut given and taken, hits, dying, ladder
+  (raise, climb, knock over), jump down, doors, chest, trap, Coin Shoot, the pause, split-screen, 8 players twice in a row.
+  Not tried: macOS, Steam Deck, online.

@@ -780,9 +780,18 @@ pub struct Outfit {
     pub variant: Option<Variant>,
 }
 
+/// Textures of characters put in place of the game's (character.rs, `mods/`).
+pub static STAND_INS: OnceLock<Vec<u64>> = OnceLock::new();
+
 /// For an upload of texture `key`: what it is, if it is an outfit.
 pub fn take(key: u64) -> Option<Outfit> {
     let r = recipes();
+    // A stand-in's texture has no colours, but it is one of the uploads
+    // counted below: the characters after it keep their own.
+    if STAND_INS.get().is_some_and(|v| v.contains(&key)) {
+        CREATED.lock().unwrap().uploads += 1;
+        return None;
+    }
     let ch = r.chars.iter().position(|c| c.hash == key)?;
     let src = UPLOAD_SRC.load(std::sync::atomic::Ordering::Relaxed);
     if std::env::var_os("REVS_COLORLOG").is_some() {

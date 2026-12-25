@@ -89,6 +89,9 @@ pub struct Fs {
     pub home: PathBuf,
     files: HashMap<u32, Open>,
     cache: HashMap<String, Rc<Vec<u8>>>,
+    /// Bundle files served instead of the .ipa's own (mods, character.rs).
+    /// In memory only: the .ipa is never written.
+    overlay: HashMap<String, Rc<Vec<u8>>>,
     errno: u32,
     errno_addr: u32,
     strerror_buf: u32,
@@ -110,6 +113,7 @@ impl Fs {
             home: PathBuf::new(),
             files,
             cache: HashMap::new(),
+            overlay: HashMap::new(),
             errno: 0,
             errno_addr: 0,
             strerror_buf: 0,
@@ -133,7 +137,7 @@ impl Fs {
 
     /// The whole contents of a bundle file (for NSBundle/NSData and nibs).
     pub fn bundle_file(&mut self, rel: &str) -> Option<Rc<Vec<u8>>> {
-        if let Some(d) = self.cache.get(rel) {
+        if let Some(d) = self.overlay.get(rel).or_else(|| self.cache.get(rel)) {
             return Some(d.clone());
         }
         let data = Rc::new(self.bundle.as_mut()?.read(rel).ok()?);
@@ -145,6 +149,19 @@ impl Fs {
             self.cache.insert(rel.to_string(), data.clone());
         }
         Some(data)
+    }
+
+    /// Serves `data` in place of the bundle file `rel` from now on.
+    pub fn replace_bundle_file(&mut self, rel: &str, data: Vec<u8>) {
+        self.overlay.insert(rel.to_string(), Rc::new(data));
+    }
+
+    /// A bundle file's size (the replacement's, if there is one).
+    fn bundle_size(&self, rel: &str) -> Option<u64> {
+        match self.overlay.get(rel) {
+            Some(d) => Some(d.len() as u64),
+            None => self.bundle.as_ref()?.file_size(rel),
+        }
     }
 
     fn normalize(p: &str) -> String {
@@ -190,7 +207,7 @@ impl Fs {
         match self.node(p) {
             Node::Bundle(r) => {
                 let b = self.bundle.as_ref().ok_or(ENOENT)?;
-                if let Some(s) = b.file_size(&r) {
+                if let Some(s) = self.bundle_size(&r) {
                     Ok((false, s, 0))
                 } else if b.is_dir(&r) {
                     Ok((true, 0, 0))
@@ -268,7 +285,7 @@ impl Fs {
                     return Err(EACCES);
                 }
                 let b = self.bundle.as_ref().ok_or(ENOENT)?;
-                if b.file_size(&r).is_some() {
+                if self.bundle_size(&r).is_some() {
                     Data::Mem(self.bundle_file(&r).ok_or(EIO)?)
                 } else if b.is_dir(&r) {
                     Data::Dir
