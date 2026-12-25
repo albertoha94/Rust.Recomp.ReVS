@@ -970,7 +970,7 @@ Version 0.3.2, split-screen Local Match (2026-11-28; first planned as 0.3.0):
   LaserSite for its own player (COM players have none, the others' beams aren't drawn), so the choice is the
   window's own, saved in `<home>/port_laser.txt`, never sent. Its selector is `PortLaser` on character select, right of
   the OK (`PortColor` is left of it; colorui.rs, "Selectors" below), shown only when character select is for your own
-  player. The page number (x 202 to 278, "1 / 3") is drawn by colorui.rs from the character: the
+  player. The page number ("1 / 3", beside the name since 2026-12-24: `selector::counter`) is drawn by colorui.rs from the character: the
   game's counter (`InfoPageNow`, `MessSlash`, `InfoPageMax`, a panel and its backing, y 262 to 284) sat on the
   raised OK (252 to 296), and its digits are dark grey (unreadable moved off the OK), so lyt.rs `page_counter`
   hides it.
@@ -1692,13 +1692,14 @@ Matches with 4 players behave as before.
   `clear_bar` stays as the fallback for other screens.
 - **Coin Shoot's stage select** (layout C, approved 2026-12-20, `build/p45/runs/choice_C.png`): its OK was raised
   onto the "1 / 3" (y 262-284). OK is centred at 252 like the Match screen's; the number is hidden and drawn by
-  `stage_number` (72 x 14, y 66) between the stage's name and the records, which make room: the name and its plate up
+  `stage_number` (76 x 15, y 65.5) between the stage's name and the records, which make room: the name and its plate up
   10 (plate 37-65, under the title bar), the records up 3 (81-250). The game's own 22-high counter does not fit
   there. Its bar is the mock's: no Help (F1 / View still open it).
   `stage_page()` is noted after the `ImgChara` check: character select has the same page parts, and counting it as
   stage select took Help off its bar.
 - **Match screen help** (`help_ui`): the port's page on F1 / View; the game's own "?" is left out there.
-- **Stage select's page number** (`stage_number`): the game has it on OK; hidden and drawn above it.
+- **Stage select's page number** (`stage_number`): the game has it on OK; hidden and drawn above it. It has the menus' grey strip behind it, as
+  on character select (`selector::counter`, `out/plans/page-counter.md`, version C); the round arrows stay.
 - **COM names**: the game names its COMs `Get_Game(0x156 + i)` in `BioVS_Protocol::EntryAI`, and has no text past
   "COM 3" (0x159 is "Training"). The `ENTRY_AI` hook gives peers 4-7 the game's form with the number continued
   (`com_name`: "COM 4", "COM4", "IA 4"), numbered after the people: 2 people P3-P8 = COM 1-6, 4 people P5-P8 = COM 1-4.

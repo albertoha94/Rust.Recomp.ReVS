@@ -154,6 +154,16 @@ fn strip(ui: &mut Vec<Ui>, r: R, solid: f32) {
     ui.push(pic(Sheet::Windows, [sx + sw - STRIP_END, sy, STRIP_END, sh], [x + w - end, y, end, h], colour));
 }
 
+/// A page number between the game's big round arrows (character select, the
+/// stage pages): the strip behind it, nothing to press (approved 2026-12-24).
+pub fn counter(at: R, text: &str, size: f32) -> Vec<Ui> {
+    let mut ui = Vec::new();
+    strip(&mut ui, at, 1.0);
+    let [x, y, w, h] = at;
+    ui.push(Ui::Label((x + (w - label_width(text, size)) / 2.0, y + h / 2.0 - 0.2), text.into(), size, GREY));
+    ui
+}
+
 /// The size, `size` at most, at which `text` is no wider than `w`.
 fn fitting(text: &str, mut size: f32, w: f32) -> f32 {
     while label_width(text, size) > w && size > 8.0 {

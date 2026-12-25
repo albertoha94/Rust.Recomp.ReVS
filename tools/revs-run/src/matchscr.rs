@@ -1462,7 +1462,7 @@ pub fn help_ui(now: f64) -> Vec<Ui> {
 const PAGE: R = [202.0, 224.0, 76.0, 19.0];
 /// Coin Shoot's: between the stage's name (to y 65) and its records (from
 /// 81), lyt.rs `coin_stage`.
-const COIN_PAGE: R = [204.0, 66.0, 72.0, 14.0];
+const COIN_PAGE: R = [202.0, 65.5, 76.0, 15.0];
 
 /// The frame stage select (the Match screen's or Coin Shoot's) was last
 /// drawn in.
@@ -1488,7 +1488,7 @@ fn stage_number(h: &Host, c: &mut Cpu, root: u32) -> bool {
     if !coin && !matches!(h.rd8(VS_MODE), TRAINING | LOCAL_MATCH) {
         return false;
     }
-    let (plate, size) = if coin { (COIN_PAGE, 14.0) } else { (PAGE, 18.0) };
+    let (plate, size) = if coin { (COIN_PAGE, 16.0) } else { (PAGE, 18.0) };
     let digit = |o: u32| String::from_utf16_lossy(&crate::rows8::text_of(h, o)).trim_matches(['\0', ' ']).to_string();
     let text = format!("{} / {}", digit(now), digit(max));
     // The number's parts: on its line, between x 200 and 280.
@@ -1513,9 +1513,7 @@ fn stage_number(h: &Host, c: &mut Cpu, root: u32) -> bool {
         // (The page's first picture: no number yet.)
         return true;
     }
-    let mut ui = vec![Ui::Rect(plate, [0.0, 0.0, 0.0, 0.65])];
-    ui.extend(outline(plate, TEAL, 1.0));
-    ui.push(centred(&text, (240.0, plate[1] + plate[3] / 2.0), size, WHITE));
+    let ui = crate::selector::counter(plate, &text, size);
     // SAFETY: the game's thread, its GL context current, inside its drawing.
     unsafe { crate::gfx::draw_in_game(&ui.into_iter().map(|u| u.faded(a)).collect::<Vec<_>>()) };
     true

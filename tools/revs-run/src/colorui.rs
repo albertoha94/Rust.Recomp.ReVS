@@ -18,7 +18,7 @@
 //! the portrait's picture on the sheet, 42 points per character), character
 //! select has `ImgChara` (158 points per character) and `BtnPrev` / `BtnNext`.
 
-use crate::gfx::{label_width, Ui};
+use crate::gfx::Ui;
 use crate::lang::{pick, Word};
 use crate::lyt::{self, Btn, Kind};
 use crate::recolor;
@@ -32,9 +32,10 @@ pub const BAR: [f32; 4] = [8.0, 265.0, 142.0, selector::H];
 pub const BAR_NAME: &str = "PortColor";
 /// The laser sight's, on the other side of the OK.
 pub const LASER_BAR: [f32; 4] = [330.0, 265.0, 142.0, selector::H];
-/// The page number ("1 / 3"), under the character's box (the game's counter
+/// The page number ("1 / 3"), beside the name and over the right arrow: above
+/// the OK there is no room between it and the ammo numbers (the game's counter
 /// sat on the OK: lyt.rs hides it).
-const PAGE_BOX: [f32; 4] = [202.0, 236.0, 76.0, 19.0];
+const PAGE_BOX: [f32; 4] = [403.0, 51.5, 76.0, 19.0];
 pub const LASER_BAR_NAME: &str = "PortLaser";
 /// Width of one character's picture on the lobby portraits' sheet and on the
 /// character select sheet (Chris, Jill, Wesker in a row).
@@ -252,12 +253,7 @@ pub fn sample() -> [(&'static str, String, Icon); 2] {
 /// Character select's page number: the character's place (the pages go in
 /// the same order).
 fn page_number(ui: &mut Vec<Ui>, ch: usize) {
-    let size = 13.0;
-    ui.push(Ui::Rect(PAGE_BOX, [0.0, 0.0, 0.0, 0.65]));
-    ui.push(Ui::Frame(PAGE_BOX, TEAL, 1.0));
-    let page = format!("{} / {}", ch + 1, recolor::characters());
-    let pw = label_width(&page, size);
-    ui.push(Ui::Label((PAGE_BOX[0] + (PAGE_BOX[2] - pw) / 2.0, PAGE_BOX[1] + PAGE_BOX[3] / 2.0), page, size, [0.93, 0.93, 0.89, 1.0]));
+    ui.extend(selector::counter(PAGE_BOX, &format!("{} / {}", ch + 1, recolor::characters()), 18.0));
 }
 
 /// Character portraits in rows (`ImgIconChara1`..`5`, 40 x 26, the
