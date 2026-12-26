@@ -15,7 +15,7 @@ body:
     attributes:
       label: Port version
       description: The release you installed (in RecompLauncher, or the zip's name), or the commit if you built it.
-      placeholder: "0.4.3"
+      placeholder: "0.5.3"
     validations:
       required: true
 
@@ -26,6 +26,8 @@ body:
       options:
         - RecompLauncher
         - Release zip, set up by hand (revs-prepare / revs-run)
+        - Mac app (.dmg), set up by its first start
+        - Steam Deck / Linux AppImage, set up by its first start
         - Built from source (Windows)
         - Built from source (Linux / macOS)
     validations:
@@ -44,7 +46,7 @@ body:
         - In a match (gameplay)
         - Inventory
         - Pause menu / results
-        - Local Match (two windows or two PCs)
+        - Local Match (split-screen)
         - Graphics (textures, upscaling, resolution, full screen)
         - Sound / music
         - Saves
@@ -111,7 +113,7 @@ body:
       description: |
         Very helpful: it lists the keys and controller buttons the game received, and any errors.
         - **RecompLauncher:** the report log it saves after a session (a file named like `rust-recomp-revs-report-....log`): drag it here.
-        - **By hand:** start `revs-run.exe game` from a terminal and copy what it prints, or for setup problems attach `game/prepare.log`.
+        - **By hand:** start `revs-run.exe game` from a terminal and copy what it prints, or for setup problems attach `game/prepare.log` (macOS: in `~/Library/Application Support/Rust.Recomp.ReVS`, Steam Deck / Linux: in `~/.local/share/Rust.Recomp.ReVS`).
       placeholder: Drop the log file here, or paste it.
       render: text
 
@@ -119,7 +121,7 @@ body:
     id: windows
     attributes:
       label: Operating system
-      placeholder: "Windows 11 23H2 / Windows 10 22H2 / Ubuntu 24.04 ..."
+      placeholder: "Windows 11 23H2 / macOS 15, M1 / Steam Deck, SteamOS 3.7, Desktop Mode ..."
     validations:
       required: true
 

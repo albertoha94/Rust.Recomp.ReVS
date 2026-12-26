@@ -332,7 +332,7 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "revs-analyze"
-version = "0.4.3"
+version = "0.5.3"
 dependencies = [
  "cpp_demangle",
  "goblin",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "revs-check"
-version = "0.4.3"
+version = "0.5.3"
 dependencies = [
  "cc",
  "revs-analyze",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "revs-prepare"
-version = "0.4.3"
+version = "0.5.3"
 dependencies = [
  "revs-analyze",
  "serde_json",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "revs-run"
-version = "0.4.3"
+version = "0.5.3"
 dependencies = [
  "cc",
  "crc32fast",

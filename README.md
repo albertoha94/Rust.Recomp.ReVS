@@ -11,8 +11,8 @@ Rust.
 | System | Status |
 |---|---|
 | Windows | ✅ Runs |
-| Steam Deck | ⚠️ Partially works |
-| macOS | ⚠️ Builds and plays full matches in scripted tests on an M1 Mac (2026-12-16); the window, the sound and a real keyboard, mouse or controller not checked by a person yet |
+| Steam Deck | ⚠️ Runs: setup, menus and full matches checked by script in Desktop Mode, also split-screen with 4 (2026-12-25); Gaming Mode, the sound and the Deck's own controls not checked by a person yet |
+| macOS (Apple Silicon) | ⚠️ Runs: setup, menus and full matches checked by script on an M1 Mac, also split-screen (2026-12-25); the visible window, the sound and a real keyboard, mouse or controller not checked by a person yet |
 
 **This repository contains no part of the game.** You need your own `.ipa`: see "Playing it" below.
 
@@ -58,7 +58,7 @@ it yet, please report what you find. ❌ Not available.
 | Ammo and grenades you pick up fill the stacks you carry before they take a new slot | ✅ Tested |
 | Quick inventory: hold RB / Space in a match, pick with the right stick / mouse / wheel, let go to equip, reload or use | ✅ Tested (by script) |
 | Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
-| Language (main menu > the wrench > Language): Simplified and Traditional Chinese too; "Default" follows your computer's language; Esc / B leaves without changing anything | ✅ Tested on Windows (by script); ⚠️ "Default" not tested yet on macOS and Steam Deck |
+| Language (main menu > the wrench > Language): Simplified and Traditional Chinese too; "Default" follows your computer's language; Esc / B leaves without changing anything | ✅ Tested (by script; "Default" on Windows, a Mac in Spanish and a Steam Deck in English) |
 | How to Play (main menu > the wrench): rewritten for the PC, 13 topics on one screen, with the keys or buttons you use, in all five languages | ✅ Tested on Windows (by script) |
 | Controls picture (F1 / View in a match) in all five languages | ✅ Tested on Windows (by script) |
 | Help ("?") on Select / F1, moved to the top left under the title bar | ✅ Tested |
@@ -84,7 +84,7 @@ v0.3.2 the port only creates sessions ("Join Session" is gone with the game's Lo
 | Split-screen: a controller that drops out can come back (press A) | ✅ Tested (simulated controllers, by script) |
 | Joining from a second window on the same PC (`--player=2`) or from another computer | ❌ Not available since v0.3.2 |
 | A Local Match played to the end | ✅ Tested (4 players, split-screen, by script) |
-| Playing with touchHLE | ❌ Not supported: the port can't join its sessions; whether it can still join the port's was never tried |
+| Playing with touchHLE | ❌ Not supported: neither can join the other's Local Match in split-screen |
 | 3-4 players | ✅ Tested (split-screen, by script) |
 | 2-4 people with computer players up to 8: same scores in every part, results and the next round | ✅ Tested (split-screen, by script) |
 | Players on one PC told apart: player 2's name gets "-2" (VERSUS, VERSUS-2...), and each one's colour | ✅ Tested |
@@ -111,7 +111,12 @@ version (such as 1.10.20) or isn't the unedited game.
   is, and starts the game when it is done; after that it goes straight to the game. For Gaming Mode, add it to Steam
   (right-click > Add to Steam). The game's files and your saves are in `~/.local/share/Rust.Recomp.ReVS`, so a new
   version just takes the old file's place: it sets itself up again from the copy it kept.
-- **macOS, by hand:** open the `.dmg` and see "Read me first.txt" in it.
+- **macOS, by hand** (Apple Silicon, macOS 11 or later): open the `.dmg` and drag the app into Applications. Setup needs
+  Apple's Command Line Tools: if you don't have them, run `xcode-select --install` in Terminal. The app isn't signed by an
+  Apple developer account, so macOS blocks it the first time: open it once, click Done, then System Settings > Privacy &
+  Security > "Open Anyway". The first time it asks for your `.ipa`, shows how far setup is, and starts the game when it is
+  done. The game's files and your saves are in `~/Library/Application Support/Rust.Recomp.ReVS`; to update, put the new
+  app in the old one's place. More in "Read me first.txt" in the `.dmg`.
 - **Windows, by hand:**
   1. Unzip the whole release into a folder of its own.
   2. Put your `.ipa` in that folder, next to `revs-prepare.exe` (or in a folder called `game` there). Any name will do,
@@ -134,7 +139,7 @@ You need:
 - **Tools:** [Rust](https://rustup.rs), CMake, and a C/C++ compiler (Windows: Visual Studio Build Tools with
   "Desktop development with C++"; Linux / macOS: see `docs/DEVELOPMENT.md`, "Linux and macOS").
 
-For developers, or for Linux. Windows:
+For developers. Windows:
 
 ```
 powershell -ExecutionPolicy Bypass -File tools\build-windows.ps1 -Ipa <game.ipa>
@@ -191,15 +196,15 @@ and with others on this PC. Computer players fill the match up to the number you
 - Total Results and Player Kills show the players in the same rows as this screen, your own in green. In a Team match
   team A is on the left, team B on the right, with WIN and LOSE at the top. Turn the six pages with Q / E or LB / RB, the
   small arrows at the page number, or the mouse wheel over it; F1 / View open the help.
-- Alone, "End the mission and return to the Local Match screen?" in the pause dialog ends the match and comes back to
-  this screen (no results, no records).
+- Alone, "End match" in the pause ends the match and comes back to this screen (no results, no records).
 - **F1** / View shows a short help page.
-- Computer players wear a colour nobody else in the match wears (nor do two people: the later one gets the next free colour). The score list,
+- Computer players wear a colour nobody else in the match wears, unless you pick one for them (nor do two people: the later one gets the next free colour). The score list,
   the loading screen, Total Results and Player Kills list every player. Computer players are numbered after the game's own (with 2 people: COM 1 to COM 6).
 - Mines, grenades and barrels work for every player.
 - A **Team** match is always 4 players (2 against 2: the game's teams are pairs). The list has a column per team. To
   change places, press the A / B mark of one player, then the mark of one in the other team.
-- Everyone is on one PC: nobody can join from another window or computer (see "Local Match" above). touchHLE and the
+- Everyone is on one PC: nobody can join from another window or computer (see "Local Match" above), and split-screen
+  players only join their own player 1, also with other computers playing on the same network. touchHLE and the
   original game only know 4 players: if one ever gets into a lobby with 5-8, the host sends it away after a few
   seconds (it shows "Communication Error").
 
@@ -307,9 +312,9 @@ match). In menus the D-pad, the left stick, the arrows or W A S D move the selec
 Enter / Space press it, and B / Esc / the right mouse button go back; the pointer shows when the mouse moves. In a match,
 F1 / View shows these pictures:
 
-![Keyboard and mouse controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.4.3/controls_keyboard_mouse.png)
+![Keyboard and mouse controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.5.3/controls_keyboard_mouse.png)
 
-![Controller controls](https://github.com/user-attachments/assets/91579ae9-5fd2-43db-ac84-f7b9c2219bac)
+![Controller controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.5.3/controls_controller.png)
 
 | Gameplay | Controller | Keyboard / mouse |
 |---|---|---|
@@ -347,7 +352,8 @@ to the main menu; Esc, B or a right click leaves it as it was. "Default" is your
 in Game Mode, Steam's), or English if the game doesn't have it. If you played an earlier version on "Default", you had
 English and keep it until you choose another. In split-screen every part is in player 1's language.
 
-The port's messages are in English for now.
+The port's own texts are in the same five languages. The French ones are a draft, and nobody who reads Chinese has checked
+the Chinese ones yet: corrections are welcome.
 
 ## Licences and credits
 

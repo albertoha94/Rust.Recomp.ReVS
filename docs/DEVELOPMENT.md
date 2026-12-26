@@ -580,7 +580,7 @@ Game font and actions bar (UI stage 2, 2026-11-24; `font.rs`, `actions.rs`, `tex
   too (the corner message shrinks to `CORNER_W`).
 - The port's own words (`lang.rs`: `Word`, `pick`) are in the game's five languages: the actions bar and the Match screen.
   A unit test checks that each language has the word and that the game's font has its letters (the list in the test comes
-  from the font's table). The controls picture is translated too (2026-12-24); the messages are still English only.
+  from the font's table). The controls picture (2026-12-24) and the messages (2026-12-25) are translated too.
 - Actions bar (`actions.rs`): bottom left in menus (not in a match or the inventory), on the header's plate.
   Select (A / Enter) when something is selectable, Back (B / Esc) when there is a back button or Cancel, Quit
   instead on the main menu, Help (View / F1) when there is a "?" button, OK (Menu; controller only) when there is
@@ -1255,7 +1255,7 @@ computer's).
   Windows `GetUserPreferredUILanguages`, macOS `CFLocaleCopyPreferredLanguages`, Linux `LANGUAGE`, then `HOST_LC_ALL`, `LC_ALL`,
   `LC_MESSAGES`, `LANG` without `C` / `POSIX` (Steam starts games with `LC_ALL=C` and keeps the real one in `HOST_LC_ALL`), and in
   Game Mode Steam's own language from `registry.vdf`. The first language in the list that the game has wins; none: English.
-- Still English only: the port's messages. Not run yet on a real Mac or Deck.
+- Run on a real Mac (Default -> Spanish) and a Deck (English only), 2026-12-25.
 
 ## Pickups fill your stacks (2026-12-22)
 

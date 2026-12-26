@@ -103,7 +103,7 @@ Asked for: Total Results and Player Kills in the Match screen's rows. Spec `out/
 | Players from before | A save on Default was in English until now: it is set to English once. |
 | Split-screen | Every part in player 1's language; the other players' saves keep theirs. |
 
-Open: the port's messages are English only (a separate job).
+The port's messages are translated too (2026-12-25).
 
 ## How to Play (2026-12-24)
 
