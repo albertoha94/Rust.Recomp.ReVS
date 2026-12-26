@@ -37,13 +37,20 @@ fn main() {
     gl_bindings();
     // CARGO_CFG_TARGET_OS: the system being built for (build.rs itself runs on the build machine).
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        // SDL2 (static) reads audio device names from the registry.
+        // SDL3 (static) reads audio device names from the registry.
         println!("cargo:rustc-link-lib=advapi32");
         // A symbol map next to the exe, to name the code a --watchdog sample was in.
         println!("cargo:rustc-link-arg-bins=/MAP");
         if !dll {
             exe_icon(&recomp);
         }
+    }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        // SDL loads libusb-1.0.dylib by bare name (Xbox One / Series controllers
+        // over USB, Switch 2 controllers); dyld tries such a name against the
+        // caller's rpaths, so this finds the copy next to revs-run
+        // (tools/build-libusb-mac.sh).
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,@executable_path");
     }
 }
 

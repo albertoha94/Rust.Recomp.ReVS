@@ -40,8 +40,8 @@ pub fn enable() {
 }
 
 /// A key pressed (input.rs): true if it was the sound test's.
-pub fn key(k: sdl2::keyboard::Scancode) -> bool {
-    use sdl2::keyboard::Scancode as K;
+pub fn key(k: crate::window::Scancode) -> bool {
+    use crate::window::Scancode as K;
     if !ON.load(Ordering::Relaxed) {
         return false;
     }

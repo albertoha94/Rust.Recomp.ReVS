@@ -1,4 +1,4 @@
-//! Sound (Phase 3.5): an SDL2 output queue fed from the run loop.
+//! Sound (Phase 3.5): an SDL3 output stream fed from the run loop.
 //!
 //! - Sound effects: the game opens a RemoteIO AudioUnit and mixes its own
 //!   PCM in a render callback. The pump calls that callback (guest code, so
@@ -60,7 +60,7 @@ struct Player {
 }
 
 pub struct Audio {
-    out: Option<sdl2::audio::AudioQueue<i16>>,
+    out: Option<crate::window::AudioOut>,
     failed: bool,
     pub mute: bool,
     /// Sound effects only, no music.

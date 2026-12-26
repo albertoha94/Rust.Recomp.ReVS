@@ -15,18 +15,30 @@ permissions:
 env:
   LLVM_MINGW: llvm-mingw-20261104-ucrt-x86_64
   LLVM_MINGW_SHA256: 552191b5754c49a5a20723276a6fc56541ea1922c4c50b7b669022333fc1b40f
+  LIBUSB_VERSION: 1.0.30
+  LIBUSB_SHA256: 7fb1dfec805b97983763d7d0ae244320da12add1003d4249c96cc4d586398c79
   TOUCHHLE_COMMIT: e7790a835399a4de7335b61b2cb85ad129527637
   REALESRGAN_URL: https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip
 
 jobs:
   windows:
-    # .cargo/config.toml names the Visual Studio 2022 generator for SDL2's CMake build.
+    # .cargo/config.toml names the Visual Studio 2022 generator for SDL3's CMake build.
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
 
       - name: Rust
         run: rustup default stable
+
+      - name: libusb (SDL3's Switch 2 controller driver; before the build, SDL's CMake looks for it)
+        shell: pwsh
+        run: |
+          $a = "$env:RUNNER_TEMP\libusb.7z"
+          Invoke-WebRequest -UseBasicParsing -OutFile $a "https://github.com/libusb/libusb/releases/download/v$env:LIBUSB_VERSION/libusb-$env:LIBUSB_VERSION.7z"
+          if ((Get-FileHash -Algorithm SHA256 $a).Hash.ToLower() -ne $env:LIBUSB_SHA256) { throw "libusb: unexpected SHA-256" }
+          7z x -y -obuild\libusb $a | Out-Null
+          Invoke-WebRequest -UseBasicParsing -OutFile build\libusb\COPYING "https://raw.githubusercontent.com/libusb/libusb/v$env:LIBUSB_VERSION/COPYING"
+          # package.py checks the SHA-256 of the DLL and the licence.
 
       - name: Build (no game code)
         shell: pwsh

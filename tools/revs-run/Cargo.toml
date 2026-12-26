@@ -14,8 +14,8 @@ flate2 = "1.1"
 crc32fast = "1.5"
 # MP3 decoding for AVAudioPlayer (the version touchHLE uses)
 symphonia = { version = "0.6.0", default-features = false, features = ["mp3"] }
-# touchHLE's rust-sdl2 fork (the revision touchHLE builds; SDL2 source is bundled)
-sdl2 = { git = "https://github.com/touchHLE/rust-sdl2", tag = "touchHLE-3", features = ["bundled", "static-link"] }
+# SDL3 (zlib licence), built from its bundled source and linked into the exe.
+sdl3 = { version = "0.23", features = ["build-from-source-static"] }
 
 # Opens the game's code from the build folder (feature "dll").
 libloading = { version = "0.8", optional = true }

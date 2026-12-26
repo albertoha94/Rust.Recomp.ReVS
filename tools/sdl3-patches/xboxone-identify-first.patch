@@ -1,0 +1,91 @@
+SDL3 (sdl3-src) fix applied by tools/build-unix.sh on macOS, where wired Xbox One /
+Series pads go through SDL's HIDAPI Xbox One driver over libusb. Pads that send no
+announce packet (PDP, PowerA) get the identification request before the startup
+sequence, as announcing pads do; a status or input packet no longer skips either step.
+Without it a PowerA Xbox Series X pad (20d6:4036) often froze its stick values.
+
+--- a/src/joystick/hidapi/SDL_hidapi_xboxone.c
++++ b/src/joystick/hidapi/SDL_hidapi_xboxone.c
+@@ -288,6 +288,7 @@
+ 
+ static bool SendIdentificationRequest(SDL_DriverXboxOne_Context *ctx)
+ {
++    SDL_LogDebug(SDL_LOG_CATEGORY_INPUT, "Xbox One: sending the identification request");
+     // Request identification, sent in response to announce packet
+     Uint8 packet[] = {
+         0x04, 0x20, 0x00, 0x00
+@@ -309,6 +310,7 @@
+     Uint8 init_packet[USB_PACKET_LENGTH];
+     size_t i;
+ 
++    SDL_LogDebug(SDL_LOG_CATEGORY_INPUT, "Xbox One: sending the startup sequence");
+     for (i = 0; i < SDL_arraysize(xboxone_init_packets); ++i) {
+         const SDL_DriverXboxOne_InitPacket *packet = &xboxone_init_packets[i];
+ 
+@@ -469,8 +471,13 @@
+ 
+     // Assume that the controller is correctly initialized when we start
+     if (!ControllerSendsAnnouncement(device->vendor_id, device->product_id)) {
+-        // Jump into the startup sequence for this controller
+-        ctx->init_state = XBOX_ONE_INIT_STATE_STARTUP;
++        /* Ask for the identification first, as after an announce packet, then
++         * send the startup sequence (when it arrives or after a timeout).
++         * Seen on macOS (libusb) with a PowerA Xbox Series X pad (20d6:4036):
++         * started without it, the pad often sent its buttons and triggers but
++         * fixed stick values (7f 94 a1 6e 7f 94 a1 6e) for the whole session.
++         */
++        ctx->init_state = XBOX_ONE_INIT_STATE_ANNOUNCED;
+     } else {
+         ctx->init_state = XBOX_ONE_INIT_STATE_COMPLETE;
+     }
+@@ -1237,7 +1244,8 @@
+ 
+ static void HIDAPI_DriverXboxOne_HandleStatusPacket(SDL_DriverXboxOne_Context *ctx, const Uint8 *data, int size)
+ {
+-    if (ctx->init_state < XBOX_ONE_INIT_STATE_COMPLETE) {
++    // A status packet doesn't skip the identification or the startup sequence still to be sent
++    if (ctx->init_state >= XBOX_ONE_INIT_STATE_PREPARE_INPUT && ctx->init_state < XBOX_ONE_INIT_STATE_COMPLETE) {
+         SetInitState(ctx, XBOX_ONE_INIT_STATE_COMPLETE);
+     }
+ }
+@@ -1772,13 +1780,17 @@
+             HIDAPI_DriverXboxOne_HandleStatusPacket(ctx, data, size);
+             break;
+         case GIP_CMD_IDENTIFY:
++            SDL_LogDebug(SDL_LOG_CATEGORY_INPUT, "Xbox One: identification received");
+ #ifdef DEBUG_JOYSTICK
+             SDL_Log("Identification request completed after %llu ms", (SDL_GetTicks() - ctx->send_time));
+ #endif
+ #ifdef DEBUG_XBOX_PROTOCOL
+             HIDAPI_DumpPacket("Xbox One identification data: size = %d", data, size);
+ #endif
+-            SetInitState(ctx, XBOX_ONE_INIT_STATE_STARTUP);
++            // Not again if the request timed out and the startup sequence went out already
++            if (ctx->init_state <= XBOX_ONE_INIT_STATE_IDENTIFYING) {
++                SetInitState(ctx, XBOX_ONE_INIT_STATE_STARTUP);
++            }
+             break;
+         case GIP_CMD_POWER:
+             // Ignore this packet
+@@ -1814,7 +1826,10 @@
+         switch (hdr->command) {
+         case GIP_CMD_INPUT:
+             if (ctx->init_state < XBOX_ONE_INIT_STATE_COMPLETE) {
+-                SetInitState(ctx, XBOX_ONE_INIT_STATE_COMPLETE);
++                // Not before the startup sequence has been sent
++                if (ctx->init_state >= XBOX_ONE_INIT_STATE_PREPARE_INPUT) {
++                    SetInitState(ctx, XBOX_ONE_INIT_STATE_COMPLETE);
++                }
+ 
+                 // Ignore the first input, it may be spurious
+ #ifdef DEBUG_JOYSTICK
+@@ -1948,6 +1963,9 @@
+         return false;
+     }
+ 
++    // Send what the init state calls for (identification request, startup) before reading
++    HIDAPI_DriverXboxOne_UpdateInitState(ctx);
++
+     while ((size = SDL_hid_read_timeout(device->dev, data, sizeof(data), 0)) > 0) {
+ #ifdef DEBUG_XBOX_PROTOCOL
+         HIDAPI_DumpPacket("Xbox One packet: size = %d", data, size);

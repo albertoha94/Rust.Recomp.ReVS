@@ -781,9 +781,9 @@ pub fn set_child(player: u32, frame: &str) -> Result<(), String> {
             let Ok(line) = line else { break };
             let mut it = line.split_whitespace();
             let e = match (it.next(), it.next(), it.next()) {
-                (Some("b"), Some(n), Some(v)) => sdl2::controller::Button::from_string(n).map(|b| Input::Pad(b, v == "1")),
+                (Some("b"), Some(n), Some(v)) => crate::window::Button::from_string(n).map(|b| Input::Pad(b, v == "1")),
                 (Some("a"), Some(n), Some(v)) => {
-                    sdl2::controller::Axis::from_string(n).zip(v.parse().ok()).map(|(a, v)| Input::Axis(a, v))
+                    crate::window::Axis::from_string(n).zip(v.parse().ok()).map(|(a, v)| Input::Axis(a, v))
                 }
                 (Some("lost"), ..) => Some(Input::PadLost),
                 (Some("back"), ..) => Some(Input::PadBack),
@@ -930,7 +930,7 @@ mod tests {
     /// The Match screen's joining: A takes the next place, B leaves.
     #[test]
     fn joining_and_leaving() {
-        use sdl2::controller::Button::{Start, A, B};
+        use crate::window::Button::{Start, A, B};
         let mut o = vec![KEYBOARD];
         assert_eq!(pressed(&mut o, 5, Start, true), Pressed::Nothing);
         assert_eq!(pressed(&mut o, 5, A, false), Pressed::Nothing, "on one of its pages");
@@ -1119,8 +1119,8 @@ enum Pressed {
 }
 
 /// `here`: the Match screen itself is up (not one of its pages).
-fn pressed(owners: &mut Vec<u32>, which: u32, b: sdl2::controller::Button, here: bool) -> Pressed {
-    use sdl2::controller::Button::{A, B};
+fn pressed(owners: &mut Vec<u32>, which: u32, b: crate::window::Button, here: bool) -> Pressed {
+    use crate::window::Button::{A, B};
     match (owners.iter().position(|&w| w == which), b) {
         (Some(0), _) => Pressed::Game,
         (Some(i), B) if here => {
@@ -1143,7 +1143,7 @@ fn pressed(owners: &mut Vec<u32>, which: u32, b: sdl2::controller::Button, here:
 /// A controller's event (window.rs), before anyone gets it. True: it isn't
 /// player 1's, or the menus are being walked; the game doesn't get it.
 pub fn pad_before(which: u32, e: &Input) -> bool {
-    use sdl2::controller::Button;
+    use crate::window::Button;
     if child().is_some() {
         return false;
     }
@@ -1346,12 +1346,17 @@ pub fn scripted_pads() -> Vec<(u32, FakePad)> {
         if !crate::input::script_due(*f, now) {
             return true;
         }
-        let button = |name: &str, down| sdl2::controller::Button::from_string(name).map(|b| FakePad::Event(Input::Pad(b, down)));
+        // (REVS_PLUG_PAD: SDL's own virtual controllers.)
+        if crate::window::plug_pad::send(*n, e) {
+            println!("REVS_PADS: frame {now}: controller {n} {e} (through SDL)");
+            return false;
+        }
+        let button = |name: &str, down| crate::window::Button::from_string(name).map(|b| FakePad::Event(Input::Pad(b, down)));
         let what = if e == "drop" {
             Some(FakePad::Drop)
         } else if let Some((a, v)) = e.split_once('=') {
             let v = v.parse::<f32>().unwrap_or(0.0).clamp(-1.0, 1.0);
-            sdl2::controller::Axis::from_string(a).map(|a| FakePad::Event(Input::Axis(a, (v * 32767.0) as i16)))
+            crate::window::Axis::from_string(a).map(|a| FakePad::Event(Input::Axis(a, (v * 32767.0) as i16)))
         } else {
             e.strip_suffix('+').and_then(|b| button(b, true)).or_else(|| e.strip_suffix('-').and_then(|b| button(b, false)))
         };

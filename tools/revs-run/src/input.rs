@@ -47,10 +47,8 @@ use crate::lyt::{self, Btn, Kind};
 use crate::notice::{self, Scheme};
 use crate::selector::{self, By};
 use crate::touch;
-use crate::window::Input;
+use crate::window::{Axis, Button, Input, Scancode as K};
 use crate::{Cpu, Host};
-use sdl2::controller::{Axis, Button};
-use sdl2::keyboard::Scancode as K;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
@@ -95,11 +93,11 @@ const GAMEPLAY: &[Bind] = &[
 /// handled apart (the focused button, the back button).
 const MENU: &[Bind] = &[
     Bind { pad: &[Button::Start], trigger: None, keys: &[], at: (240.0, 300.0) },
-    b(&[Button::Y], &[K::Num1], 39.0, 141.0),
-    b(&[Button::LeftShoulder], &[K::Num2], 39.0, 211.0),
-    Bind { pad: &[], trigger: Some(Axis::TriggerLeft), keys: &[K::Num3], at: (441.0, 141.0) },
-    b(&[Button::RightShoulder], &[K::Num4], 441.0, 211.0),
-    Bind { pad: &[], trigger: Some(Axis::TriggerRight), keys: &[K::Num5], at: (441.0, 281.0) },
+    b(&[Button::Y], &[K::_1], 39.0, 141.0),
+    b(&[Button::LeftShoulder], &[K::_2], 39.0, 211.0),
+    Bind { pad: &[], trigger: Some(Axis::TriggerLeft), keys: &[K::_3], at: (441.0, 141.0) },
+    b(&[Button::RightShoulder], &[K::_4], 441.0, 211.0),
+    Bind { pad: &[], trigger: Some(Axis::TriggerRight), keys: &[K::_5], at: (441.0, 281.0) },
 ];
 
 /// Menu swipe on X (touchHLE `--menu-button-to-swipe=X,147,228,353,228`).
@@ -109,10 +107,10 @@ const SWIPE: ((f32, f32), (f32, f32)) = ((147.0, 228.0), (353.0, 228.0));
 /// label (their actions bar entries: `inventory_acts`). Y closes the
 /// inventory (the button that opened it), so Equip is on RT.
 const INVENTORY: [(Option<Button>, K, &str, &str); 4] = [
-    (None, K::Num1, "BtnSel1", "RT"),                        // Equip / Use
-    (Some(Button::RightShoulder), K::Num2, "BtnSel2", "RB"), // Give
-    (Some(Button::X), K::Num3, "BtnSel3", "X"),              // Combine
-    (Some(Button::LeftShoulder), K::Num4, "BtnSel4", "LB"),  // Discard
+    (None, K::_1, "BtnSel1", "RT"),                        // Equip / Use
+    (Some(Button::RightShoulder), K::_2, "BtnSel2", "RB"), // Give
+    (Some(Button::X), K::_3, "BtnSel3", "X"),              // Combine
+    (Some(Button::LeftShoulder), K::_4, "BtnSel4", "LB"),  // Discard
 ];
 /// The inventory's root layout (the attache case).
 pub const INVENTORY_ROOT: &str = "Sub_lytAC";

@@ -94,16 +94,17 @@ game and the three libraries, `recompile`, `cargo build`) and leaves `target/rel
 `target/release/revs-run build`. Generated files go to `build/` as on Windows. The analyzer writes the same C on
 every system (checked: byte-identical on Windows and Linux).
 
-Needs Rust (rustup), CMake and a C compiler; SDL2 is built from source (bundled).
-- **Linux (Debian / Ubuntu):** `build-essential cmake pkg-config` and SDL's headers: `libx11-dev libxext-dev
-  libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxinerama-dev libwayland-dev libxkbcommon-dev
-  wayland-protocols libdecor-0-dev libgl-dev libegl-dev libpulse-dev libasound2-dev libudev-dev libdbus-1-dev`.
+Needs Rust (rustup), CMake and a C compiler; SDL3 is built from source (bundled).
+- **Linux (Debian / Ubuntu):** `build-essential cmake pkg-config` and SDL's headers: `libasound2-dev libpulse-dev
+  libpipewire-0.3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev
+  libxkbcommon-dev libwayland-dev libdecor-0-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev
+  libdbus-1-dev libibus-1.0-dev libudev-dev libusb-1.0-0-dev` (the last one for the Switch 2 Pro Controller).
 - **macOS:** the Xcode command line tools (`xcode-select --install`) and CMake (`brew install cmake`).
 
 Differences from Windows: `--watchdog` still stops a stuck run and names the last OS call, but host code offsets
 print as 0 (the thread sampler is Windows-only); the guest's 4 GiB is one `mmap` (`MAP_NORESERVE`). The repo's
-`.cargo/config.toml` sets `CMAKE_POLICY_VERSION_MINIMUM=3.5` (CMake 4 refuses SDL2's old minimum) and C17 for
-Linux targets (GCC 15 defaults to C23, which SDL2's source predates); the script sets
+`.cargo/config.toml` sets `CMAKE_POLICY_VERSION_MINIMUM=3.5` (CMake 4 refuses old projects' minimum) and C17 for
+Linux targets (GCC 15 defaults to C23, which older C sources predate); the script sets
 `CMAKE_GENERATOR="Unix Makefiles"` over the file's Visual Studio generator. The generated C is compiled with
 `-ffp-contract=off` on gcc / clang: the game's VFP multiplies and adds round separately, and fusing them on ARM
 hosts (Apple Silicon) would change results and let a Local Match drift between a Mac and a PC.
@@ -236,7 +237,7 @@ straight from your .ipa (read-only, nothing extracted), and `HOME/Documents`, `L
 folder (`--home=DIR`, default `build/home`; never a touchHLE save). POSIX calls and stdio share one descriptor table
 (`FILE` is Darwin's layout, descriptor at +14). `src/nsfile.rs` has NSBundle, NSFileManager, NSFileHandle, NSData,
 the NSString path methods, `NSSearchPathForDirectoriesInDomains`, and fills the OS data constants the game reads
-(NSString keys, `__stderrp`, `CGAffineTransformIdentity`). `src/audio.rs` feeds an SDL2 queue (44.1 kHz stereo)
+(NSString keys, `__stderrp`, `CGAffineTransformIdentity`). `src/audio.rs` feeds an SDL3 audio stream (44.1 kHz stereo)
 from the run loop: sound effects come from the game's own RemoteIO render callback (two buffers at the hardware rate,
 like touchHLE does for this engine), music from AVAudioPlayer with the MP3 decoded by symphonia. `--mute` keeps the
 sound running but silent (for test runs).
@@ -247,7 +248,7 @@ by undoing the rotation the frame is drawn with, hit-tested from the key window,
 native). `--tap=F:x,y` presses at presented frame F and releases 3 frames later, at (x, y) in landscape game points
 (480 x 320), for scripted test runs.
 
-Graphics and UIKit (Phase 3.4). `src/window.rs` opens an SDL2 window (touchHLE's rust-sdl2 fork, SDL built from
+Graphics and UIKit (Phase 3.4). `src/window.rs` opens an SDL3 window (the sdl3 crate, SDL built from
 source) with a desktop OpenGL 2.1 compatibility context. `src/gles/` is touchHLE's OpenGL ES 1.1 layer on top of it
 (`gles1_on_gl2.rs`, `gles_generic.rs`, `util.rs`, copied unchanged apart from paths, MPL-2.0 headers kept), with the
 PVRTC decoder from `vendor/PVRTDecompress` (MIT). `src/gfx.rs` connects the game's GL imports to it, gives the
@@ -358,7 +359,7 @@ a save already in the home is kept as `Documents.before-import-<unix time>` (Pre
 programs never share one save folder.
 
 Controller and keyboard, step 1 (2026-11-20; `tools/revs-run/src/input.rs`): touch input is multi-finger now (16
-fingers, each its own UITouch; the mouse is finger 0). An Xbox-style controller (SDL game controller, also when
+fingers, each its own UITouch; the mouse is finger 0). An Xbox-style controller (SDL gamepad, also when
 plugged in later) and the keyboard press fingers on the game's touch screen with the user's touchHLE layout.
 The layout follows the game's state: gameplay while `GM_CtrlLayout`+0x8c (input on, 0x395598) is set and
 `GM_CtrlParam`+0x1da (paused, 0x392462) is clear; menus otherwise (also the pause dialog and MISSION OVER).
@@ -1103,6 +1104,7 @@ After the third test by hand (2026-12-03):
 | `--split=N` | split-screen with N players (2-4) at start, no join screen; with `--gk-auto=host` the host side runs by itself |
 | `REVS_FAKE_PADS=N` | N controllers counted as connected; on the join screen keys 1-N are controller 1-N's A |
 | `REVS_PADS=F:N:EVENT;...` | from presented frame F simulated controller N (1-`REVS_FAKE_PADS`; a higher number: one plugged in later) sends EVENT through the real events' path: `a+` / `a-` (a button down / up, SDL names), `leftx=0.9` (an axis), `drop` (unplugged) |
+| `REVS_PLUG_PAD=KIND[,KIND...]` | (since SDL3) SDL's own virtual controllers (`xbox`, `ps5`, `switch`), plugged in two seconds after the start as real ones are, and no real one is used. `REVS_PADS` then drives number N through SDL, its mapping and labels: the names are PLACES there (`a` the bottom button, a Switch controller's B) |
 | `REVS_AUTOREADY=1` | autonav goes on in the lobby: OK whenever it shows (guests ready; the host starts 180 frames after every split-screen player is connected), and on the results after a match |
 | `REVS_TEAM=1` / `2` | autonav picks Team / Free For All first: the host's Create Session (BtnSel1, then BtnSel`N`), Training's team screen (`2` = Team) |
 | `REVS_EIGHT_SCORES=1` | 8 players: every `_AddScore` (whose handler, points, acting player, caller) and every bot score a guest passed to the host |
@@ -1197,7 +1199,8 @@ Windows' "desktop" full screen of SDL (a GL window that covers the screen exactl
 past Windows' compositor, so recorders got almost no new pictures. Measured on 2026-12-15 (RTX 3060 Ti, 1920x1080,
 Windows 11) with a moving bar drawn over the title and repeated `CopyFromScreen` grabs: 38 grabs in 2.3 s gave 1
 picture; with a borderless window one pixel taller than the screen (its top row above it), 33 grabs in 1.9 s gave 33.
-So on Windows `toggle_fullscreen` (the start too) makes that window; the same cause and fix as the RE4 port. The
+So on Windows `toggle_fullscreen` (the start too) makes that window; the same cause and fix as the RE4 port. A maximized window is restored first and
+maximized again on the way back (SDL3 doesn't size a maximized one). The
 drawable size the rest of the port sees leaves the extra row out, and the mouse's points are moved down by it
 (`picture`). Linux and macOS keep SDL's full screen. Test runs with `--frames` always start in a window.
 
@@ -1207,7 +1210,7 @@ style `WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX` (the frame is hidden
 `SDL_BORDERLESS_WINDOWED_STYLE` is on by default. SDL2 (2.26.4 here) has the same hint off by default and made a bare
 `WS_POPUP`, the kind of window Windows takes for a full screen program. `window.rs` now sets the hint. Read back on a
 hidden window (temporary code, 2026-12-20): full screen without the hint style 0x86020000 / ex 0x10, with it 0x86ca0000 /
-ex 0x110; in both the window is (0,-1)-(1920,1080) and its client area the whole of it (1920 x 1081: no title bar or
+ex 0x110 (SDL3, since 2026-12-26, has it on by itself); in both the window is (0,-1)-(1920,1080) and its client area the whole of it (1920 x 1081: no title bar or
 edges drawn); Alt+Enter gives the framed 960 x 640 window back and full screen again the same style. Whether Snipping
 Tool, Game Bar and OBS now show over it was not tried here (no visible runs): the user tries it.
 
@@ -1994,3 +1997,35 @@ code 1 on a wrong path or name and leaves earlier files alone.
   Rocket Launcher, Jill's and Wesker's long guns (raised only: Chris can't fire them), grenades, reloads, knife, uppercut given and taken, hits, dying, ladder
   (raise, climb, knock over), jump down, doors, chest, trap, Coin Shoot, the pause, split-screen, 8 players twice in a row.
   Not tried: macOS, Steam Deck, online.
+
+## SDL3 (2026-12-26)
+
+SDL 2.26 (touchHLE's rust-sdl2 fork) became **SDL 3.4.22** (`sdl3` crate 0.23, built from source, linked in), with nothing
+new to see: the ground for more controller kinds, the Deck's own controls and wired Xbox controllers on the Mac.
+
+- Only `window.rs` knows SDL. The rest uses its `Button` (named by the printed label, as SDL2 did: `label` asks SDL, since
+  SDL3 names face buttons by place), `Axis`, `Scancode` and `AudioOut` (an SDL3 audio stream used as SDL2's queue was).
+- **Kept as SDL2 had it, by hints** (a variable of the same name in the environment wins): SDL3's drivers for the Steam
+  Deck's own controls and the old Steam Controller are off (`SDL_JOYSTICK_HIDAPI_STEAMDECK` / `_STEAM` = 0) until the port
+  leaves out the keys Steam types for the same presses; on Linux X11 comes before Wayland (`SDL_VIDEO_DRIVER`).
+- **Different by itself:** on Windows SDL3 makes the program DPI aware: with a display scale over 100 % the picture has
+  the screen's real pixels (before, Windows enlarged a smaller one). The window at the start is made larger by the same
+  scale (`zoomed`), so it looks as large as before.
+- **libusb** (Switch 2 Pro over USB; on the Mac also wired Xbox controllers): SDL's CMake looks for it when it is
+  configured (`.cargo/config.toml`), and SDL loads it at run time from beside `revs-run`. Windows: the 1.0.30 release unpacked into
+  `build/libusb`; `package.py` checks the DLL's and the licence's SHA-256 and that `revs-run.exe` was built with it.
+  macOS: `tools/build-libusb-mac.sh` builds it from source, `tools/sdl3-src-mac.sh` makes the patched SDL
+  (`tools/sdl3-patches`: ask a controller for its identity before starting it). Linux: the system's. SDL configured
+  without libusb doesn't notice it later: `cargo clean --release -p sdl3-sys`.
+- **Compared on Windows, hidden and muted, the same scripted runs with 0.5.3 and with this:** speed in a match equal at
+  60, 40 and 20 fps (1103 steps in 57.1-57.4 s); the mouse aim's 509 logged angles and its pictures the same; the menus'
+  route the same, 10 of 12 pictures without any difference; pause, end of the match, split-screen with 2 and 4 simulated
+  controllers and a controller that drops out behave the same; four times Alt+Enter gives the same window rectangles and
+  style. The sound path outside the game (SDL's disk driver) gave out exactly the samples it was fed, and a silent
+  device never ran dry. Virtual Xbox, PS5 and Switch controllers work through SDL itself with the labels SDL2 gave.
+  The package was set up from a clean folder and plays with and without `libusb-1.0.dll`.
+- **Not tried:** a shown full screen (and recording it), Alt+Enter from a maximized window, a real mouse, sound by ear
+  and a change of sound device, real controllers, a display scale over 100 %. Linux: built and unit tests passed in WSL
+  (without the XTEST and libusb headers), never started. macOS: not built; its new scripts have never run.
+- **Split-screen test runs:** REVS_AUTOREADY taps OK for player 2 as well, so what a scripted A does in the lobby
+  after a match depends on the frame: with that tap ready, just before it Character, after it no longer ready.

@@ -138,6 +138,9 @@ You need:
 - **The game:** `Resident_Evil_Mercenaries_VS._1.10.10_ios_4.2.ipa`, unedited, from your own purchase.
 - **Tools:** [Rust](https://rustup.rs), CMake, and a C/C++ compiler (Windows: Visual Studio Build Tools with
   "Desktop development with C++"; Linux / macOS: see `docs/DEVELOPMENT.md`, "Linux and macOS").
+- **Windows, for the Switch 2 Pro Controller over USB:** `libusb-1.0.30.7z` from
+  [libusb's releases](https://github.com/libusb/libusb/releases), unpacked into `build\libusb` before the first build,
+  and its `VS2022\MS64\dll\libusb-1.0.dll` copied next to `revs-run.exe`. Without it everything else works.
 
 For developers. Windows:
 
@@ -155,6 +158,9 @@ target/release/revs-run build
 
 **Never share what you build.** `build/` and a built `revs-run` contain the recompiled game: they are yours only.
 The same goes for anything made from your `.ipa`: textures, dumps, saves, screenshots.
+
+On macOS, `tools/build-unix.sh` also builds libusb from its official source release and copies `libusb-1.0.dylib` next to
+`target/release/revs-run` (wired Xbox controllers and the Switch 2 Pro Controller need it): keep the two together.
 
 ### Options
 
@@ -369,8 +375,10 @@ the Chinese ones yet: corrections are welcome.
   drawn with Noto Sans CJK Regular 1.005 (© 2014-2016 Adobe) and Noto Serif (Copyright 2015 Google Inc.), SIL Open Font License
   1.1 as well; the fonts themselves are not included (`tools/make-chinese-letters.py`). `chinese_extra.dat` beside it
   (letters that font lacks) is drawn with Noto Sans JP Regular, same licence (`tools/make-chinese-extra.py`).
-- Built at compile time, not stored here: SDL2 (zlib licence) through touchHLE's rust-sdl2 fork (MIT), symphonia
-  (MPL-2.0) and the other crates in `Cargo.lock` under their own licences.
+- Built at compile time, not stored here: SDL3 (zlib licence; on macOS with the small fixes in `tools/sdl3-patches`)
+  through the sdl3 crate (MIT), symphonia (MPL-2.0) and the other crates in `Cargo.lock` under their own licences.
+- The Windows and macOS releases bring libusb (LGPL-2.1), unchanged and as a file of its own, for controllers SDL3
+  talks to over USB; the AppImage uses the system's.
 - Resident Evil: The Mercenaries VS. and everything in it belong to Capcom. This repository holds none of it, and it
   is not affiliated with or endorsed by Capcom.
 

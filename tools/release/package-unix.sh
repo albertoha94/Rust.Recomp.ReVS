@@ -13,8 +13,8 @@
 #       "RE Mercenaries VS.app" (ad-hoc signed) and "Read me first.txt".
 #     dist/Rust.Recomp.ReVS-v<version>-macos-arm64.zip
 #       for RecompLauncher: the same app with recomplauncher.json beside it.
-#   Linux x86_64 (Rust, CMake, a C/C++ compiler and SDL2's build needs, see
-#   docs/DEVELOPMENT.md; for the Steam Deck: in an Ubuntu 24.04 distrobox):
+#   Linux x86_64 (Rust, CMake, a C/C++ compiler and SDL3's build needs, libusb-1.0
+#   headers too, see docs/DEVELOPMENT.md; for the Steam Deck: in an Ubuntu 24.04 distrobox):
 #     dist/Rust.Recomp.ReVS-v<version>-linux-x86_64.AppImage
 #       with recomplauncher.json at its root, Zig inside (SteamOS has no C compiler) and the static type2
 #       AppImage runtime (no FUSE 2 needed). appimagetool needs the `file`
@@ -134,10 +134,51 @@ MAP=-ffile-prefix-map=$HOME=/build
 export RUSTFLAGS="--remap-path-prefix=$HOME=/build" CFLAGS="$MAP" CXXFLAGS="$MAP"
 export CFLAGS_x86_64_unknown_linux_gnu="-std=gnu17 $MAP"
 DLL_TARGET=$REPO/target/dll
+if [ -n "$MAC" ]; then
+    # libusb (Xbox One / Series and Switch 2 controllers over USB) and SDL with
+    # the fixes in tools/sdl3-patches, as tools/build-unix.sh does.
+    sh tools/build-libusb-mac.sh
+    export CMAKE_INCLUDE_PATH="$REPO/build/libusb-mac/include"
+    export CMAKE_LIBRARY_PATH="$REPO/build/libusb-mac/lib"
+    if sh tools/sdl3-src-mac.sh | grep "Patched SDL"; then
+        cargo clean --release -p sdl3-sys --target-dir "$DLL_TARGET" 2>/dev/null || true
+    fi
+fi
+build_run() {
+    if [ -z "$MAC" ]; then
+        cargo build --release -p revs-run --features dll --target-dir "$DLL_TARGET"
+        return
+    fi
+    # (Cargo writes the patched source into Cargo.lock: the committed one is put back.)
+    cp Cargo.lock build/Cargo.lock.saved
+    if cargo build --release -p revs-run --features dll --target-dir "$DLL_TARGET" \
+        --config "patch.crates-io.sdl3-src.path=\"$REPO/build/sdl3-src-mac\""; then
+        ok=1
+    else
+        ok=
+    fi
+    cp build/Cargo.lock.saved Cargo.lock
+    [ -n "$ok" ]
+}
 cargo build --release -p revs-analyze -p revs-prepare
 T=${CARGO_TARGET_DIR:-target}/release
-cargo build --release -p revs-run --features dll --target-dir "$DLL_TARGET"
+build_run
 RUN=$DLL_TARGET/release/revs-run
+if [ -n "$MAC" ]; then
+    USB=libusb-1.0.dylib
+else
+    USB=libusb-1.0.so
+fi
+if ! grep -q "$USB" "$RUN"; then
+    # SDL configured before libusb was there doesn't notice it: rebuild it once.
+    echo "Rebuilding SDL with libusb"
+    cargo clean --release -p sdl3-sys --target-dir "$DLL_TARGET"
+    build_run
+    if ! grep -q "$USB" "$RUN"; then
+        echo "revs-run: SDL was built without libusb (install libusb-1.0 headers: libusb-1.0-0-dev)" >&2
+        exit 1
+    fi
+fi
 # A revs-run with the game linked in must never go out: the release one is the
 # small `dll` build (as package.py checks).
 if [ "$(wc -c < "$RUN")" -gt $((12 << 20)) ]; then
@@ -155,6 +196,9 @@ rm -rf "$STAGE"
 mkdir -p "$R/runtime" "$R/dylibs" "$R/realesrgan/models"
 cp "$RUN" "$T/revs-prepare" "$T/revs-analyze" "$R/"
 if [ -n "$MAC" ]; then
+    # SDL loads it from next to revs-run (@executable_path rpath). LGPL-2.1.
+    cp build/libusb-mac/lib/libusb-1.0.0.dylib "$R/libusb-1.0.dylib"
+    cp build/libusb-mac/COPYING "$R/COPYING.libusb"
     cp tools/release/unix/progress-mac.js "$R/"
 fi
 cp tools/revs-check/runtime/rc_runtime.c tools/revs-check/runtime/rc_cpu.h "$R/runtime/"
@@ -197,12 +241,21 @@ package.write_manifest(sys.argv[1], sys.argv[2])
 EOF
 
 if [ -n "$MAC" ]; then
+    USB_TEXT="libusb-1.0.dylib  libusb 1.0.30 (LGPL-2.1, COPYING.libusb), built unchanged from its official
+              source release (https://github.com/libusb/libusb/releases/tag/v1.0.30);
+              SDL3 loads it for Xbox One / Series and Switch 2 controllers over USB.
+              Replace it with any compatible libusb-1.0.dylib build if you wish."
+    SDL_TEXT="SDL3 (zlib licence, https://libsdl.org), with the small fixes in
+                tools/sdl3-patches of this project's repository, through the sdl3 crate (MIT)"
     CC_TEXT="The setup compiles the game with your Mac's own C compiler (Apple's Command Line Tools)."
     ESRGAN_TEXT="realesrgan/   Real-ESRGAN (BSD-3-Clause) with realesrgan-ncnn-vulkan (MIT) and ncnn
               (BSD-3-Clause), the portable macOS build, run by the setup to upscale the
               game's images; details and licence texts in realesrgan/LICENSE.txt."
     WHERE="Inside RE Mercenaries VS.app/Contents/Resources/revs/:"
 else
+    USB_TEXT="libusb        not included: SDL3 opens the system's libusb-1.0 (LGPL-2.1) for Switch 2
+              controllers over USB when it is installed."
+    SDL_TEXT="SDL3 (zlib licence, https://libsdl.org) through the sdl3 crate (MIT)"
     CC_TEXT="zig/          Zig $ZIG_VERSION (MIT, zig/LICENSE; https://ziglang.org), unchanged: the setup
               compiles the game with its \`zig cc\`. It carries C library headers and
               sources under their own licences (glibc: LGPL-2.1, musl: MIT, and others;
@@ -231,7 +284,7 @@ revs-run       includes:
               - touchHLE's OpenGL ES layer and GameKit session code (MPL-2.0; source:
                 tools/revs-run/src/gles/ and tools/revs-run/src/gamekit.rs in this
                 project's repository, and https://github.com/touchHLE/touchHLE)
-              - SDL2 (zlib licence, https://libsdl.org) through touchHLE's rust-sdl2 fork (MIT)
+              - $SDL_TEXT
               - Imagination Technologies' PVRTC decoder (MIT, vendor/PVRTDecompress)
               - symphonia (MPL-2.0, https://github.com/pdeljanov/Symphonia)
               - the languages' names in the Language menu and the letters of the
@@ -241,6 +294,7 @@ revs-run       includes:
                 (https://openfontlicense.org); the fonts themselves are not included
               - other Rust crates listed in Cargo.lock in the repository, under their own
                 licences (MIT and/or Apache-2.0)
+$USB_TEXT
 $ESRGAN_TEXT
 $CC_TEXT
 EOF
@@ -336,7 +390,7 @@ fi
 mkdir -p dist
 if [ -n "$MAC" ]; then
     # Ad-hoc signed (no Developer ID): every program, then the app.
-    for f in revs-run revs-prepare revs-analyze realesrgan/realesrgan-ncnn-vulkan; do
+    for f in revs-run revs-prepare revs-analyze libusb-1.0.dylib realesrgan/realesrgan-ncnn-vulkan; do
         codesign -f -s - "$R/$f"
     done
     codesign -f -s - "$APP"
