@@ -127,6 +127,12 @@ check "$DEPS/realesrgan/models/realesrgan-x4plus-anime.param" 2b8fb6e0ae4d2d8570
 # --- build (no game code) -----------------------------------------------------
 
 export CMAKE_GENERATOR="Unix Makefiles"
+# Panic messages and SDL's asserts name source files by their full path: without the
+# home folder's name (the builder's) in it. (gnu17: as in .cargo/config.toml, which
+# these variables take the place of.)
+MAP=-ffile-prefix-map=$HOME=/build
+export RUSTFLAGS="--remap-path-prefix=$HOME=/build" CFLAGS="$MAP" CXXFLAGS="$MAP"
+export CFLAGS_x86_64_unknown_linux_gnu="-std=gnu17 $MAP"
 DLL_TARGET=$REPO/target/dll
 cargo build --release -p revs-analyze -p revs-prepare
 T=${CARGO_TARGET_DIR:-target}/release
@@ -313,6 +319,14 @@ bad=$(find "$STAGE" -type f \( -iname '*.ipa' -o -iname '*.bin' -o -iname '*.mcm
     -o -iname 'functions.json' -o -iname 'images.json' \) ! -path '*/realesrgan/models/realesrgan-x4plus*.bin')
 if [ -n "$bad" ]; then
     echo "refusing to package:" >&2
+    echo "$bad" >&2
+    exit 1
+fi
+
+# Nor the name of the builder's home folder.
+bad=$(grep -rlF -e "$HOME" "$STAGE" || true)
+if [ -n "$bad" ]; then
+    echo "refusing to package, $HOME is named in:" >&2
     echo "$bad" >&2
     exit 1
 fi
