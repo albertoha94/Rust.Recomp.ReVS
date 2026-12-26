@@ -25,7 +25,7 @@
 //!   column per team; pressing the A / B marks of two players swaps them.
 //! - People join here (split.rs): their rows, "(B) Leave", the hint at the
 //!   bottom right. OK with people joined splits the screen.
-//! - F1 / View: the port's help page.
+//! - F2 / View: the port's help page.
 //!
 //! The lobby: names, characters and ready marks of P1-P4 are the game's. It
 //! tells its guests nothing of P5-P8, nor the number: player 1's window sends
@@ -543,6 +543,24 @@ impl Look {
     pub(crate) fn name(&self) -> (&str, [f32; 4]) {
         (&self.name, if self.own { OWN_NAME } else if self.com { COM_NAME } else { PERSON_NAME })
     }
+    pub(crate) fn is_own(&self) -> bool {
+        self.own
+    }
+    /// The outfit's colour.
+    pub(crate) fn colour(&self) -> Option<[f32; 3]> {
+        self.ball
+    }
+    /// Their picture in a thin frame at `r` (leaderboard.rs).
+    pub(crate) fn face_ui(&self, r: R) -> Vec<Ui> {
+        let [x, y, w, h] = r;
+        let mut ui = vec![Ui::Poly(vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)], [0.10, 0.13, 0.15, 1.0], [0.03, 0.04, 0.05, 1.0])];
+        if let Some(ch) = self.ch {
+            let (fx, fy) = FACES[ch.min(2)];
+            ui.push(pic(Sheet::Faces, [fx, fy, 60.0, 40.0], r, [1.0; 4]));
+        }
+        ui.extend(outline(r, [0.27, 0.33, 0.33], 1.0));
+        ui
+    }
     fn com(name: String, ch: Option<usize>, live: bool) -> Look {
         Look { name, ch, own: false, com: true, joined: false, gone: false, live, ready: false, device: None, ball: None, team: None }
     }
@@ -722,7 +740,7 @@ pub fn fix(mut btns: Vec<Btn>) -> Vec<Btn> {
     // each place, A / B.)
     btns.retain(|b| match Place::of(&b.name) {
         Some(p) => live.contains(&p),
-        // (The game's "?" is under Match Type: F1 / View open our page.)
+        // (The game's "?" is under Match Type: F2 / View open our page.)
         None => b.name != "BtnHelp" && (!lobby || b.name == "BtnBack"),
     });
     for b in btns.iter_mut() {
@@ -1226,7 +1244,7 @@ pub fn draw(h: &Host, c: &mut Cpu) -> bool {
     }
     title(h, c, root);
     // Left out of the game's own drawing: what is drawn here, and the "?"
-    // (F1 / View open the port's page).
+    // (F2 / View open the port's page).
     let help = crate::lyt::find(h, root, "BtnHelp", 0);
     let left_out: Vec<u32> = [Some(info), navi, help, ok.filter(|_| !foot.is_empty()), wait.filter(|_| !foot.is_empty())]
         .into_iter()
@@ -1371,7 +1389,7 @@ pub fn help_open() -> bool {
     HELP.lock().unwrap().0
 }
 
-/// F1 / View on the Match screen (not another person's part): opens or
+/// F2 / View on the Match screen (not another person's part): opens or
 /// closes it. False: another screen, the game's own help.
 pub fn help_key(now: f64) -> bool {
     if help_open() {
@@ -1386,7 +1404,7 @@ pub fn help_key(now: f64) -> bool {
     true
 }
 
-/// F1 / View open the page here.
+/// F2 / View open the page here.
 pub fn has_help() -> bool {
     setup_up() || host_up()
 }
@@ -2010,7 +2028,7 @@ pub(crate) fn person_ui([x, y, w, rh]: R, look: &Look) -> Vec<Ui> {
 }
 
 /// Team A's or B's shield.
-fn shield(t: u8, at: R) -> Ui {
+pub(crate) fn shield(t: u8, at: R) -> Ui {
     pic(Sheet::Labels, [if t == 0 { 2.0 } else { 19.0 }, 15.0, 14.0, 17.0], at, [1.0; 4])
 }
 
@@ -2188,7 +2206,7 @@ const ALL: Word = ["Waiting for all players...", "En attente...", "Esperando..."
 const TYPE_WORD: Word = ["Match Type", "Type", "Tipo", "类型", "類型"];
 /// The game's own words (texts 241 and 242; the French one shortened).
 const FREE: Word = ["Free For All", "Match \u{e0} mort", "Solo", "单人", "單人"];
-const TEAM: Word = ["Team", "\u{c9}quipe", "Equipo", "团队", "團隊"];
+pub(crate) const TEAM: Word = ["Team", "\u{c9}quipe", "Equipo", "团队", "團隊"];
 const TWO_TWO: Word = ["2 against 2", "2 contre 2", "2 contra 2", "2 对 2", "2 對 2"];
 
 /// Match Type and its first value (howto.rs).

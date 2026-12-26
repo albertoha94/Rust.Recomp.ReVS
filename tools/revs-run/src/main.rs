@@ -27,6 +27,7 @@ mod character;
 mod colorui;
 mod ctlpage;
 mod controls;
+mod controls_art;
 mod crash;
 mod eight;
 mod enemies;
@@ -42,7 +43,9 @@ mod nsfile;
 mod objc;
 mod import;
 mod interp;
+mod kills;
 mod laser;
+mod leaderboard;
 mod input;
 mod lyt;
 mod mcts;
@@ -1183,6 +1186,9 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         langpage::on_draw(host(), (*c).r[0]);
         loadscr::on_root(host(), &mut *c);
         lyt::on_draw(host(), (*c).r[0]);
+        if leaderboard::hides(host(), (*c).r[0]) {
+            return 1;
+        }
         let drawn = rows8::on_draw(host(), &mut *c);
         if drawn || howto::draw(host(), &mut *c) {
             return 1;

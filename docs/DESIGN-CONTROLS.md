@@ -1,7 +1,7 @@
 # Controls: what was decided
 
 The user's decisions about how the port is played, with their dates. How it is built: `docs/DEVELOPMENT.md`. The keys
-themselves: the "Controls" table in `README.md` and the F1 / View picture in a match (`controls.rs`).
+themselves: the "Controls" table in `README.md` and the F2 picture in a match (`controls.rs`).
 
 ## Quit question (2026-12-21)
 
@@ -112,7 +112,7 @@ Asked for: a new How to Play for the PC. Spec `out/plans/how-to-play.md`, mocks 
 
 | Question | Decision |
 |---|---|
-| The page | Topics on the left, the chosen topic's page on the right; it changes as the box moves. 13 topics, 35 pages. |
+| The page | Topics on the left, the chosen topic's page on the right; it changes as the box moves. 13 topics, 36 pages (35 until 2026-12-26). |
 | Up / Down, W / S, D-pad, left stick, the mouse over a row | Choose a topic; past the ends it goes round. A new topic opens at its page 1. |
 | Q / E, LB / RB, Left / Right, A / D, click on an arrow, the wheel over the page | The page before / after. Nothing at the ends (that arrow is dark). Held: one page. |
 | Enter, Space, A, a click on the page | The next page. |
@@ -122,3 +122,25 @@ Asked for: a new How to Play for the PC. Spec `out/plans/how-to-play.md`, mocks 
 | Keys in the texts | Those of the control scheme in use; they change at once with it. |
 | The bar | "Page" and "Back"; only "Back" where a topic has one page. |
 | F1 / View picture | Translated in the same change, with the same row names as Basic Controls; the controller page got "While aiming - Aim". |
+
+## Leaderboard and the new key map (2026-12-26)
+
+Asked for: a leaderboard on a held key, and your place always on screen, instead of the score bars on the left. Mocks
+`out/mocks/0.6/leaderboard-profile/` and, for the controller's picture, `out/mocks/0.6/settings-controllers/` 13a (both
+approved the same day). How it is built: `docs/DEVELOPMENT.md`, "The leaderboard and the new key map".
+
+| Question | Decision |
+|---|---|
+| F1 / View held in a match | The leaderboard, as long as it is held. The match goes on and every other key still works. |
+| F2 | Help everywhere: the controls picture in a match, the help in menus. |
+| View in menus | Still the help. |
+| Help on a controller in a match | "Controls" on the pause menu: View is the leaderboard's there. |
+| Coin Shoot | No leaderboard and no cup; it keeps its own score. F1 / View do nothing. |
+| The score bars on the left | Gone. Your place, a mark for a moment when it changes, and your menace gauge under it. Team: the shield and 1st / 2nd. |
+| Ties | The same place; the next place is left out. |
+| Before anybody has points | No place, a dash on the leaderboard. |
+| With the quick inventory | Never both: the one held first stays. |
+| The controls picture up and F1 pressed | The picture goes, the leaderboard comes. Esc / B close the picture. |
+| Pause, the inventory, the window losing the focus, the match's end | The leaderboard goes and needs a new press. |
+| Kills nobody can be sure of | The column is left out rather than shown wrong. |
+| The icon beside the pause button | A cup, for "?". |

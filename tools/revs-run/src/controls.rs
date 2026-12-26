@@ -1,12 +1,15 @@
-//! The controls picture: F1 / View in a match (its keys show under the help
-//! icon left of the pause button) shows how to play with the
-//! control scheme in use (notice.rs): a drawing of the controller, or of
-//! the keyboard and mouse, with the keys used lit, and every action with its
-//! key or button. Drawn by the port in the actions bar's style (no game
-//! pictures). It fades in and out, and crossfades when the scheme changes
-//! while it is up.
+//! The controls picture: F2 in a match, or "Controls" on its pause menu,
+//! shows how to play with the control scheme in use (notice.rs): a drawing
+//! of the controller with a line from each button to what it does, or of the
+//! keyboard and mouse with the keys used lit and a list of them. Drawn by
+//! the port in the actions bar's style (no game pictures). It fades in and
+//! out, and crossfades when the scheme changes while it is up.
+//!
+//! Also the round icons at the top of a match with their keys (`icons`): the
+//! leaderboard's, left of the pause button.
 
 use crate::actions::{keycap, pad_prompt, Pad, PROMPT};
+use crate::controls_art::Art;
 use crate::gfx::{label_width, Ui};
 use crate::lang::{pick, Word};
 use crate::notice::Scheme;
@@ -32,10 +35,21 @@ pub fn toggle() {
     s.shown = !s.shown;
 }
 
+/// Asked to show (not one that is fading out).
+pub fn shown() -> bool {
+    STATE.lock().unwrap().shown
+}
+
 /// The picture is on screen (or fading).
 pub fn visible() -> bool {
     let s = STATE.lock().unwrap();
     s.shown || s.alpha.iter().any(|&a| a > 0.0)
+}
+
+/// How solid it is (0: not there).
+pub fn solid() -> f32 {
+    let s = STATE.lock().unwrap();
+    s.alpha[0].max(s.alpha[1])
 }
 
 /// Hides it (fading out).
@@ -77,26 +91,27 @@ const INK: [f32; 4] = [0.02, 0.07, 0.07, 1.0];
 const WHITE: [f32; 4] = [0.93, 0.93, 0.89, 1.0];
 const DIM: [f32; 4] = [0.30, 0.38, 0.37, 1.0];
 const BODY: [f32; 4] = [0.07, 0.17, 0.16, 1.0];
-const BODY_LOW: [f32; 4] = [0.03, 0.09, 0.09, 1.0];
-const WELL: [f32; 4] = [0.02, 0.05, 0.05, 1.0];
 
-/// The help icon: the game's own "?" (the menus' help button picture, on
-/// the action icon sheet at 192,0) left of the match's pause button
-/// (`BtnPause`, [133, -4, 46, 46], centre 156,19: a disc about 34 points
-/// across), as big as it; the "?" disc fills 50 of its 64 texels. Under
-/// each, the key / button that does the same.
+/// The leaderboard's icon: the game's own cup (on the action icon sheet at
+/// 192,256) left of the match's pause button (`BtnPause`, [133, -4, 46, 46],
+/// centre 156,19: a disc about 34 points across), as big as it; the disc
+/// fills 50 of its 64 texels. Under each, the key / button that does it.
 const PAUSE: (f32, f32) = (156.0, 19.0);
-const HELP: (f32, f32) = (118.0, 19.0);
-const HELP_SIZE: f32 = 45.0;
-const HELP_SRC: [f32; 4] = [192.0, 0.0, 64.0, 64.0];
+const CUP: (f32, f32) = (118.0, 19.0);
+const CUP_SIZE: f32 = 45.0;
+const CUP_SRC: [f32; 4] = [192.0, 256.0, 64.0, 64.0];
 /// The prompts' centre line under the discs.
 const PROMPT_Y: f32 = 45.0;
 
-/// The help icon and its key, and the pause button's key (`pause`: the game
-/// shows its pause button only alone; split-screen: pauseui.rs `disc`), in a match's gameplay.
-pub fn help_icon(scheme: Scheme, pause: bool) -> Vec<Ui> {
-    let h = HELP_SIZE;
-    let mut ui = vec![Ui::Icon([HELP.0 - h / 2.0, HELP.1 - h / 2.0, h, h], HELP_SRC, 1.0)];
+/// The leaderboard's icon and its key (`board`: not in Coin Shoot), and the
+/// pause button's key (`pause`: the game shows its pause button only alone;
+/// split-screen: pauseui.rs `disc`), in a match's gameplay.
+pub fn icons(scheme: Scheme, pause: bool, board: bool) -> Vec<Ui> {
+    let h = CUP_SIZE;
+    let mut ui = Vec::new();
+    if board {
+        ui.push(Ui::Icon([CUP.0 - h / 2.0, CUP.1 - h / 2.0, h, h], CUP_SRC, 1.0));
+    }
     let mut under = |c: (f32, f32), key: &str, pad: Option<Pad>| match scheme {
         Scheme::Keyboard => {
             let w = (label_width(key, 10.0) + 6.0).max(17.0);
@@ -109,27 +124,30 @@ pub fn help_icon(scheme: Scheme, pause: bool) -> Vec<Ui> {
             }
         }
     };
-    under((HELP.0, PROMPT_Y), "F1", None);
+    if board {
+        under((CUP.0, PROMPT_Y), "F1", None);
+    }
     if pause {
         under((PAUSE.0, PROMPT_Y), "Esc", Some(Pad::Menu));
     }
     ui
 }
 
-/// The panel (x, y, w, h), the title's centre line, the drawing's centre,
-/// the rows' first line, the row step and the two columns' left ends.
+/// The panel (x, y, w, h), the title's centre line; the keyboard's rows: the
+/// first line, the step and the two columns' left ends.
 const PANEL: [f32; 4] = [40.0, 30.0, 400.0, 282.0];
 const TITLE_Y: f32 = 44.0;
-const DRAWING: (f32, f32) = (240.0, 106.0);
 const ROW_Y: f32 = 166.0;
-const ROW_STEP: f32 = 19.0;
+const ROW_STEP: f32 = 17.0;
 const COLS: [f32; 2] = [56.0, 262.0];
 /// Where each column's labels start, from the column (after its widest
-/// prompt): keyboard and controller.
-const KEY_LABEL_X: [f32; 2] = [66.0, 26.0];
-const PAD_LABEL_X: [f32; 2] = [26.0, 26.0];
-/// The controller's prompts are centred in a slot this wide.
+/// prompt), and where they have to end.
+const LABEL_X: [f32; 2] = [66.0, 26.0];
+const LABEL_END: [f32; 2] = [256.0, 434.0];
+/// The mouse's signs are centred in a slot this wide, and lower than
+/// elsewhere: four of them under each other.
 const SLOT: f32 = 18.0;
+const MOUSE: (f32, f32) = (10.6, 15.0);
 const TEXT: f32 = 12.0;
 
 fn panel() -> Vec<Ui> {
@@ -167,6 +185,7 @@ pub(crate) mod names {
     pub const HEAL: Word = ["Quick heal", "Soin rapide", "Curación rápida", "快速恢复", "快速恢復"];
     pub const INVENTORY: Word = ["Inventory", "Inventaire", "Inventario", "道具库", "道具庫"];
     pub const PAUSE: Word = ["Pause", "Pause", "Pausa", "停止游戏", "停止遊戲"];
+    pub const BOARD: Word = ["Leaderboard (hold)", "Classement (maintenir)", "Clasificación (mantener)", "排行榜（按住）", "排行榜（按住）"];
     pub const CONTROLS: Word = ["Controls", "Commandes", "Controles", "操作说明", "操作說明"];
 }
 /// The two pages' titles. (The game's Chinese font lacks the letters of "mouse" and "controller": there
@@ -286,22 +305,25 @@ fn pill_w(n: &str) -> f32 {
     (label_width(n, 10.0) + 6.0).max(PILL)
 }
 
-fn row(ui: &mut Vec<Ui>, col: usize, i: usize, p: Prompt, label: &Word, label_x: [f32; 2]) {
+fn row(ui: &mut Vec<Ui>, col: usize, i: usize, p: Prompt, label: &Word) {
     let x = COLS[col];
     let cy = ROW_Y + ROW_STEP * i as f32;
-    // The controller's prompts: centred in the slot, so they line up.
-    let px = match p {
-        Prompt::Keys(_) | Prompt::Either(_) => x,
-        Prompt::Mouse(Click::Move) => x - 2.0,
-        Prompt::Mouse(_) => x + 2.0,
-        _ => x + (SLOT - p.width()) / 2.0,
+    let wide = if let Prompt::Mouse(b) = p {
+        mouse(ui, [x + (SLOT - MOUSE.0) / 2.0, cy - MOUSE.1 / 2.0, MOUSE.0, MOUSE.1], Some(b));
+        if b == Click::Move {
+            for (tip, base) in [(x, x + 2.6), (x + SLOT, x + SLOT - 2.6)] {
+                ui.push(Ui::Tri([(tip, cy), (base, cy - 2.2), (base, cy + 2.2)], [TEAL_HI[0], TEAL_HI[1], TEAL_HI[2]]));
+            }
+        }
+        SLOT
+    } else {
+        p.draw(ui, x, cy);
+        p.width()
     };
-    p.draw(ui, px, cy);
-    let lx = (x + label_x[col]).max(px + p.width() + 6.0);
+    let lx = (x + LABEL_X[col]).max(x + wide + 6.0);
     // (Smaller where a language's name is longer than its column.)
-    let end = [COLS[1], PANEL[0] + PANEL[2]][col] - 6.0;
     let (label, mut size) = (pick(label), TEXT);
-    while label_width(label, size) > end - lx && size > 8.0 {
+    while label_width(label, size) > LABEL_END[col] - lx && size > 8.0 {
         size -= 0.25;
     }
     ui.push(Ui::Label((lx, cy), label.into(), size, WHITE));
@@ -328,14 +350,6 @@ fn dpad(ui: &mut Vec<Ui>, c: (f32, f32), r: f32, arms: Arms) {
     ui.push(Ui::Rect([c.0 - t / 2.0, c.1 - t / 2.0, t, t], centre));
 }
 
-/// A thumbstick seen from above, radius `r`.
-fn stick(ui: &mut Vec<Ui>, c: (f32, f32), r: f32) {
-    ui.push(Ui::Circle(c, r, TEAL_HI));
-    ui.push(Ui::Circle(c, r * 0.84, INK));
-    ui.push(Ui::Circle(c, r * 0.68, TEAL));
-    ui.push(Ui::Circle(c, r * 0.5, [0.45, 0.88, 0.78, 1.0]));
-}
-
 /// The View button's picture: two overlapping windows, `k` times its size in
 /// a prompt (filled shapes only, so it fades).
 fn view_glyph(ui: &mut Vec<Ui>, c: (f32, f32), k: f32, colour: [f32; 4]) {
@@ -347,154 +361,164 @@ fn view_glyph(ui: &mut Vec<Ui>, c: (f32, f32), k: f32, colour: [f32; 4]) {
     }
 }
 
-/// A closed curve through the points (Catmull-Rom, `n` steps per span).
-fn smooth(pts: &[(f32, f32)], n: usize) -> Vec<(f32, f32)> {
-    let m = pts.len();
-    let mut out = Vec::with_capacity(m * n);
-    for i in 0..m {
-        let p0 = pts[(i + m - 1) % m];
-        let p1 = pts[i];
-        let p2 = pts[(i + 1) % m];
-        let p3 = pts[(i + 2) % m];
-        for j in 0..n {
-            let t = j as f32 / n as f32;
-            let (t2, t3) = (t * t, t * t * t);
-            let f = |a: f32, b: f32, c: f32, d: f32| {
-                0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 + (3.0 * b - a - 3.0 * c + d) * t3)
-            };
-            out.push((f(p0.0, p1.0, p2.0, p3.0), f(p0.1, p1.1, p2.1, p3.1)));
-        }
+/// One button beside the drawing and what it does: `at` its middle, its name
+/// left or right of it.
+struct Sign {
+    prompt: Prompt,
+    name: &'static Word,
+    at: (f32, f32),
+    left: bool,
+}
+/// Buttons that sit together on the controller, and the lines from them to it
+/// (straight up, down or across), each with a dot where it touches one.
+struct Group {
+    signs: &'static [Sign],
+    lines: &'static [&'static [(f32, f32)]],
+    dots: &'static [(f32, f32)],
+}
+/// A controller's picture (out/mocks/0.6/settings-controllers/MEASURES.md,
+/// "Controls pictures"): its drawing (controls_art.rs), the letters on its
+/// face buttons, and everything around it. Another kind of controller is
+/// another one of these.
+struct Device {
+    art: &'static [Art],
+    letters: &'static [(&'static str, (f32, f32), [f32; 4])],
+    groups: &'static [Group],
+}
+
+const fn sign(prompt: Prompt, name: &'static Word, x: f32, y: f32, left: bool) -> Sign {
+    Sign { prompt, name, at: (x, y), left }
+}
+
+const XBOX: Device = {
+    use names as n;
+    use Prompt::*;
+    Device {
+        art: crate::controls_art::XBOX,
+        letters: &[
+            ("Y", (289.3, 172.5), [0.95, 0.80, 0.25, 1.0]),
+            ("B", (301.2, 182.6), [0.95, 0.36, 0.31, 1.0]),
+            ("A", (287.8, 193.9), [0.45, 0.85, 0.35, 1.0]),
+            ("X", (275.3, 183.5), [0.40, 0.62, 1.0, 1.0]),
+        ],
+        groups: &[
+            Group {
+                signs: &[sign(Pill(&["LT"]), &n::AIM, 158.0, 72.0, true), sign(Pill(&["LB"]), &n::PREVIOUS, 158.0, 90.0, true)],
+                lines: &[&[(158.0, 96.0), (158.0, 160.0)], &[(158.0, 132.1), (183.0, 132.1)], &[(158.0, 160.0), (166.3, 160.0)]],
+                dots: &[(183.0, 132.1), (166.3, 160.0)],
+            },
+            Group {
+                signs: &[sign(Pill(&["RT"]), &n::FIRE, 322.0, 72.0, false), sign(Pill(&["RB"]), &n::QUICK, 322.0, 90.0, false)],
+                lines: &[&[(322.0, 96.0), (322.0, 160.0)], &[(322.0, 132.1), (297.0, 132.1)], &[(322.0, 160.0), (313.7, 160.0)]],
+                dots: &[(297.0, 132.1), (313.7, 160.0)],
+            },
+            Group { signs: &[sign(View, &n::BOARD, 226.3, 72.0, false)], lines: &[&[(226.3, 78.5), (226.3, 179.9)]], dots: &[(226.3, 179.9)] },
+            Group { signs: &[sign(Face(Pad::Menu), &n::PAUSE, 253.7, 90.0, false)], lines: &[&[(253.7, 96.5), (253.7, 179.9)]], dots: &[(253.7, 179.9)] },
+            Group {
+                signs: &[
+                    sign(Face(Pad::Face("A")), &n::INTERACT, 346.0, 155.6, false),
+                    sign(Face(Pad::Face("X")), &n::RELOAD, 346.0, 173.6, false),
+                    sign(Face(Pad::Face("Y")), &n::INVENTORY, 346.0, 191.6, false),
+                    sign(Face(Pad::Face("B")), &n::HEAL, 346.0, 209.6, false),
+                ],
+                lines: &[
+                    &[(333.0, 155.6), (339.0, 155.6)],
+                    &[(333.0, 173.6), (339.0, 173.6)],
+                    &[(333.0, 191.6), (339.0, 191.6)],
+                    &[(333.0, 209.6), (339.0, 209.6)],
+                    &[(333.0, 155.6), (333.0, 209.6)],
+                    &[(333.0, 182.6), (307.4, 182.6)],
+                ],
+                dots: &[(307.4, 182.6)],
+            },
+            Group {
+                signs: &[sign(Stick("L"), &n::MOVE, 132.0, 173.0, true), sign(Stick("L"), &n::AIMING, 132.0, 191.0, true)],
+                lines: &[&[(145.0, 173.0), (139.0, 173.0)], &[(145.0, 191.0), (139.0, 191.0)], &[(145.0, 173.0), (145.0, 191.0)], &[(145.0, 182.0), (176.1, 182.0)]],
+                dots: &[(176.1, 182.0)],
+            },
+            Group {
+                signs: &[
+                    sign(DPad([false, true, false, false]), &n::TURN, 162.0, 251.0, true),
+                    sign(DPad([true, false, false, false]), &n::DASH, 162.0, 269.0, true),
+                    sign(DPad([true; 4]), &n::DODGE, 162.0, 287.0, true),
+                ],
+                lines: &[
+                    &[(175.0, 251.0), (169.0, 251.0)],
+                    &[(175.0, 269.0), (169.0, 269.0)],
+                    &[(175.0, 287.0), (169.0, 287.0)],
+                    &[(175.0, 251.0), (175.0, 287.0)],
+                    &[(175.0, 251.0), (215.1, 251.0), (215.1, 220.9)],
+                ],
+                dots: &[(215.1, 220.9)],
+            },
+            Group { signs: &[sign(Stick("R"), &n::KNIFE_PRESS, 264.1, 251.0, false)], lines: &[&[(264.1, 244.0), (264.1, 217.0)]], dots: &[(264.1, 217.0)] },
+        ],
     }
-    out
+};
+
+/// How far the names may go, and a name's distance from its button and the
+/// next one's in its row.
+const NAMES: [f32; 2] = [46.0, 434.0];
+const NAME_AIR: f32 = 4.0;
+
+impl Device {
+    fn signs(&self) -> impl Iterator<Item = &Sign> {
+        self.groups.iter().flat_map(|g| g.signs)
+    }
+
+    /// The name of `s` as it is written: its left end, its size, its width.
+    fn name(&self, s: &Sign, width: impl Fn(&str, f32) -> f32) -> (f32, f32, f32) {
+        let half = s.prompt.width() / 2.0;
+        let row = || self.signs().filter(|o| (o.at.1 - s.at.1).abs() < 11.0);
+        let text = pick(s.name);
+        let room = if s.left {
+            let end = row().filter(|o| o.at.0 < s.at.0).map(|o| o.at.0 + o.prompt.width() / 2.0 + NAME_AIR).fold(NAMES[0], f32::max);
+            s.at.0 - half - NAME_AIR - end
+        } else {
+            let end = row().filter(|o| o.at.0 > s.at.0).map(|o| o.at.0 - o.prompt.width() / 2.0 - NAME_AIR).fold(NAMES[1], f32::min);
+            end - s.at.0 - half - NAME_AIR
+        };
+        let mut size = if crate::lang::chinese() { TEXT - 1.0 } else { TEXT };
+        while width(text, size) > room && size > 7.0 {
+            size -= 0.25;
+        }
+        let w = width(text, size);
+        (if s.left { s.at.0 - half - NAME_AIR - w } else { s.at.0 + half + NAME_AIR }, size, w)
+    }
 }
 
-/// The outline moved out by `d` (each point along its corner's normal, so
-/// the rim is even all round, unlike a scaled copy).
-fn grow(pts: &[(f32, f32)], d: f32) -> Vec<(f32, f32)> {
-    let m = pts.len();
-    let area: f32 = (0..m).map(|i| pts[i].0 * pts[(i + 1) % m].1 - pts[(i + 1) % m].0 * pts[i].1).sum();
-    let out = if area > 0.0 { 1.0 } else { -1.0 };
-    (0..m)
-        .map(|i| {
-            let (a, b, c) = (pts[(i + m - 1) % m], pts[i], pts[(i + 1) % m]);
-            let norm = |p: (f32, f32), q: (f32, f32)| {
-                let (dx, dy) = (q.0 - p.0, q.1 - p.1);
-                let l = (dx * dx + dy * dy).sqrt().max(1e-4);
-                (dy / l * out, -dx / l * out)
-            };
-            let (n1, n2) = (norm(a, b), norm(b, c));
-            let (nx, ny) = (n1.0 + n2.0, n1.1 + n2.1);
-            let l = (nx * nx + ny * ny).sqrt().max(1e-4);
-            // Miter length, capped for sharp corners.
-            let cos = (l / 2.0).max(0.5);
-            (b.0 + nx / l * d / cos, b.1 + ny / l * d / cos)
-        })
-        .collect()
-}
-
-/// The controller's outline around its centre: the right half, mirrored.
-fn controller_outline() -> Vec<(f32, f32)> {
-    let right = [
-        (0.0, -27.0),
-        (22.0, -28.0),
-        (40.0, -32.0),
-        (54.0, -29.0),
-        (63.0, -19.0),
-        (70.0, -2.0),
-        (76.0, 20.0),
-        (78.0, 38.0),
-        (72.0, 48.0),
-        (60.0, 49.0),
-        (48.0, 38.0),
-        (36.0, 25.0),
-        (20.0, 21.0),
-    ];
-    let mut pts: Vec<(f32, f32)> = right.to_vec();
-    pts.push((0.0, 21.0));
-    pts.extend(right[1..].iter().rev().map(|&(x, y)| (-x, y)));
-    smooth(&pts, 5)
-}
-
-/// The controller: an Xbox-style drawing, and the actions.
+/// The controller, a line from each group of its buttons to what they do.
 fn controller() -> Vec<Ui> {
     let mut ui = Vec::new();
     title(&mut ui, pick(&CONTROLLER_TITLE));
-    // Drawn around (0, 0), then scaled into place.
-    let mut d = Vec::new();
-    // Triggers (behind) and bumpers along the top.
-    for side in [-1.0f32, 1.0] {
-        let x = if side < 0.0 { -54.0 } else { 34.0 };
-        d.push(Ui::RoundRect([x, -45.0, 20.0, 12.0], 4.0, TEAL, [0.10, 0.30, 0.27, 1.0]));
-        let bumper: Vec<(f32, f32)> =
-            [(26.0, -30.0), (40.0, -37.0), (55.0, -35.0), (64.0, -26.0), (60.0, -24.0), (52.0, -30.0), (40.0, -32.0), (26.0, -27.0)]
-                .iter()
-                .map(|&(x, y)| (x * side, y))
-                .collect();
-        d.push(Ui::Poly(bumper, TEAL_HI, TEAL));
+    let d = &XBOX;
+    ui.extend(d.art.iter().map(|a| match *a {
+        Art::R(r, c) => Ui::Rect(r, c),
+        Art::RR(r, rad, a, b) => Ui::RoundRect(r, rad, a, b),
+        Art::C(c, r, col) => Ui::Circle(c, r, col),
+        Art::P(p, a, b) => Ui::Poly(p.to_vec(), a, b),
+    }));
+    for &(l, c, colour) in d.letters {
+        // (Over the coloured dot of the drawing.)
+        ui.push(Ui::Circle(c, 5.0, INK));
+        ui.push(Ui::Label((c.0 - label_width(l, 8.0) / 2.0, c.1), l.into(), 8.0, colour));
     }
-    let outline = controller_outline();
-    d.push(Ui::Poly(grow(&outline, 1.6), TEAL_HI, TEAL));
-    d.push(Ui::Poly(outline, BODY, BODY_LOW));
-    // Left stick (top left) and right stick (bottom right), in their wells.
-    for (x, y) in [(-40.0, -9.0), (20.0, 12.0)] {
-        d.push(Ui::Circle((x, y), 11.0, WELL));
-        stick(&mut d, (x, y), 8.5);
-    }
-    // D-pad (bottom left), in its well.
-    d.push(Ui::Circle((-20.0, 12.0), 10.5, WELL));
-    dpad(&mut d, (-20.0, 12.0), 8.0, [true; 4]);
-    // Face buttons in their colours: Y top, B right, A bottom, X left.
-    let face = [
-        (40.0, -19.0, [0.95, 0.80, 0.25, 1.0]),
-        (49.0, -9.0, [0.90, 0.30, 0.25, 1.0]),
-        (40.0, 1.0, [0.40, 0.80, 0.30, 1.0]),
-        (31.0, -9.0, [0.30, 0.55, 0.95, 1.0]),
-    ];
-    for (x, y, colour) in face {
-        d.push(Ui::Circle((x, y), 5.4, colour));
-        d.push(Ui::Circle((x, y), 4.2, INK));
-        d.push(Ui::Circle((x, y), 2.4, [colour[0], colour[1], colour[2], 0.6]));
-    }
-    // Guide button, then View and Menu below it.
-    d.push(Ui::Circle((0.0, -17.0), 6.5, TEAL_HI));
-    d.push(Ui::Circle((0.0, -17.0), 5.0, [0.10, 0.30, 0.27, 1.0]));
-    d.push(Ui::Circle((0.0, -17.0), 2.6, TEAL_HI));
-    for (x, view) in [(-12.0, true), (12.0, false)] {
-        d.push(Ui::Circle((x, -5.0), 3.6, DIM));
-        d.push(Ui::Circle((x, -5.0), 2.8, INK));
-        if view {
-            view_glyph(&mut d, (x, -5.0), 0.55, TEAL_HI);
-        } else {
-            for dy in [-1.0, 0.0, 1.0] {
-                d.push(Ui::Rect([x - 1.3, -5.0 + dy - 0.25, 2.6, 0.5], TEAL_HI));
+    for (w, colour) in [(1.9, [INK[0], INK[1], INK[2], 0.75]), (0.75, TEAL)] {
+        for l in d.groups.iter().flat_map(|g| g.lines) {
+            for p in l.windows(2) {
+                let ((x0, y0), (x1, y1)) = (p[0], p[1]);
+                ui.push(Ui::Rect([x0.min(x1) - w / 2.0, y0.min(y1) - w / 2.0, (x1 - x0).abs() + w, (y1 - y0).abs() + w], colour));
             }
         }
     }
-    ui.extend(d.into_iter().map(|u| u.scaled(0.92, DRAWING)));
-    use names as n;
-    use Prompt::*;
-    let rows: [(usize, Prompt, &Word); 16] = [
-        (0, Stick("L"), &n::MOVE),
-        (0, DPad([false, true, false, false]), &n::TURN),
-        (0, DPad([true, false, false, false]), &n::DASH),
-        (0, DPad([true; 4]), &n::DODGE),
-        (0, Pill(&["LT"]), &n::AIM),
-        (0, Stick("R"), &n::KNIFE_PRESS),
-        (0, View, &n::CONTROLS),
-        (0, Face(Pad::Menu), &n::PAUSE),
-        (1, Pill(&["LB"]), &n::PREVIOUS),
-        (1, Pill(&["RB"]), &n::QUICK),
-        (1, Stick("L"), &n::AIMING),
-        (1, Pill(&["RT"]), &n::FIRE),
-        (1, Face(Pad::Face("A")), &n::INTERACT),
-        (1, Face(Pad::Face("X")), &n::RELOAD),
-        (1, Face(Pad::Face("Y")), &n::INVENTORY),
-        (1, Face(Pad::Face("B")), &n::HEAL),
-    ];
-    let mut count = [0; 2];
-    for (col, p, label) in rows {
-        row(&mut ui, col, count[col], p, label, PAD_LABEL_X);
-        count[col] += 1;
+    for &c in d.groups.iter().flat_map(|g| g.dots) {
+        ui.push(Ui::Circle(c, 2.3, INK));
+        ui.push(Ui::Circle(c, 1.6, TEAL_HI));
+    }
+    for s in d.signs() {
+        s.prompt.draw(&mut ui, s.at.0 - s.prompt.width() / 2.0, s.at.1);
+        let (x, size, _) = d.name(s, label_width);
+        ui.push(Ui::Label((x, s.at.1), pick(s.name).into(), size, WHITE));
     }
     ui
 }
@@ -528,9 +552,10 @@ fn keyboard() -> Vec<Ui> {
     // Keys: (name, x, y, width) from the drawing's top left.
     let (ox, oy) = (172.0, 59.0);
     let k = 17.0;
-    let keys: [(&str, f32, f32, f32); 13] = [
+    let keys: [(&str, f32, f32, f32); 14] = [
         ("Esc", 0.0, 0.0, 22.0),
         ("F1", 28.0, 0.0, k),
+        ("F2", 47.0, 0.0, k),
         ("Tab", 0.0, 22.0, 24.0),
         ("Q", 26.0, 22.0, k),
         ("W", 45.0, 22.0, k),
@@ -550,7 +575,7 @@ fn keyboard() -> Vec<Ui> {
     mouse(&mut ui, [ox + 122.0, oy + 14.0, 32.0, 56.0], None);
     use names as n;
     use Prompt::*;
-    let rows: [(usize, Prompt, &Word); 16] = [
+    let rows: [(usize, Prompt, &Word); 17] = [
         (0, Keys(&["WASD"]), &n::MOVE),
         (0, Keys(&["Shift", "S"]), &n::TURN),
         (0, Keys(&["Shift", "W"]), &n::DASH),
@@ -563,14 +588,15 @@ fn keyboard() -> Vec<Ui> {
         (1, Mouse(Click::Left), &n::FIRE),
         (1, Mouse(Click::Move), &n::AIMING),
         (1, Mouse(Click::Wheel), &n::SWAP),
+        (1, Keys(&["Space"]), &n::QUICK),
         (1, Keys(&["Tab"]), &n::INVENTORY),
         (1, Keys(&["Esc"]), &n::PAUSE),
-        (1, Keys(&["F1"]), &n::CONTROLS),
-        (1, Keys(&["Space"]), &n::QUICK),
+        (1, Keys(&["F1"]), &n::BOARD),
+        (1, Keys(&["F2"]), &n::CONTROLS),
     ];
     let mut count = [0; 2];
     for (col, p, label) in rows {
-        row(&mut ui, col, count[col], p, label, KEY_LABEL_X);
+        row(&mut ui, col, count[col], p, label);
         count[col] += 1;
     }
     ui
@@ -583,11 +609,84 @@ mod tests {
     #[test]
     fn every_name_in_every_language() {
         use names::*;
-        for w in [MOVE, TURN, DASH, AIM, AIMING, FIRE, DODGE, KNIFE, KNIFE_PRESS, INTERACT, RELOAD, SWAP, PREVIOUS, QUICK, HEAL, INVENTORY, PAUSE, CONTROLS] {
+        for w in [MOVE, TURN, DASH, AIM, AIMING, FIRE, DODGE, KNIFE, KNIFE_PRESS, INTERACT, RELOAD, SWAP, PREVIOUS, QUICK, HEAL, INVENTORY, PAUSE, BOARD, CONTROLS] {
             crate::lang::tests::check(&w);
         }
         crate::lang::tests::check(&KEYBOARD_TITLE);
         crate::lang::tests::check(&CONTROLLER_TITLE);
+    }
+
+    /// The gap between two rectangles (left, top, right, bottom); below 0:
+    /// they overlap.
+    fn gap(a: [f32; 4], b: [f32; 4]) -> f32 {
+        (a[0] - b[2]).max(b[0] - a[2]).max(a[1] - b[3]).max(b[1] - a[3])
+    }
+
+    /// Every line leads from its buttons to the drawing without touching
+    /// another group's line, sign or name, in every language.
+    #[test]
+    fn the_controllers_lines_never_cross() {
+        // About the game's letters (the tests have no font).
+        let width = |t: &str, size: f32| t.chars().map(|c| if c.is_ascii() || "áéíóúüñçèêÉ".contains(c) { 0.29 } else { 1.0 }).sum::<f32>() * size;
+        for d in [&XBOX] {
+            let mut segments = Vec::new();
+            for (g, group) in d.groups.iter().enumerate() {
+                for p in group.lines.iter().flat_map(|l| l.windows(2)) {
+                    let ((x0, y0), (x1, y1)) = (p[0], p[1]);
+                    assert!(x0 == x1 || y0 == y1, "a slanted line at {x0} {y0}");
+                    segments.push((g, [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]));
+                }
+                assert!(!group.dots.is_empty());
+                for &c in group.dots {
+                    assert!(group.lines.iter().any(|l| l.contains(&c)), "no line ends on the dot at {c:?}");
+                }
+            }
+            for (i, a) in segments.iter().enumerate() {
+                for b in &segments[i + 1..] {
+                    assert!(a.0 == b.0 || gap(a.1, b.1) >= 5.0, "lines {a:?} {b:?}");
+                }
+            }
+            for lang in 0..5 {
+                let mut boxes = Vec::new();
+                for (g, group) in d.groups.iter().enumerate() {
+                    for s in group.signs {
+                        let (x, y) = s.at;
+                        let half = s.prompt.width() / 2.0;
+                        boxes.push((g, [x - half, y - 6.5, x + half, y + 6.5]));
+                        // (The width as `name` works it out, for this language's word.)
+                        let one: &'static Word = Box::leak(Box::new([s.name[lang]; 5]));
+                        let (nx, _, w) = d.name(&Sign { prompt: s.prompt, name: one, at: s.at, left: s.left }, width);
+                        boxes.push((g, [nx, y - 5.0, nx + w, y + 5.0]));
+                    }
+                }
+                for (i, a) in boxes.iter().enumerate() {
+                    assert!(a.1[0] >= 42.0 && a.1[2] <= 438.0 && a.1[3] <= 310.0, "outside {a:?}");
+                    for b in &boxes[i + 1..] {
+                        assert!(gap(a.1, b.1) >= 1.5, "{lang}: {a:?} {b:?}");
+                    }
+                    for s in &segments {
+                        assert!(gap(s.1, a.1) >= if s.0 == a.0 { -0.5 } else { 3.0 }, "{lang}: line {s:?} {a:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// F1 is the leaderboard, F2 the controls, on the picture and its icons.
+    #[test]
+    fn the_key_map() {
+        let text = |ui: Vec<Ui>| ui.into_iter().filter_map(|u| if let Ui::Label(_, t, ..) = u { Some(t) } else { None }).collect::<Vec<_>>();
+        let k = text(keyboard());
+        let after = |key: &str| k[k.iter().rposition(|t| t == key).unwrap() + 1].clone();
+        assert_eq!(after("F1"), pick(&names::BOARD));
+        assert_eq!(after("F2"), pick(&names::CONTROLS));
+        assert_eq!(after("Esc"), pick(&names::PAUSE));
+        let c = text(controller());
+        assert!(c.iter().any(|t| t == pick(&names::BOARD)) && !c.iter().any(|t| t == pick(&names::CONTROLS)));
+        assert!(text(icons(Scheme::Keyboard, true, true)).contains(&"F1".to_string()));
+        // Coin Shoot: only the pause.
+        assert_eq!(text(icons(Scheme::Keyboard, true, false)), ["Esc"]);
+        assert!(icons(Scheme::Controller, false, false).is_empty());
     }
 
     #[test]

@@ -60,6 +60,8 @@ enum Pic {
     Settings,
     /// The pause menu.
     Pause,
+    /// Your place and the leaderboard.
+    Board,
     /// Down, and then the one who did it.
     Revenge,
 }
@@ -266,6 +268,8 @@ fn pressed(at: (f32, f32), pages: bool) -> Option<i32> {
 pub fn pump(h: &mut Host) {
     if shown() || crate::lyt::raw_buttons().iter().any(|b| b.name == crate::langpage::HOW_TO_PLAY) {
         crate::textures::want_help(h);
+        crate::textures::want_faces(h);
+        crate::textures::want_board(h);
     }
 }
 
@@ -362,7 +366,7 @@ fn page((topic, n): At, scheme: Scheme) -> Vec<Ui> {
         return keys(n, scheme);
     }
     let p = &TOPICS[topic].pages[n];
-    let mut ui = picture(p.pic);
+    let mut ui = picture(p.pic, scheme);
     ui.push(centred(pick(&p.title), HEAD_Y, HEAD, TITLE));
     for (i, line) in lay(pick(&p.text), TEXT, W, scheme).into_iter().enumerate() {
         let cy = TEXT_Y + TEXT_STEP * i as f32;
@@ -398,10 +402,11 @@ const ITEMS: Word = ["Items & Menus", "Objets et menus", "Ítems y menús", "道
 fn rows(n: usize, scheme: Scheme) -> (&'static Word, Vec<(Prompt, &'static Word)>) {
     use names::*;
     let pad = scheme == Scheme::Controller;
-    let rows: [(&str, &Word); 8] = if n == 0 {
-        [("Move", &MOVE), ("Turn", &TURN), ("Dash", &DASH), ("Aim", &AIM), ("AimMove", &AIMING), ("Fire", &FIRE), ("Dodge", &DODGE), ("Knife", if pad { &KNIFE_PRESS } else { &KNIFE })]
+    let rows: Vec<(&str, &Word)> = if n == 0 {
+        vec![("Move", &MOVE), ("Turn", &TURN), ("Dash", &DASH), ("Aim", &AIM), ("AimMove", &AIMING), ("Fire", &FIRE), ("Dodge", &DODGE), ("Knife", if pad { &KNIFE_PRESS } else { &KNIFE })]
     } else {
-        [("Interact", &INTERACT), ("Reload", &RELOAD), ("Swap", if pad { &PREVIOUS } else { &SWAP }), ("Quick", &QUICK), ("Heal", &HEAL), ("Inventory", &INVENTORY), ("Pause", &PAUSE), ("Controls", &CONTROLS)]
+        // (A controller has no button for the controls picture: the pause menu's.)
+        vec![("Interact", &INTERACT), ("Reload", &RELOAD), ("Swap", if pad { &PREVIOUS } else { &SWAP }), ("Quick", &QUICK), ("Heal", &HEAL), ("Inventory", &INVENTORY), ("Pause", &PAUSE), ("Leaderboard", &BOARD), if pad { ("", &CONTROLS) } else { ("Controls", &CONTROLS) }]
     };
     ([&FIGHTING, &ITEMS][n], rows.into_iter().filter_map(|(k, l)| Some((key(k, scheme)?, l))).collect())
 }
@@ -427,7 +432,9 @@ fn key(name: &str, scheme: Scheme) -> Option<Prompt> {
         "Heal" => (Keys(&["Q"]), Face(Pad::Face("B"))),
         "Inventory" => (Keys(&["Tab"]), Face(Pad::Face("Y"))),
         "Pause" => (Keys(&["Esc"]), Face(Pad::Menu)),
-        "Controls" => (Keys(&["F1"]), View),
+        "Leaderboard" => (Keys(&["F1"]), View),
+        // (The text says "on the keyboard".)
+        "Controls" => (Keys(&["F2"]), Keys(&["F2"])),
         "Color" => (Either(&["Q", "E"]), Pill(&["LB", "RB"])),
         // The same in both: joining takes a controller, and the mouse's
         // sign stands for a word the Chinese font can't write.
@@ -573,7 +580,10 @@ fn cell(ui: &mut Vec<Ui>, (col, row): (usize, usize), [x, y, w, h]: R, at: R, cu
 /// The pause menu's window is 158 high, from y 66 on.
 const PAUSE_K: f32 = PICTURE[3] / 158.0;
 
-fn picture(p: Pic) -> Vec<Ui> {
+/// The leaderboard's picture is the whole width of the screen, small.
+const BOARD_K: f32 = PICTURE[2] / 480.0;
+
+fn picture(p: Pic, scheme: Scheme) -> Vec<Ui> {
     let mut ui = Vec::new();
     let [x, y, w, h] = PICTURE;
     let k = w / CELL.0;
@@ -610,6 +620,10 @@ fn picture(p: Pic) -> Vec<Ui> {
             s([x + w - 104.0, y + 57.0, 104.0, selector::H], words[1].0, &words[1].1, words[1].2);
         }
         Pic::Pause => ui.extend(crate::pauseui::sample().into_iter().map(|u| u.scaled(PAUSE_K, (MID - 240.0 * PAUSE_K, y - 66.0 * PAUSE_K)))),
+        Pic::Board => {
+            let all = crate::leaderboard::sample().into_iter().chain([crate::pauseui::disc()]).chain(crate::controls::icons(scheme, true, true));
+            ui.extend(all.map(|u| u.scaled(BOARD_K, (x, y))));
+        }
         Pic::Revenge => {
             let half = CELL.0 / 2.0;
             cell(&mut ui, (2, 3), [8.0, 0.0, half, CELL.1], [x, y, w / 2.0, h], [true, true]);
@@ -630,8 +644,8 @@ mod tests {
     }
 
     #[test]
-    fn thirteen_topics_and_35_pages() {
-        assert_eq!((0..TOPICS.len()).map(pages).collect::<Vec<_>>(), [2, 3, 2, 4, 4, 3, 3, 4, 1, 2, 1, 2, 4]);
+    fn thirteen_topics_and_36_pages() {
+        assert_eq!((0..TOPICS.len()).map(pages).collect::<Vec<_>>(), [2, 3, 2, 4, 4, 3, 4, 4, 1, 2, 1, 2, 4]);
         // All in the list's window.
         let last = row(TOPICS.len() - 1);
         assert!(last[1] + last[3] <= LIST[1] + LIST[3]);

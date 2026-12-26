@@ -110,6 +110,11 @@ enum Frame {
     /// The port's own: the pause for everyone (pause8.rs): player 1's state
     /// of it, or what a guest asks.
     Pause = 13,
+    // (14: online play's.)
+    /// The port's own: how many players each player has killed (kills.rs). A
+    /// guest: its own player, number (u16 LE), which count it is of (u32
+    /// LE), 7 bytes. The host: 0xff, all 8 (u16 LE each), 17 bytes.
+    Kills = 15,
 }
 
 impl Frame {
@@ -128,6 +133,7 @@ impl Frame {
             11 => Frame::Score,
             12 => Frame::Lobby,
             13 => Frame::Pause,
+            15 => Frame::Kills,
             _ => return None,
         })
     }
@@ -824,6 +830,7 @@ fn poll(s: &mut Session, extra_hosts: &[String]) -> Vec<Event> {
                 Some(Frame::Tag) if p.connected && payload.len() == 3 => p.tag = Some([payload[0], payload[1], payload[2]]),
                 Some(Frame::Colors) if p.connected => crate::recolor::on_sync(&payload),
                 Some(Frame::Pause) if p.connected => crate::pause8::on_message(&payload),
+                Some(Frame::Kills) if p.connected => crate::kills::on_message(&payload, crate::pause8::now()),
                 Some(Frame::Lobby) if p.connected => crate::matchscr::on_message(&payload, s.mode == MODE_CLIENT),
                 Some(Frame::Score) if p.connected && s.mode != MODE_CLIENT && payload.len() == 5 => {
                     events.push(Event::Score(payload[0] as u32, i32::from_le_bytes(payload[1..5].try_into().unwrap())));
@@ -989,6 +996,11 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
     send_colors();
     for m in crate::pause8::messages() {
         send_all(Frame::Pause, &m);
+    }
+    if crate::leaderboard::here(h) {
+        if let Some(m) = crate::kills::messages(h, crate::pause8::now()) {
+            send_all(Frame::Kills, &m);
+        }
     }
     let extra = EXTRA_HOSTS.lock().unwrap().clone();
     let ids: Vec<u32> = SESSIONS.lock().unwrap().as_ref().map_or(Vec::new(), |m| m.keys().copied().collect());

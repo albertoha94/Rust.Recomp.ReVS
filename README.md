@@ -60,10 +60,10 @@ it yet, please report what you find. ❌ Not available.
 | Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
 | Language (main menu > the wrench > Language): Simplified and Traditional Chinese too; "Default" follows your computer's language; Esc / B leaves without changing anything | ✅ Tested (by script; "Default" on Windows, a Mac in Spanish and a Steam Deck in English) |
 | How to Play (main menu > the wrench): rewritten for the PC, 13 topics on one screen, with the keys or buttons you use, in all five languages | ✅ Tested on Windows (by script) |
-| Controls picture (F1 / View in a match) in all five languages | ✅ Tested on Windows (by script) |
-| Help ("?") on Select / F1, moved to the top left under the title bar | ✅ Tested |
+| Leaderboard: hold F1 / View in a match to see everyone's score and kills; your place is always at the top left (not in Coin Shoot) | ✅ Tested on Windows (by script) |
+| Controls picture (F2, or "Controls" on the pause menu) in all five languages | ✅ Tested on Windows (by script) |
+| Help ("?") on Select / F2, moved to the top left under the title bar | ✅ Tested |
 | Online Match greyed on the main menu (not pressable by controller, keyboard or mouse) | ✅ Tested |
-| Match scoreboard (P1-P4) moved down a little, under the header's message | ✅ Tested |
 | Lobby: a colour ball on each player's portrait (LB / RB or Q / E change it); results and records show it too | ✅ Tested |
 | Title screen: "Tap" reads "Press any key", in the same style and in the game's language | ✅ Tested |
 | Main menu logo: drawn sharp, from the title screen's logo | ✅ Tested |
@@ -195,9 +195,9 @@ and with others on this PC. Computer players fill the match up to the number you
   and Laser Sight they change the value).
 - Total Results and Player Kills show the players in the same rows as this screen, your own in green. In a Team match
   team A is on the left, team B on the right, with WIN and LOSE at the top. Turn the six pages with Q / E or LB / RB, the
-  small arrows at the page number, or the mouse wheel over it; F1 / View open the help.
+  small arrows at the page number, or the mouse wheel over it; F2 / View open the help.
 - Alone, "End match" in the pause ends the match and comes back to this screen (no results, no records).
-- **F1** / View shows a short help page.
+- **F2** / View shows a short help page.
 - Computer players wear a colour nobody else in the match wears, unless you pick one for them (nor do two people: the later one gets the next free colour). The score list,
   the loading screen, Total Results and Player Kills list every player. Computer players are numbered after the game's own (with 2 people: COM 1 to COM 6).
 - Mines, grenades and barrels work for every player.
@@ -309,8 +309,8 @@ In menus the keys press the game's own touch buttons, so everything the touch sc
 mouse. In a match the mouse pointer is hidden and stays in the window: with the weapon raised, moving the mouse aims,
 and the left button fires instead of touching the screen; the pointer is back in the pause, the inventory and the menus, and Alt+Tab frees it (it also pauses the
 match). In menus the D-pad, the left stick, the arrows or W A S D move the selection box, A /
-Enter / Space press it, and B / Esc / the right mouse button go back; the pointer shows when the mouse moves. In a match,
-F1 / View shows these pictures:
+Enter / Space press it, and B / Esc / the right mouse button go back, F2 / View open the help; the pointer shows when the mouse moves. In a match,
+F2, or "Controls" on the pause menu, shows these pictures:
 
 ![Keyboard and mouse controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.5.3/controls_keyboard_mouse.png)
 
@@ -333,9 +333,14 @@ F1 / View shows these pictures:
 | quick heal: First Aid Spray, else G+R herb, G+G herb, green herb (none, full health or dying: the game's error sound) | B | Q |
 | inventory (Y / Tab again, or B / Esc, closes it; in it, Equip / Use is RT or 1) | Y | Tab |
 | pause (split-screen: for everyone; in the inventory Esc only closes it) | Start | Esc |
-| controls picture (on / off; follows the scheme in use) | View | F1 |
+| leaderboard (hold; the match goes on; not in Coin Shoot) | View | F1 |
+| controls picture (on / off; follows the scheme in use) | pause menu > Controls | F2 |
 
 How to Play (main menu > the wrench) explains the game with these keys: up / down choose a topic, Q / E or LB / RB turn its pages.
+
+Leaderboard: the mark at the top left is your place, with an arrow for a moment when it changes, over your menace gauge.
+Hold F1 / View for everyone's place, name, score, kills and gauge. In a Team match the mark is your team's shield and
+place, and the leaderboard shows the two teams beside each other.
 
 Quick inventory: hold the key to see what you carry, put the box on an item (with Space the mouse's cursor shows on the list) and let go. Weapons and grenades go in your
 hand, ammo reloads, healing items are used at once. Dark items can't be used now. Let go with the box on the weapon

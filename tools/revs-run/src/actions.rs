@@ -91,7 +91,7 @@ impl Act {
         match self {
             Act::Select | Act::Close => &["Enter"],
             Act::Back | Act::Cancel | Act::Continue | Act::Quit => &["Esc"],
-            Act::Help => &["F1"],
+            Act::Help => &["F2"],
             // No key: Enter on the selected OK does it.
             Act::Ok => &[],
             Act::Change | Act::Colour | Act::Page => &["Q", "E"],

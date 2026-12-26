@@ -231,19 +231,13 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
         upload_big(g, w, h, &px);
         st.replaced.insert(tex);
     }
-    if let Some(style) = label_style(key).filter(|_| crate::eight::layout()) {
-        add_score_labels(g, tex_w / w, w, h, style);
-        add_result_labels(g, tex_w / w, w, h, style);
-    }
+    add_art(g, key, tex_w);
     if key == MARK_SHEET {
         *MARKS.lock().unwrap() = Some((tex, None));
         let lang = MARK_LANG.load(std::sync::atomic::Ordering::Relaxed);
         if lang <= 0xff {
             mark_row(lang as u8);
         }
-    }
-    if let Some(png) = rank_png(key).filter(|_| crate::eight::layout()) {
-        add_ranks(g, tex_w / w, w, h, png);
     }
     if key == TITLE_SHEET {
         add_title_credit(g, tex_w / w, w, h);
@@ -491,7 +485,10 @@ pub fn sheet(s: Sheet) -> Option<(u32, f32, f32)> {
             Faces::Ready(tex) => tex,
             _ => return None,
         },
-        None => return None,
+        None => match own_copy(s) {
+            Some(tex) => tex,
+            None => return None,
+        },
     };
     Some((tex, size.0, size.1))
 }
@@ -500,7 +497,8 @@ pub fn sheet(s: Sheet) -> Option<(u32, f32, f32)> {
 enum Faces {
     No,
     /// Being read and enlarged, on a thread of its own.
-    Coming(std::sync::mpsc::Receiver<Option<(u32, u32, Vec<u8>)>>),
+    /// (its hash as the game's upload would have.)
+    Coming(u64, std::sync::mpsc::Receiver<Option<(u32, u32, Vec<u8>)>>),
     Ready(u32),
     Failed,
 }
@@ -529,10 +527,55 @@ pub fn want_help(h: &mut crate::Host) {
     want_own(h, &HELP, "2d_howto_01.mct", "How to Play's pictures");
 }
 
+/// The port's copies of the sheets the leaderboard draws from, for where the
+/// game's own aren't: the language they are for, and each one.
+static BOARD: Mutex<(usize, [Faces; 3])> = Mutex::new((usize::MAX, [Faces::No, Faces::No, Faces::No]));
+const BOARD_SHEETS: [(Sheet, [&str; 5], &str); 3] = [
+    (Sheet::Ranks, ["2d_cmn_07_en.mct", "2d_cmn_07_fr.mct", "2d_cmn_07_sp.mct", "2d_cmn_07_ch1.mct", "2d_cmn_07_ch2.mct"], "the places' sheet"),
+    (Sheet::Labels, ["2d_cmn_02_en.mct", "2d_cmn_02_fr.mct", "2d_cmn_02_sp.mct", "2d_cmn_02_ch1.mct", "2d_cmn_02_ch2.mct"], "the labels' sheet"),
+    (Sheet::Hud, ["2d_cmn_14.mct"; 5], "the HUD's sheet"),
+];
+
+fn own_copy(s: Sheet) -> Option<u32> {
+    let k = BOARD_SHEETS.iter().position(|b| b.0 == s)?;
+    match BOARD.lock().unwrap().1[k] {
+        Faces::Ready(tex) => Some(tex),
+        _ => None,
+    }
+}
+
+/// Loads those of them (as `want_faces`) that the game hasn't up now.
+pub fn want_board(h: &mut crate::Host) {
+    let lang = crate::lang::index();
+    let mut b = BOARD.lock().unwrap();
+    if b.0 != lang {
+        for f in b.1.iter_mut() {
+            if let Faces::Ready(tex) = std::mem::replace(f, Faces::No) {
+                // SAFETY: the game's thread; the context is made current first.
+                if let Some(g) = h.gfx.as_mut() {
+                    let _g = g.gl();
+                    unsafe { gl21::DeleteTextures(1, &tex) };
+                }
+            }
+        }
+        b.0 = lang;
+    }
+    for (f, (s, files, what)) in b.1.iter_mut().zip(BOARD_SHEETS) {
+        let coming = matches!(f, Faces::Coming(..));
+        let there = LIVE.lock().unwrap().iter().any(|l| l.0 == s);
+        if coming || matches!(f, Faces::No) && !there {
+            want_in(h, f, files[lang], what);
+        }
+    }
+}
+
 /// A sheet of the game's, read from Acv_Tex.bin by the port (`file`), loaded
 /// into `own` over the next passes.
 fn want_own(h: &mut crate::Host, own: &Mutex<Faces>, file: &str, what: &str) {
-    let mut f = own.lock().unwrap();
+    want_in(h, &mut own.lock().unwrap(), file, what);
+}
+
+fn want_in(h: &mut crate::Host, f: &mut Faces, file: &str, what: &str) {
     match &*f {
         Faces::No => {
             let Some(d) = h.fs.bundle_file("Acv_Tex.bin") else {
@@ -564,9 +607,10 @@ fn want_own(h: &mut crate::Host, own: &Mutex<Faces>, file: &str, what: &str) {
                 });
                 let _ = tx.send(Some(made));
             });
-            *f = Faces::Coming(rx);
+            *f = Faces::Coming(key, rx);
         }
-        Faces::Coming(rx) => {
+        Faces::Coming(key, rx) => {
+            let key = *key;
             let got = match rx.try_recv() {
                 Ok(m) => m,
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
@@ -586,6 +630,7 @@ fn want_own(h: &mut crate::Host, own: &Mutex<Faces>, file: &str, what: &str) {
                 gl21::GenTextures(1, &mut tex);
                 gl21::BindTexture(gl21::TEXTURE_2D, tex);
                 upload_big(&mut *g, w, ht, &px);
+                add_art(&mut *g, key, w);
                 gl21::PixelStorei(gl21::UNPACK_ALIGNMENT, align);
                 gl21::BindTexture(gl21::TEXTURE_2D, bound as u32);
                 println!("textures: {what} (the port's copy), {w} x {ht}");
@@ -1023,6 +1068,22 @@ const RANK_SHEETS: [(u64, &[u8]); 5] = [
     (0x6ebd742e6140b661, include_bytes!("../assets/rank_6_8_zh.png")),
 ];
 pub const RANKS_AT: (u32, u32) = (260, 200);
+
+/// What the port adds to the bound sheet `key`, `tex_w` wide now, for players
+/// 5-8: their labels and places. (Both sheets are 512 x 256.)
+unsafe fn add_art(g: &mut dyn GLES, key: u64, tex_w: u32) {
+    let (w, h) = (512, 256);
+    if !crate::eight::layout() {
+        return;
+    }
+    if let Some(style) = label_style(key) {
+        add_score_labels(g, tex_w / w, w, h, style);
+        add_result_labels(g, tex_w / w, w, h, style);
+    }
+    if let Some(png) = rank_png(key) {
+        add_ranks(g, tex_w / w, w, h, png);
+    }
+}
 
 fn rank_png(key: u64) -> Option<&'static [u8]> {
     RANK_SHEETS.iter().find(|s| s.0 == key).map(|s| s.1)
