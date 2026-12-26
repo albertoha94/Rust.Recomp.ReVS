@@ -347,7 +347,8 @@ Choose your unedited Resident Evil: The Mercenaries VS. 1.10.10 .ipa (Resident_E
 
 The full log is in:
 $GAME/prepare.log"
-        say_error "$(head -n 20 "$STATE/prepare.err" 2>/dev/null | sed '1s/^setup failed/Setup failed/')$where"
+        why=$(head -n 20 "$STATE/prepare.err" 2>/dev/null | sed '1s/^setup failed/Setup failed/')
+        say_error "${why:-Setup stopped before it was done. Start the game again to go on with it.}$where"
         exit 1
     done
     # (The game takes this process over, so EXIT won't come.)

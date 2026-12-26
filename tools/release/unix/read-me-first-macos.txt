@@ -4,7 +4,8 @@ Resident Evil: The Mercenaries VS. (Rust.Recomp.ReVS) for macOS (Apple Silicon)
 No game files are included. The first time you open the app it asks for
 your own copy of the iOS game (Resident_Evil_Mercenaries_VS._1.10.10_ios_4.2.ipa,
 version 1.10.10, unedited), recompiles it on your Mac and upscales its images.
-That takes several minutes; the game starts by itself when it is done. From
+That takes about 10 minutes on an M1 MacBook Air, once; the game starts by
+itself when it is done. From
 then on the app starts the game straight away.
 
 1. Drag "RE Mercenaries VS" into Applications.
