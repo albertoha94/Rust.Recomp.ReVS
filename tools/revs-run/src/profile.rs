@@ -78,9 +78,9 @@ const KNIFE: Word = ["Knife", "Couteau", "Cuchillo", "匕首", "匕首"];
 const EXPLOSIVE: Word = ["Explosive", "Explosif", "Explosivo", "爆炸", "爆炸"];
 const FLASH: Word = ["Flash", "Aveuglant", "Cegadora", "闪光", "閃光"];
 const PHYSICAL: Word = ["Physical Attacks", "Attaques physiques", "Ataques físicos", "柔术", "柔術"];
-// (Approved word for word. The settings page's Chinese title, \u{79fb}\u{690d}\u{7248}..., has a letter the font lacks.)
+// (Approved word for word. The settings page by its own name: settingspage.rs `TITLE`.)
 const ERASES: Word = ["Deletes your name, records, statistics and game options.", "Efface votre nom, les records, les statistiques et les options du jeu.", "Borra tu nombre, récords, estadísticas y opciones del juego.", "将删除名字、记录、统计和游戏选项", "將刪除名字、記錄、統計和遊戲選項"];
-const STAYS: Word = ["Colors, laser sights and Recomp Settings stay.", "Les couleurs, les lasers et les Réglages du recomp restent.", "Se conservan los colores, los láseres y Ajustes del recomp.", "角色配色、雷射和 Recomp 设置会保留", "角色配色、雷射和 Recomp 設定會保留"];
+const STAYS: Word = ["Colors, laser sights and Recomp Settings stay.", "Les couleurs, les lasers et les Réglages du recomp restent.", "Se conservan los colores, los láseres y Ajustes del recomp.", "角色配色、雷射和移植版设置会保留", "角色配色、雷射和移植版設定會保留"];
 const NO_WAY_BACK: Word = ["This cannot be undone.", "C'est définitif.", "No se puede deshacer.", "删除后无法恢复", "刪除後無法恢復"];
 #[cfg(test)]
 const WORDS_ALL: [&Word; 55] = [&TITLE_WORD, &OVERVIEW, &MATCHES, &CHARACTERS, &WEAPONS, &STAGES, &FIGHTING, &COIN, &RESET, &PLAYED, &WINS, &RATE, &TIME, &BEST, &DEFEATED, &DEATHS, &FAV_CHARACTER, &FAV_WEAPON, &FAV_STAGE, &SINCE, &NONE, &BEFORE, &SPLIT_ONLY, &BY_TYPE, &BY_NUMBER, &BY_WITH, &FFA, &TEAM, &TOTAL, &PLAYERS_N, &AGAINST, &ALONE, &SPLIT, &EARLY, &EARLY_NOTE, &KILLS, &WITH, &PLAYERS, &CREATURES, &PEOPLE, &COMS, &REVENGE, &COMBO, &CREATURES_DEFEATED, &BOSSES, &RESCUED, &HEALED, &GIVEN, &KNIFE, &EXPLOSIVE, &FLASH, &PHYSICAL, &ERASES, &STAYS, &NO_WAY_BACK];
