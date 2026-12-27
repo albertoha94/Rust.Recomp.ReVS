@@ -292,7 +292,8 @@ pub mod tests {
     /// 弹彈 in "Reload": 0x5f39 / 0x5f48 in the font, 2026-12-23;
     /// 雷射 for "Laser Sight": 0x96f7, 0x5c04 in the font, 2026-12-24; \u{6fc0} of the other word for laser is not;
     /// 蓝藍红紅绿綠白 and 色: in the font; 黄黃棕橙灰紫青黑粉: not, the port adds them (zhfont.rs), 2026-12-25; 式: in the font;
-    /// the last lines, How to Play's (howto.rs) and the controls picture's: all in the font, 2026-12-24.)
+    /// How to Play's (howto.rs) and the controls picture's: all in the font, 2026-12-24; the last line, the
+    /// Profile's (profile.rs), 2026-12-26: \u{6cbb} \u{7597} of "to heal" are not.)
     const CHINESE: &str = "。中为交人他位余作你使供停備入关其出分切到加助单取可台各合同名后單回团團在型备复\
         多不失头定家对将將對少己已帮幫开弃待後復恢戏或战戰戲所手才把择按换捨接換擇操改敗断\
         斷无时明是時更最有束棄止正每法消游為無玩用由电画畫的真码确確碼离等类組結線續组结\
@@ -307,7 +308,8 @@ pub mod tests {
         硬示种秒积移種積空立筒算箭箱紅納累經綠緩練總红纳线练经绿缓習者而脫脱致臺與般若草\
         药获菜落著蓋薄藥處術补表被覆規視规视計設調謂變计设调谓象走起越跚蹒蹣身躲輸轉转输\
         迅近还进送逐通速造進道遭避還部都量鍵鎖锁键長长門間门间阱防附降限陷随隐隨隱零靠響\
-        項顯项飛飞首體高鬥魔點！（）排榜看记記边邊期";
+        項顯项飛飞首體高鬥魔點！（）排榜看记記边邊期\
+        资料資综綜胜利勝常统統提創领領给予給爆炸闪光閃删除录刪錄字配留";
 
     /// Every language has the word, in letters the game's font can draw.
     pub fn check(w: &Word) {

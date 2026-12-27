@@ -1528,6 +1528,48 @@ Spec `out/plans/how-to-play.md` (layout A), texts `out/plans/how-to-play-texts.m
 | `REVS_BOARDLOG=1` | every second: scores, menace, kills, which sheets are there; each change of place; the results' own kills page beside `kills::table` |
 | `REVS_BOARD_SCORES=F:S1,S2,..[;F:..]`, `REVS_BOARD_MENACE=` the same | from frame F the players' scores / gauges are these (this window's memory only) |
 
+## The Profile (2026-12-26)
+
+`stats.rs` (counting), `profile.rs` (screen); spec `out/plans/leaderboard-teams-profile.md` C, mocks `out/mocks/0.6/leaderboard-profile`
+(`profile.png`, `MEASURES.md`).
+
+- **What counts**: a match that opens its results (`BioVS_Hdl_GameResult1::OnInit` 0x175adc), all at once. Any other jump away from a match
+  being played adds 1 to `early`. A program that is closed or crashes adds nothing. Coin Shoot keeps its own records.
+- **Where the numbers come from**: scores and kills as the results show them; best combo +0x20 and revenge +0xc0 of the results'
+  `_tagBioVS_ScoreInfo` (`BioVS_CommonData` +0x468, your player's; the pages' `OnInit` 0x178448, 0x17baa8 read them), enemies +0x3c, 4 bytes
+  a kind (page 4, 0x179df8); bosses are the kinds 6-8, the Creatures menace points call (2-4: the other enemies, `mis_data`). +0x4 to +0x1c
+  are points, "Death Penalty" too, not counts. Deaths: `OnDeath` 0x12fc0c with your player's handler (a computer player's comes with its own).
+  (`OnKilledBossCreture` comes in every window, with the player who summoned it.) Rescued from a trap (Team): the answer to the helper's
+  call (`BioVS_PrtAnsHelpFromTrap` 0x8e15c, byte 2: freed), then `GM_CtrlMain_Player::HelpFromTrap` 0x13c28c, which runs for the helper only
+  (not `OnRescueAlly`: a computer player's help calls it too). A computer partner answers inside the call itself, in the helper's step 0;
+  a person's answer comes in step 1: both count, as for the game. Healed (Team, not yourself): `OnHealAlly` 0x12f864 from `Heal`. Given:
+  `OnPassItem` 0x12fa0c.
+- **Weapons**: the game doesn't keep them. A player: `BioVS_PrtDamage::OnRecieve` (0x79720) calls `OnKillPlayer` from 0x79c90, its message at its
+  frame's +0x80: byte 1 bits 3-4 the kind (0 physical, 1 gun, 2 knife, 3 blast; bit 7: a blast too), byte 2 bit 0 flash, byte 4 the gun (item number).
+  A creature: `OnDefeatCreature` (0x12ffb4) comes inside the damage function, just before the hit's own `OnHitWeapon` / `Knife` / `Bomb` /
+  `Flash` / `Grapple`. Grenades and mines are one kind ("Explosive").
+  The page "Attack Breakdown" counts hits and leaves out one on a player who is already down (byte 2 bit 1), so a kill can stand under
+  "Physical Attacks" with no such hit on the page.
+  A player who is down and runs out of time sends the same message with nothing in it but the kill (`_FrameDying` 0x140120, `GM_Ai_CtrlRpc`
+  0x1718a0: `01 02 00 00`): the kill then goes to what you hit that player with last (`OnHit` 0x12f558, called from `OnRecieve`).
+- **Ended early**: the pause's "End match" runs the match's own end, so its results step comes too: `pause8::ended()` tells it apart. A match
+  whose window is closed, or that crashes, is not counted at all.
+- **`port_stats.txt`** (save folder; each split-screen window its own): version, `since`, then "name number" by character, stage and weapon name;
+  unknown names stay. Written beside (`.new`) and renamed; a file that can't be read becomes `port_stats.broken1.txt`; one that can't be
+  opened is not written at all that time. `import_save` does not copy it.
+- **The game's "My Profile"** (online and split-screen only) is copied once into `old.*`: Overview's page 2, if it had any match.
+- **The screen** is How to Play's (jump -241) with `profile::up()`: howto.rs asks profile.rs for everything. flow.rs `profile_jump`: the main
+  menu's `BtnReset` goes there, Back to the main menu, "Reset Data" (a press on the hidden back button) to the game's question, its Cancel back.
+  The question is an overlay, and the game knows that from the task's own next id (`BioVS_CTTask` +0x18), not from the jump: that is set to
+  5 too. With only the jump changed the question opened by accident (a second jump, id 1), and once the game stood still instead.
+- **Reset Data** (`BioVS_UserData::Clear` with all flags, called from `BioVS_Hdl_Ttop_DataReset`: the game makes the same call at every
+  start, before it loads the save) starts the numbers again from that day, and deletes players 2-4's file.
+- The game counts conditions for its medals but never gives one, so there is no page for them.
+
+| Test switch | |
+|---|---|
+| `REVS_STATLOG=1` | each kill and creature with its weapon, the results' numbers, what is counted |
+
 ## Quick inventory (2026-12-23)
 
 Hold RB / Space: the game's quick-equip list (`GM_CtrlLyt_QuickEqp`), `quick.rs`. The port draws it and asks the game's own

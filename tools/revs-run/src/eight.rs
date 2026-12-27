@@ -1532,6 +1532,7 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
                 *k = [0; 8];
             }
             crate::kills::clear();
+            crate::stats::clear();
             // Player 3's is the last the game clears: then players 4-7's.
             if others() > 3 && c.r[1] == 3 {
                 // Clear zeroes m_aMenace / m_aScore 0-3 (unrolled): 4-7 too,

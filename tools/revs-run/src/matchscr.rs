@@ -1624,6 +1624,10 @@ fn main_menu(h: &Host, c: &mut Cpu, root: u32) {
         if let Some(o) = crate::lyt::find(h, coins, look, 0) {
             game_text(h, c, o, COIN_SHOOT_TEXT);
         }
+        // Reset Data is the last page of the Profile (profile.rs).
+        if let Some(o) = crate::lyt::find(h, root, "BtnReset", 0).and_then(|b| crate::lyt::find(h, b, look, 0)) {
+            crate::profile::title(h, c, o);
+        }
     }
 }
 

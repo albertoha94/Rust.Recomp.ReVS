@@ -61,6 +61,7 @@ it yet, please report what you find. ❌ Not available.
 | Language (main menu > the wrench > Language): Simplified and Traditional Chinese too; "Default" follows your computer's language; Esc / B leaves without changing anything | ✅ Tested (by script; "Default" on Windows, a Mac in Spanish and a Steam Deck in English) |
 | How to Play (main menu > the wrench): rewritten for the PC, 13 topics on one screen, with the keys or buttons you use, in all five languages | ✅ Tested on Windows (by script) |
 | Leaderboard: hold F1 / View in a match to see everyone's score and kills; your place is always at the top left (not in Coin Shoot) | ✅ Tested on Windows (by script) |
+| Profile (main menu, where Reset Data was): your matches, wins, characters, weapons and stages, counted from the first start of this version; Reset Data is its last page | ✅ Tested on Windows (by script) |
 | Controls picture (F2, or "Controls" on the pause menu) in all five languages | ✅ Tested on Windows (by script) |
 | Help ("?") on Select / F2, moved to the top left under the title bar | ✅ Tested |
 | Online Match greyed on the main menu (not pressable by controller, keyboard or mouse) | ✅ Tested |
@@ -341,6 +342,10 @@ How to Play (main menu > the wrench) explains the game with these keys: up / dow
 Leaderboard: the mark at the top left is your place, with an arrow for a moment when it changes, over your menace gauge.
 Hold F1 / View for everyone's place, name, score, kills and gauge. In a Team match the mark is your team's shield and
 place, and the leaderboard shows the two teams beside each other.
+
+Profile (main menu): up / down choose an entry, Q / E, LB / RB or the wheel turn its pages. It counts the matches that reach their results,
+alone and in split-screen; one that ends before only adds to "Ended early". In split-screen it shows player 1's numbers; players 2-4 have
+their own in their save folders. The numbers are in `port_stats.txt` in the save folder. **Reset Data** is the last entry.
 
 Quick inventory: hold the key to see what you carry, put the box on an item (with Space the mouse's cursor shows on the list) and let go. Weapons and grenades go in your
 hand, ammo reloads, healing items are used at once. Dark items can't be used now. Let go with the box on the weapon

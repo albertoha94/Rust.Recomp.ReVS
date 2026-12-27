@@ -108,7 +108,20 @@ pub fn on_enter(addr: u32, r: [u32; 4]) {
 /// character and its colour (noted, else the default) per row.
 pub fn rows(h: &Host) -> Vec<Option<(usize, usize)>> {
     let Some((this, stage)) = with(|s| s.table) else { return Vec::new() };
-    let base = this + 0xba0 + stage * 40;
+    of_stage(h, this + TABLE, stage)
+}
+
+/// A stage's records (the tables are at `at`), without the empty places:
+/// score, character, colour.
+pub fn best(h: &Host, at: u32, stage: u32) -> Vec<(u32, usize, usize)> {
+    let rows = of_stage(h, at, stage).into_iter().enumerate();
+    rows.filter_map(|(k, r)| r.map(|(ch, colour)| (h.rd32(at + stage * 40 + 4 * k as u32), ch, colour))).filter(|r| r.0 > 0).collect()
+}
+
+const TABLE: u32 = 0xba0;
+
+fn of_stage(h: &Host, at: u32, stage: u32) -> Vec<Option<(usize, usize)>> {
+    let base = at + stage * 40;
     (0..RANKS)
         .map(|rank| {
             let score = h.rd32(base + rank * 4);

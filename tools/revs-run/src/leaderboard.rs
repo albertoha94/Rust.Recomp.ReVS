@@ -446,6 +446,7 @@ pub fn ui(h: &mut Host, c: &mut Cpu, now: f64, board: bool) -> (Vec<Ui>, Vec<Ui>
     crate::textures::want_board(h);
     if board {
         crate::kills::playing();
+        crate::stats::playing(now);
     }
     let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
     let n = numbers(h, frame);

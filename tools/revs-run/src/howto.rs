@@ -9,6 +9,9 @@
 //! (as matchscr.rs), and takes every press but the back button's. The game's
 //! own pages (`BioVS_Hdl_HowTo`) can't be opened any more.
 //!
+//! The Profile (profile.rs) uses the same screen of the game's: while it is up,
+//! everything asked here is answered by it.
+//!
 //! - The topics are buttons in the list lyt.rs gives (`fix`), so the menus'
 //!   selection box and pointer work as on every screen (input.rs). The page
 //!   follows the box; `turn` goes through a topic's pages.
@@ -24,7 +27,7 @@ use crate::matchscr::{back, pic};
 use crate::notice::Scheme;
 use crate::selector::{self, By, Icon, Selector};
 use crate::textures::Sheet;
-use crate::{Cpu, Host};
+use crate::{profile, Cpu, Host};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
 
@@ -101,11 +104,11 @@ const NUMBER: R = [267.0, 268.5, 110.0, selector::H];
 const NUMBER_ID: &str = "PortHowToPage";
 
 /// Colours: the title bar's text, the menu buttons' text.
-const TITLE: [f32; 4] = [0.933, 0.808, 0.718, 1.0];
-const GREEN: [f32; 4] = [0.624, 0.906, 0.812, 1.0];
-const WHITE: [f32; 4] = [0.93, 0.93, 0.89, 1.0];
-const LINE: [f32; 4] = [0.33, 0.78, 0.68, 0.22];
-const HEAD_LINE: [f32; 4] = [0.66, 0.97, 0.88, 0.45];
+pub(crate) const TITLE: [f32; 4] = [0.933, 0.808, 0.718, 1.0];
+pub(crate) const GREEN: [f32; 4] = [0.624, 0.906, 0.812, 1.0];
+pub(crate) const WHITE: [f32; 4] = [0.93, 0.93, 0.89, 1.0];
+pub(crate) const LINE: [f32; 4] = [0.33, 0.78, 0.68, 0.22];
+pub(crate) const HEAD_LINE: [f32; 4] = [0.66, 0.97, 0.88, 0.45];
 
 /// From one page to another (seconds).
 const FADE: f64 = 0.15;
@@ -155,6 +158,9 @@ const SE_PAGE: u32 = 7;
 
 /// The box moves up or down (round at the ends): the topic's name in the list.
 pub fn step(d: i32) -> String {
+    if profile::up() {
+        return profile::step(d);
+    }
     let mut s = STATE.lock().unwrap();
     let to = (s.at.0 as i32 + d).rem_euclid(TOPICS.len() as i32) as usize;
     go(&mut s, (to, 0));
@@ -164,6 +170,9 @@ pub fn step(d: i32) -> String {
 
 /// The box is on this topic (the pointer took it there).
 pub fn at(button: &str) {
+    if profile::up() {
+        return profile::at(button);
+    }
     if let Some(t) = (0..TOPICS.len()).find(|&t| name(t) == button) {
         let mut s = STATE.lock().unwrap();
         if s.at.0 != t {
@@ -174,6 +183,9 @@ pub fn at(button: &str) {
 
 /// The next (1) or previous page; nothing at the ends.
 pub fn turn(d: i32, by: By) {
+    if profile::up() {
+        return profile::turn(d, by);
+    }
     let mut s = STATE.lock().unwrap();
     let to = s.at.1 as i32 + d;
     if (0..pages(s.at.0) as i32).contains(&to) {
@@ -185,11 +197,17 @@ pub fn turn(d: i32, by: By) {
 }
 
 pub fn has_pages() -> bool {
+    if profile::up() {
+        return profile::has_pages();
+    }
     pages(STATE.lock().unwrap().at.0) > 1
 }
 
 /// Where the selection box starts.
 pub fn start_name() -> String {
+    if profile::up() {
+        return profile::box_name();
+    }
     name(STATE.lock().unwrap().at.0)
 }
 
@@ -216,6 +234,10 @@ pub fn fix(mut btns: Vec<Btn>) -> Vec<Btn> {
         return btns;
     }
     btns.retain(|b| b.name == "BtnBack");
+    if profile::up() {
+        btns.extend(profile::buttons());
+        return btns;
+    }
     btns.extend((0..TOPICS.len()).map(|t| Btn { name: name(t), root: "port".into(), kind: Kind::Button, enabled: true, rect: row(t), pics: Vec::new() }));
     btns
 }
@@ -231,6 +253,9 @@ fn within([x, y, w, h]: R, p: (f32, f32)) -> bool {
 /// The wheel at `at` (None: no pointer, the box has it): over the list the
 /// box, over the page its pages. Up is back. The topic to go to.
 pub fn wheel(n: i32, at: Option<(f32, f32)>) -> Option<String> {
+    if profile::up() {
+        return profile::wheel(n, at);
+    }
     match at {
         Some(p) if within(PAGE, p) => {
             turn(-n.signum(), By::Wheel);
@@ -244,8 +269,15 @@ pub fn wheel(n: i32, at: Option<(f32, f32)>) -> Option<String> {
 /// A finger goes down at `at` (`mouse`: the mouse's). True: it isn't the
 /// game's. (The topics are chosen by the pointer going there.)
 pub fn press(at: (f32, f32), mouse: bool, back: bool) -> bool {
+    if back {
+        profile::ask_no_more();
+    }
     if back || !up() {
         return false;
+    }
+    if profile::up() {
+        // (Its "Reset Data" is a press on the game's back button.)
+        return if mouse { !profile::click(at) } else { !profile::asks() };
     }
     if mouse {
         if let Some(d) = pressed(at, has_pages()) {
@@ -283,12 +315,19 @@ pub fn draw(h: &Host, c: &mut Cpu) -> bool {
     DRAWN.store(h.gfx.as_ref().map_or(0, |g| g.frames), Relaxed);
     // (Hidden, so this call comes back out of `draw` at once.)
     h.wr8(list + 0x51, 0);
+    if profile::up() {
+        if let Some(o) = ["MessHead", "MessTitle", "Title"].iter().find_map(|n| crate::lyt::find(h, root, n, 0)) {
+            profile::title(h, c, o);
+        }
+    }
     crate::guest_call(c, crate::lyt::DRAW, &[root]);
     h.wr8(list + 0x51, 1);
     let now = h.ui.now();
     *NOW.lock().unwrap() = now;
     let scheme = crate::notice::scheme(h.gfx.as_ref().map_or(0, |g| g.window.pad_count()));
-    let ui = {
+    let ui = if profile::up() {
+        profile::ui(h, c, now)
+    } else {
         let s = STATE.lock().unwrap();
         screen(s.at, s.from, ((now - s.since) / FADE).clamp(0.0, 1.0) as f32, scheme)
     };
@@ -335,7 +374,7 @@ fn screen(at: At, from: At, t: f32, scheme: Scheme) -> Vec<Ui> {
 }
 
 /// The port's striped window.
-fn window([x, y, w, h]: R) -> Vec<Ui> {
+pub(crate) fn window([x, y, w, h]: R) -> Vec<Ui> {
     let own = w.min(WIDEST);
     let k = w / own;
     let mut v = back(0.0, 0.0, own, h, [1.0, 1.0, 1.0, SOLID], [0.0; 3]);
@@ -348,7 +387,7 @@ fn window([x, y, w, h]: R) -> Vec<Ui> {
 }
 
 /// A line of text from `x`, smaller if it is wider than `room`.
-fn fitted(text: &str, x: f32, cy: f32, mut size: f32, room: f32, colour: [f32; 4]) -> Ui {
+pub(crate) fn fitted(text: &str, x: f32, cy: f32, mut size: f32, room: f32, colour: [f32; 4]) -> Ui {
     while label_width(text, size) > room && size > 8.0 {
         size -= 0.25;
     }

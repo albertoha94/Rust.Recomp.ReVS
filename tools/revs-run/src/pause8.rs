@@ -226,6 +226,11 @@ pub fn leaving() -> bool {
     LEAVING.load(Relaxed)
 }
 
+/// This match was ended for everyone (stats.rs: it isn't counted).
+pub fn ended() -> bool {
+    ENDED.load(Relaxed)
+}
+
 /// flow.rs: the game goes to another screen. `menu`: not the match's own end
 /// or its results.
 pub fn jumped(menu: bool) {
