@@ -57,10 +57,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 pub const JUMP_NEXT: u32 = 0x83aa0;
 /// Its call at the end of a button's action.
 const FROM_ACTION: u32 = 0x81dc8;
+/// `BioVS_CTTask` + the id its button chose (there, `sp` + 0x14 is the task).
+const TASK_NEXT: u32 = 0x18;
 /// `this` + 0x18: the current task id.
 const CURRENT: u32 = 0x18;
 
 const MAIN_MENU: i32 = -4;
+/// Options' How to Play (whose screen the Profile uses, profile.rs), and
+/// the main menu's Reset Data: its question, and the task the title's script
+/// starts on the way there.
+const HOW_TO_PLAY: i32 = -241;
+const RESET_QUESTION: i32 = -5;
+const TITLE_TASK: i32 = 1;
 const LOCAL_MENU: i32 = -10;
 /// "Local Matches require Bluetooth...", the first time on a save.
 const BLUETOOTH_NOTICE: i32 = -9;
@@ -334,6 +342,46 @@ fn opens_now(asked: u64, now: u64) -> bool {
     asked <= now && now - asked <= LEAVE_OPENS
 }
 
+/// The Profile's way through the game's screens: from the main menu's Reset
+/// Data to How to Play's screen, from there back or to the question, and from
+/// its Cancel to the Profile again.
+fn profile_jump(cur: i32, to: i32, new: i32, from_action: bool, child: bool) -> i32 {
+    use crate::profile;
+    if !from_action || child {
+        profile::close(false);
+        return new;
+    }
+    let on_main = ON_MAIN.load(Relaxed) || cur == MAIN_MENU;
+    if profile::is_open() {
+        let asks = profile::asks();
+        profile::close(!asks);
+        ASKING.store(asks, Relaxed);
+        return if asks { RESET_QUESTION } else { MAIN_MENU };
+    }
+    if to != TITLE_TASK && ASKING.swap(false, Relaxed) && [SCRIPT_BACK, MAIN_MENU].contains(&to) {
+        profile::open(true);
+        return HOW_TO_PLAY;
+    }
+    if on_main && to == RESET_QUESTION {
+        profile::open(false);
+        return HOW_TO_PLAY;
+    }
+    profile::close(false);
+    if new == HOW_TO_PLAY {
+        profile::not_this();
+    }
+    new
+}
+/// "Delete all saved data?" is up (or on its way), asked by the Profile.
+static ASKING: AtomicBool = AtomicBool::new(false);
+pub fn asks_reset() -> bool {
+    ASKING.load(Relaxed)
+}
+/// stats.rs: Yes was the answer; the main menu comes next, not the Profile.
+pub fn was_reset() {
+    ASKING.store(false, Relaxed);
+}
+
 /// At `JUMP_NEXT`'s entry.
 pub fn on_jump(h: &mut Host, c: &mut Cpu) {
     let (to, cur) = (c.r[1] as i32, h.rd32(c.r[0] + CURRENT) as i32);
@@ -360,6 +408,15 @@ pub fn on_jump(h: &mut Host, c: &mut Cpu) {
     } else {
         to
     };
+    let new = profile_jump(cur, to, new, from_action, child);
+    if from_action && new == RESET_QUESTION && new != to {
+        // The question lies over the page. After the jump the game asks whether
+        // the task's own next id is such an overlay, so it gets the question's
+        // too. (Only the jump changed: the question opened a step or two late
+        // by a second jump, or not at all with the game standing still.)
+        let task = h.rd32(c.r[13] + 0x14);
+        h.wr32(task + TASK_NEXT, -RESET_QUESTION as u32);
+    }
     if log_on() {
         println!("jump: {to} from {id} (lr {:#x}, {:.2} s, step {}){}", c.r[14], h.ui.now(), h.ui.steps, if new != to { format!(" -> {new}") } else { String::new() });
     }
@@ -378,7 +435,11 @@ pub fn on_jump(h: &mut Host, c: &mut Cpu) {
         // Back from Coin Shoot: the box on its button again.
         COINS_LAST.store(coin_shoot, Relaxed);
     }
-    crate::pause8::jumped(![AFTER_MATCH, TITLE, RESULTS].contains(&new));
+    let away = ![AFTER_MATCH, TITLE, RESULTS].contains(&new);
+    crate::pause8::jumped(away);
+    if away {
+        crate::stats::left();
+    }
     LEAVE_ASKED.store(if new == LEAVE_QUESTION { h.ui.steps } else { u64::MAX }, std::sync::atomic::Ordering::Relaxed);
     BEGINNING.store(BEGIN_PAGES.contains(&new), std::sync::atomic::Ordering::Relaxed);
     if from_action && to == MAIN_MENU && cur == TITLE {

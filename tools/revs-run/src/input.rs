@@ -969,14 +969,13 @@ fn main_menu(btns: &[Btn]) -> bool {
 }
 
 /// The questions whose box starts on Cancel (`BtnNo`), the safe answer: "Quit
-/// Training?", "Delete all saved data?" (Reset Data, the main menu's only
-/// question) and "You will leave your current game session. Continue?" (Back in
+/// Training?", "Delete all saved data?" (the Profile's Reset Data) and "You will leave your current game session. Continue?" (Back in
 /// the Local Match lobby; flow.rs knows its jump). The user's exception
 /// (2026-12-17, 2026-12-19) to "the first option". `from_menu`: Training's setup or the main menu was on
 /// screen a moment ago (it isn't drawn under its dialog).
 fn safe_start<'a>(h: &Host, list: &[&'a Btn], from_menu: bool) -> Option<&'a Btn> {
     let no = list.iter().copied().find(|b| b.name == "BtnNo")?;
-    (from_menu || crate::flow::leave_question(h)).then_some(no)
+    (from_menu || crate::flow::asks_reset() || crate::flow::leave_question(h)).then_some(no)
 }
 
 /// Frames after Training's setup or the main menu was last seen in
@@ -1693,7 +1692,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         // How to Play (howto.rs): its topics, one list; the page follows the box.
         let howto = crate::howto::up();
         let from_page = crate::langpage::came_from(list.iter().map(|b| b.name.as_str()));
-        if howto {
+        if howto && !crate::profile::up() {
             crate::langpage::back_to(crate::langpage::HOW_TO_PLAY);
         }
         let same_button = |f: Option<(f32, f32)>| f.and_then(|f| list.iter().copied().find(|b| b.contains(f)));
@@ -1722,6 +1721,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 None if from_page.is_some() => list.iter().copied().find(|b| Some(b.name.as_str()) == from_page),
                 None if howto => named(&list, &crate::howto::start_name()),
                 None if main_menu(&btns) && crate::flow::coins_last() => list.iter().copied().find(|b| b.name == "BtnSingle").or_else(|| top(&list)),
+                None if main_menu(&btns) && crate::profile::came_back() => named(&list, "BtnReset").or_else(|| top(&list)),
                 None => safe_start(h, &list, frame <= s.setup_frame.max(s.main_frame) + DIALOG_FRAMES).or_else(|| top(&list)),
             }
         } else {
@@ -1783,7 +1783,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                         if nav != s.nav {
                             crate::howto::turn(nav.0, By::Key);
                         }
-                        cur
+                        // (Reset Data's button is on its page.)
+                        named(&list, &crate::howto::start_name()).or(cur)
                     }
                 } else if alone_on_line(&from.name) && nav.1 == 0 {
                     // Alone on its line: left / right change it.
@@ -1865,6 +1866,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         }
         if howto && lb != rb && (lb && !s.lb_held || rb && !s.rb_held) {
             crate::howto::turn(if lb { -1 } else { 1 }, By::Key);
+            if let Some(b) = named(&list, &crate::howto::start_name()) {
+                s.focus = Some(b.centre());
+                focused = Some(b.clone());
+            }
         }
         if !lb && !rb && nav.0 == 0 {
             selector::lift(By::Key);
@@ -1898,6 +1903,15 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             s.a_follow = false;
             s.a_at = None;
             match &focused {
+                Some(_) if howto && crate::profile::up() => {
+                    if crate::profile::enter() {
+                        s.a_at = back_button(&btns).map(|b| b.centre());
+                    }
+                    if let Some(b) = named(&list, &crate::howto::start_name()) {
+                        s.focus = Some(b.centre());
+                        focused = Some(b.clone());
+                    }
+                }
                 Some(_) if howto => crate::howto::turn(1, By::Wheel),
                 Some(b) if b.kind == Kind::Slider => slide(h, b),
                 Some(b) if crate::setpages::is_value(&b.name) => crate::setpages::step(&b.name, 0),
@@ -1981,7 +1995,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             if s.auto_help && focused.is_none() {
                 acts.push(Act::Close);
             } else if howto {
-                if crate::howto::has_pages() {
+                if crate::profile::up() && crate::profile::selects() {
+                    acts.push(Act::Select);
+                } else if crate::howto::has_pages() {
                     acts.push(Act::Page);
                 }
             } else if bar {

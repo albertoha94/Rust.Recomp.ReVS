@@ -292,6 +292,11 @@ pub fn setup(build: &Path, home: &Path, pass: Vec<String>) {
     let _ = SETUP.set(Setup { build: build.to_path_buf(), home: home.to_path_buf(), pass });
 }
 
+/// Players 2-4's folders, by player 1's.
+pub fn other_homes(home: &Path) -> [PathBuf; 3] {
+    [2, 3, 4].map(|p| PathBuf::from(format!("{}_p{p}", home.display())))
+}
+
 /// The people's controllers (SDL instance ids; `KEYBOARD`: the keyboard), in
 /// player order: the first is player 1's.
 static OWNERS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -567,7 +572,7 @@ fn start(w: u32, h: u32) -> Parent {
         };
         // Each player's own save: player 1's home + "_pN" (build/home_p2, ...),
         // first a copy of player 1's save.
-        let home = PathBuf::from(format!("{}_p{p}", setup.home.display()));
+        let home = other_homes(&setup.home)[p as usize - 2].clone();
         if !home.join("Documents").join("savevs7.dat").exists() && setup.home.join("Documents").join("savevs7.dat").exists() {
             if let Err(e) = crate::import::import_save(&setup.home, &home) {
                 println!("split: player {p}: couldn't copy player 1's save: {e}");

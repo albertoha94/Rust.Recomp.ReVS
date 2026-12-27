@@ -418,12 +418,14 @@ pub enum Sheet {
     Items,
     Hud,
     Digits,
+    /// `2d_cmn_12`: the stages, small (profile.rs).
+    Stages,
     /// `2d_howto_01`: How to Play's pictures (howto.rs; the port's copy,
     /// `want_help`: the game loads its own only in its own pages).
     Help,
 }
 /// Each sheet's hashes, and its size in the game's texels.
-const SHEETS: [(Sheet, &[u64], (f32, f32)); 8] = [
+const SHEETS: [(Sheet, &[u64], (f32, f32)); 9] = [
     (
         Sheet::Plates,
         &[0xc22e2e728f17f5a5, 0xb825cf5135c62799, 0x242df2cb8849e21d, 0xeab4ee4535f804c4, 0xfb30bc48c1a3dac2, 0x17b1eb4b3abf4c22],
@@ -444,6 +446,7 @@ const SHEETS: [(Sheet, &[u64], (f32, f32)); 8] = [
     (Sheet::Items, &[0xe55ddbf3ace5449c], (512.0, 512.0)),
     (Sheet::Hud, &[0x4358c4b55cc967ec], (512.0, 256.0)),
     (Sheet::Digits, &[0x320039f9377ed309], (512.0, 512.0)),
+    (Sheet::Stages, &[0x30a84d8a524b5353], (128.0, 128.0)),
 ];
 /// The GL textures holding them now, the newest last.
 static LIVE: Mutex<Vec<(Sheet, u32)>> = Mutex::new(Vec::new());
@@ -527,13 +530,16 @@ pub fn want_help(h: &mut crate::Host) {
     want_own(h, &HELP, "2d_howto_01.mct", "How to Play's pictures");
 }
 
-/// The port's copies of the sheets the leaderboard draws from, for where the
-/// game's own aren't: the language they are for, and each one.
-static BOARD: Mutex<(usize, [Faces; 3])> = Mutex::new((usize::MAX, [Faces::No, Faces::No, Faces::No]));
-const BOARD_SHEETS: [(Sheet, [&str; 5], &str); 3] = [
+/// The port's copies of the sheets the leaderboard (the first `ON_BOARD`) and
+/// the Profile draw from, for where the game's own aren't: the language they are for, and each one.
+static BOARD: Mutex<(usize, [Faces; 5])> = Mutex::new((usize::MAX, [const { Faces::No }; 5]));
+const ON_BOARD: usize = 3;
+const BOARD_SHEETS: [(Sheet, [&str; 5], &str); 5] = [
     (Sheet::Ranks, ["2d_cmn_07_en.mct", "2d_cmn_07_fr.mct", "2d_cmn_07_sp.mct", "2d_cmn_07_ch1.mct", "2d_cmn_07_ch2.mct"], "the places' sheet"),
     (Sheet::Labels, ["2d_cmn_02_en.mct", "2d_cmn_02_fr.mct", "2d_cmn_02_sp.mct", "2d_cmn_02_ch1.mct", "2d_cmn_02_ch2.mct"], "the labels' sheet"),
     (Sheet::Hud, ["2d_cmn_14.mct"; 5], "the HUD's sheet"),
+    (Sheet::Items, ["2d_ico_itm.mct"; 5], "the items' sheet"),
+    (Sheet::Stages, ["2d_cmn_12.mct"; 5], "the stages' sheet"),
 ];
 
 fn own_copy(s: Sheet) -> Option<u32> {
@@ -546,6 +552,15 @@ fn own_copy(s: Sheet) -> Option<u32> {
 
 /// Loads those of them (as `want_faces`) that the game hasn't up now.
 pub fn want_board(h: &mut crate::Host) {
+    want_sheets(h, ON_BOARD);
+}
+
+/// ... for the Profile: all of them.
+pub fn want_profile(h: &mut crate::Host) {
+    want_sheets(h, BOARD_SHEETS.len());
+}
+
+fn want_sheets(h: &mut crate::Host, n: usize) {
     let lang = crate::lang::index();
     let mut b = BOARD.lock().unwrap();
     if b.0 != lang {
@@ -560,7 +575,7 @@ pub fn want_board(h: &mut crate::Host) {
         }
         b.0 = lang;
     }
-    for (f, (s, files, what)) in b.1.iter_mut().zip(BOARD_SHEETS) {
+    for (f, (s, files, what)) in b.1.iter_mut().zip(BOARD_SHEETS).take(n) {
         let coming = matches!(f, Faces::Coming(..));
         let there = LIVE.lock().unwrap().iter().any(|l| l.0 == s);
         if coming || matches!(f, Faces::No) && !there {

@@ -80,6 +80,8 @@ mod settingspage;
 mod melee8;
 mod msg8;
 mod stack;
+mod stats;
+mod profile;
 mod twins;
 mod os;
 mod touch;
@@ -720,6 +722,7 @@ fn main() {
     laser::init(&home);
     matchscr::init(&home, players.is_some());
     records::init(&home);
+    stats::init(&home);
     let list = build.join("recomp/images.json");
     let images: Vec<serde_json::Value> =
         serde_json::from_str(&std::fs::read_to_string(&list).unwrap_or_else(|e| panic!("{}: {e} (run `revs-analyze recompile` first)", list.display())))
@@ -1085,7 +1088,7 @@ fn trace_setup() {
     add_hook(MIS_DRAW);
     add_hook(stack::GET_ITEM);
     pause8::HOOKS.into_iter().for_each(add_hook);
-    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS, loadscr::FADE_OUT]).chain(laser::HOOKS).chain(eight::HOOKS).chain(lang::HOOKS).chain(langpage::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME, ctlpage::RENDER]) {
+    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain(stats::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS, loadscr::FADE_OUT]).chain(laser::HOOKS).chain(eight::HOOKS).chain(lang::HOOKS).chain(langpage::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME, ctlpage::RENDER]) {
         add_hook(a);
     }
     watch::setup();
@@ -1253,6 +1256,12 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     }
     if addr == net::GCLITE_ADD_SCORE && net::on_add_score() {
         return 1;
+    }
+    if addr == eight::KILL_PLAYER {
+        stats::on_kill(host(), &*c);
+    }
+    if stats::HOOKS.contains(&addr) {
+        stats::on_enter(host(), &*c, addr);
     }
     if eight::HOOKS.contains(&addr) && eight::on_enter(host(), &mut *c, addr) {
         return 1;

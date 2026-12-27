@@ -258,6 +258,12 @@ fn inside(bytes: &[u8]) -> (u32, Option<u32>) {
     }
 }
 
+/// Who sent the message being read below stack place `sp` (`low`: the
+/// message's own 2 bits).
+pub fn sender(sp: u32, low: u32) -> u32 {
+    FRAMES.lock().unwrap().iter().filter(|f| f.sp >= sp).last().map(|f| f.sender).filter(|&p| p & 3 == low & 3).unwrap_or(low & 3)
+}
+
 /// The host's computer player is reading the Damage a guest sent it (below
 /// stack place `sp`): the guest counts its points too and sends them
 /// (eight.rs `ADD_SCORE`).

@@ -200,16 +200,31 @@ fn single_rows(n: u32) -> Vec<R> {
     matchscr::places(n).into_iter().map(|[x, y, w, h]| [x, y - UP, w, h]).collect()
 }
 
-/// Page 1.
-fn total(h: &Host, c: &mut Cpu) -> Vec<Ui> {
-    crate::rows8::note_screen(h, 0);
-    let n = crate::eight::players();
-    let scores: Vec<i32> = (0..n)
+/// Every player's score at the match's end.
+pub fn scores(h: &Host) -> Vec<i32> {
+    (0..crate::eight::players())
         .map(|p| match record(h, p).filter(|_| p < 4) {
             Some(a) => h.rd32(a + 0x10) as i32,
             None => h.rd32(revs_analyze::eight::SCORE + 4 * p) as i32,
         })
-        .collect();
+        .collect()
+}
+
+/// How often your player (`me`) killed `p` in the match.
+pub fn kills_of(h: &Host, me: u32, p: u32) -> u32 {
+    if p < 4 { h.rd32(COMMON + SCORE_RESULT + KILLS_AT + 4 * p) } else { crate::eight::kills(me, p) }
+}
+
+/// Your player's character, as the results show it.
+pub fn character(h: &Host) -> Option<usize> {
+    record(h, me(h)).map(|a| h.rd8(a + 0x16) as usize)
+}
+
+/// Page 1.
+fn total(h: &Host, c: &mut Cpu) -> Vec<Ui> {
+    crate::rows8::note_screen(h, 0);
+    let n = crate::eight::players();
+    let scores = scores(h);
     log(h, &scores);
     let order = ranked(&scores);
     let text = |p: u32| scores[p as usize].max(0).to_string();
@@ -249,7 +264,7 @@ fn kills(h: &Host, c: &mut Cpu) -> Vec<Ui> {
     crate::rows8::note_screen(h, 3);
     let me = me(h);
     let others: Vec<u32> = (0..crate::eight::players()).filter(|&p| p != me).collect();
-    let count = |p: u32| if p < 4 { h.rd32(COMMON + SCORE_RESULT + KILLS_AT + 4 * p) } else { crate::eight::kills(me, p) };
+    let count = |p: u32| kills_of(h, me, p);
     if crate::leaderboard::logging() {
         static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
         let sum = others.iter().map(|&p| count(p)).sum();

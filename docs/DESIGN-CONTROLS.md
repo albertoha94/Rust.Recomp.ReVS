@@ -123,6 +123,12 @@ Asked for: a new How to Play for the PC. Spec `out/plans/how-to-play.md`, mocks 
 | The bar | "Page" and "Back"; only "Back" where a topic has one page. |
 | F1 / View picture | Translated in the same change, with the same row names as Basic Controls; the controller page got "While aiming - Aim". |
 
+## Profile (2026-12-26)
+
+Main menu, where Reset Data was. Same screen and keys as How to Play: up / down or the pointer choose the entry, Q / E, LB / RB, left /
+right and the wheel turn pages, Esc / B back with the box on Profile again. On Reset Data, Enter / A or right goes to the button, Enter / A on it
+asks; the question's box is on Cancel, and Cancel comes back to the button.
+
 ## Leaderboard and the new key map (2026-12-26)
 
 Asked for: a leaderboard on a held key, and your place always on screen, instead of the score bars on the left. Mocks

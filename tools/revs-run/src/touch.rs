@@ -299,7 +299,7 @@ pub fn mouse(h: &mut Host, c: &mut Cpu, phase: u32, wx: f32, wy: f32) {
     }
     // The Match screen's rows (matchscr.rs), the results' page number
     // (results.rs): a press goes to the game's button.
-    let to = crate::results::touch_at(MOUSE, phase, crate::matchscr::touch_at(MOUSE, phase, at));
+    let to = crate::profile::touch_at(true, phase, crate::results::touch_at(MOUSE, phase, crate::matchscr::touch_at(MOUSE, phase, at)));
     let (wx, wy) = if to != at { landscape_to_window(h, to.0, to.1).unwrap_or((wx, wy)) } else { (wx, wy) };
     let Some(pt) = to_screen(h, wx, wy) else { return };
     finger(h, c, MOUSE, phase, pt);

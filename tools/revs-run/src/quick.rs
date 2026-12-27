@@ -447,12 +447,12 @@ fn read(h: &Host, c: &mut Cpu, p: u32, main: u32, names: &mut HashMap<(u8, u32),
                 Use::Reload => hand_item != 0 && crate::guest_call(c, IS_COMBINE, &[player::CASE, node, hand]) & 0xff != 0,
                 Use::Heal => (h.rd16(HEALTH) as i16) < h.rd16(HEALTH_MAX) as i16 && crate::guest_call(c, IS_HEALING, &[player::CASE, item]) & 0xff != 0 && !healing_forbidden(h, c, main),
             };
-        let icon = crate::guest_call(c, GET_ICON, &[ITEM_INFO, what]) as i32;
+        let icon = icon_of(c, what);
         let count = (crate::guest_call(c, IS_COUNTABLE, &[ITEM_INFO, what]) & 0xff != 0).then(|| h.rd16(node + 12) as i16).filter(|&n| n >= 0);
         seen.places[at] = Some(Item {
             id: (slot, what),
             kind,
-            icon: (icon >= 0).then(|| [(icon % 10 * 50) as f32, (icon / 10 * 50) as f32, 50.0, 50.0]),
+            icon,
             count: count.map(|n| (n as u32).min(999)),
             ready,
             name: name(h, c, what, names),
@@ -475,8 +475,14 @@ fn healing_forbidden(h: &Host, c: &mut Cpu, main: u32) -> bool {
     h.rd8(rule + 2) as u32 & crate::guest_call(c, GET_TARGET, &[event, peer]) != 0 && h.rd8(event + 0x18) != 0
 }
 
+/// Item `what`'s picture on the items' sheet.
+pub(crate) fn icon_of(c: &mut Cpu, what: u32) -> Option<[f32; 4]> {
+    let icon = crate::guest_call(c, GET_ICON, &[ITEM_INFO, what]) as i32;
+    (icon >= 0).then(|| [(icon % 10 * 50) as f32, (icon / 10 * 50) as f32, 50.0, 50.0])
+}
+
 /// The game's name of item `what`, in its language.
-fn name(h: &Host, c: &mut Cpu, what: u32, names: &mut HashMap<(u8, u32), String>) -> String {
+pub(crate) fn name(h: &Host, c: &mut Cpu, what: u32, names: &mut HashMap<(u8, u32), String>) -> String {
     let key = (crate::lang::in_use(h), what);
     if let Some(n) = names.get(&key) {
         return n.clone();
