@@ -30,6 +30,7 @@ it yet, please report what you find. ❌ Not available.
 | Offline Play | ✅ Tested |
 | Online Play | ❌ Not available: Capcom's servers are gone |
 | Full screen by default (borderless, desktop resolution); **Alt+Enter** switches to a resizable window; `--windowed` | ✅ Tested |
+| **Recomp settings** in Options and in the pause: full screen, frame rate and overall volume, used at once and remembered (see "Recomp settings" below) | ✅ Tested (by script, hidden); ⚠️ on macOS and the Steam Deck not tested yet |
 | 60 fps (camera, models and animation blended); `--fps=60/40/20` (20 = original) | ✅ Tested |
 | Sharper picture: renders several times the game's 480 x 320, picked from your screen (1080p: 4x); `--scale=1..8` | ✅ Tested (1080p) |
 | Cleaner buttons, fonts and HUD: the port enlarges the game's 2D images itself (4x, edge-aware), no files needed | ✅ Tested (menus and a match, by script and by hand) |
@@ -50,7 +51,7 @@ it yet, please report what you find. ❌ Not available.
 | Main menu: **Local Match** (now alone or with others, Free For All or Team) and **Coin Shoot**, instead of Local Match and Single Player's Training; leaving Coin Shoot (its results or its pause) comes back to the main menu | ✅ Tested (by script) |
 | "End the match?", "Delete all saved data?" and "Go back? The split-screen closes." start on Cancel | ✅ Tested (by script) |
 | A Help window the game opens by itself: Enter / A closes it (help stays on); "Auto Help Off" is one step down | ✅ Tested (by script, new save) |
-| Alone: the same pause as in split-screen (Continue, Controls, End match; 3-2-1 before play goes on), in Local Match and Coin Shoot; switching to another window during play pauses too | ✅ Tested (by script) |
+| Alone: the same pause as in split-screen (Continue, Controls, Recomp settings, End match; 3-2-1 before play goes on), in Local Match and Coin Shoot; switching to another window during play pauses too | ✅ Tested (by script) |
 | Split-screen: pause for everyone, with a 3-2-1 before play goes on; player 1 can end the match for everyone; a lost controller or switching to another window pauses too | ⚠️ Not tested yet with real controllers |
 | Header: "Control scheme changed." and the scheme's icon when you switch between keyboard / mouse and a controller; "Control disconnected" when a controller is unplugged | ✅ Tested (message); ⚠️ unplugging not tested yet |
 | Aiming with the mouse while the weapon is raised: as far as the hand moves, at every frame rate; no lock-on while the mouse aims | ✅ Tested |
@@ -166,10 +167,11 @@ On macOS, `tools/build-unix.sh` also builds libusb from its official source rele
 
 | Option | |
 |---|---|
-| `--windowed` | start in a window (Alt+Enter switches at any time) |
+| `--windowed` / `--fullscreen` | start in a window / full screen, whatever the Recomp settings page has (Alt+Enter switches at any time) |
 | `--hidden` | the window is never shown: the game runs in the background (for test runs with `--frames` / `--screenshot`) |
-| `--fps=60` / `40` / `20` | frames drawn per second (20 = the original) |
-| `--scale=N` | render scale 1-8 (default: from your screen; 1 = the original look) |
+| `--fps=60` / `40` / `20` | frames drawn per second (20 = the original), instead of the page's |
+| `--volume=0..100` | overall volume, instead of the page's |
+| `--scale=N` | render scale 1-8 (default, and `auto`: from your screen; 1 = the original look) |
 | `--mute` | no sound |
 | `--sfx-only` | sound effects, no music (split-screen players 2-4 get it) |
 | `--slow-join` | split-screen: players 2-4 go through the logos, the title and the menus at a player's pace; without it they rush to player 1's session (the launcher's "join fast" setting, on by default) |
@@ -184,6 +186,19 @@ On macOS, `tools/build-unix.sh` also builds libusb from its official source rele
 | `--upscale=off` | draw the game's 2D images as they are (no built-in enlargement) |
 | `--colors=P1:Red,P3:Teal` | these players always wear these colours (for tests) |
 | `--dump-textures` | save the game's 2D images to `build/textures/dump` |
+
+### Recomp settings
+
+Main menu > the wrench > **Recomp settings**, or player 1's pause in a match. Everything on it is used at once and
+remembered (`settings.json` in the save folder, next to `Documents`):
+
+- **Full screen**: also with Alt+Enter at any time (Option+Return on a Mac), which is remembered too.
+- **Frame rate**: 20 (the original), 40 or 60. The game's speed is the same with each.
+- **Overall volume**: music and effects together, on top of the game's own two volumes.
+- **Reset to defaults**: puts these three back. (The main menu's Reset Data is for the game's own data and leaves them.)
+
+An option given at the start (`--fps=40`, or a setting in RecompLauncher) wins: its row is dimmed and says so. In
+split-screen the frame rate and the volume are for every part.
 
 ### New feature: Up to 8 players
 
