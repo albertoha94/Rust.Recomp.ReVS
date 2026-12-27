@@ -218,6 +218,10 @@ struct State {
     /// also pause or reopen it).
     stale_keys: HashSet<K>,
     stale_pad: HashSet<Button>,
+    /// Pressed since the last pass in play: a press let go again before that
+    /// pass was looked at (a quick tap at 20 pictures a second) counts too.
+    tapped_keys: HashSet<K>,
+    tapped_pad: HashSet<Button>,
     /// Wheel notches since the last pass (positive: away from the user).
     wheel: i32,
     /// The layout in use.
@@ -537,6 +541,8 @@ fn quick_inventory(s: &mut State, now: f64, focused: bool) -> bool {
 /// Everything held now does nothing in play until it is released (walking
 /// and the gestures go on).
 fn hush(s: &mut State) {
+    s.tapped_keys.clear();
+    s.tapped_pad.clear();
     s.stale_keys = s.keys.clone();
     s.stale_pad = s.pad.clone();
     s.right_stale = s.right_mouse;
@@ -565,8 +571,9 @@ fn gameplay_actions(h: &crate::Host, s: &mut State) {
     use crate::player;
     // Held since the screen changed (B or Esc that closed the inventory): not
     // pressed until released.
-    let key = |s: &State, k: K| s.keys.contains(&k) && !s.stale_keys.contains(&k);
-    let pad = |s: &State, b: Button| s.pad.contains(&b) && !s.stale_pad.contains(&b);
+    let (keys, pads) = (std::mem::take(&mut s.tapped_keys), std::mem::take(&mut s.tapped_pad));
+    let key = |s: &State, k: K| (s.keys.contains(&k) || keys.contains(&k)) && !s.stale_keys.contains(&k);
+    let pad = |s: &State, b: Button| (s.pad.contains(&b) || pads.contains(&b)) && !s.stale_pad.contains(&b);
     let heal = key(s, K::Q) || pad(s, Button::B);
     if pressed(&mut s.heal_held, heal) {
         player::quick_heal();
@@ -1354,12 +1361,18 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             Input::Wheel(n) => s.wheel += n,
             Input::Key(k, true, _) => {
                 s.keys.insert(k);
+                if play {
+                    s.tapped_keys.insert(k);
+                }
             }
             Input::Key(k, false, _) => {
                 s.keys.remove(&k);
             }
             Input::Pad(b, true) => {
                 s.pad.insert(b);
+                if play {
+                    s.tapped_pad.insert(b);
+                }
             }
             Input::Pad(b, false) => {
                 s.pad.remove(&b);
@@ -1528,6 +1541,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     // (Dying in a pause and the like: nothing marked is used.)
     if screen != Screen::Gameplay {
         crate::quick::drop_all();
+        s.tapped_keys.clear();
+        s.tapped_pad.clear();
     }
     let mut badges = Vec::new();
     let mut focus_rect = None;
