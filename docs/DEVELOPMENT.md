@@ -1274,6 +1274,37 @@ Which items stack, and up to how many, is the game's combine table (`Bio4_ItemIn
 - Stacks that were split before aren't merged. Give, start sets, Combine and COMs don't come this way. Reload takes from the smallest
   stack first and goes on to the next (`Reload` 0x1107a0), as before.
 
+## A press of E that picked nothing up (2026-12-26)
+
+Now and then E (A) at an item did nothing and a second press took it. The game looks at the action button in one place,
+`GM_CtrlMain_Player::_Check_ObjTouch` 0x14399c, which only `_State_Move` (state 0) runs, and the button's bit lasts one step. So a press
+was lost when the player was staggered (state 9, up to 26 steps), reloading (7, 8, up to 34), changing weapons (32, 11-15), had the gun
+up or on its way down (1-3), or was hit in the very step of the press: the "Pick up ...?" prompt was still on screen then.
+By its code, a touch on the original's button is lost the same way (not tried on a device).
+
+- **Kept press** (`player.rs` `Press`): a press the game didn't look at (`CHECK_TOUCH`, hooked, sees the bit) is kept, for an item on the
+  ground alone, until the player can act again (stagger, reload, swap) and 1 s more; that second also runs while the gun is up or the
+  player walks. In state 0, once the step's prompt is that of an item (event 0), the game gets the bit again. A press the game looked
+  at is over, item or not. Doors, traps, melee, ladders, going down: forgotten.
+- **Quick taps** (`input.rs` `tapped_keys`, `tapped_pad`): E, Q, R (A, B, X, LB) pressed and let go between two passes of the run loop (a tap
+  under 50 ms at 20 pictures a second, or a pass that took long) were never seen; in play they count now.
+
+Missed presses, scripted, an item at the player's feet at a random moment (old build, new build):
+
+| Presses | Setting | Old | New |
+|---|---|---|---|
+| E, standing | 4 players, stage 0, 60 fps | 5 of 100 | 0 of 100 (1.5 s kept, no waiting rule yet) |
+| E during a reload, swap or aiming | 4 players, stage 0, 60 fps | 37 of 60 | 0 of 60 |
+| A during a reload, swap or aiming | 8 players, stage 1, 20 fps | 33 of 60 | 2 of 60 |
+| E tapped for 30 ms | 8 players, stage 1, 20 fps | 18 of 100 | 0 of 100 |
+| E, walking | 8 players, stage 1, 60 fps | 15 and 6 of 100 | 2 and 0 of 100 |
+| E held 0.9 s, busy as above | 8 players, stage 2, 20 fps | 33 of 60 | 5 of 60 |
+| A, standing | 4 players, stage 2, 20 fps | 16 of 100 | 3 of 100 |
+
+What is left is the game's rule: lying down (state 11), the gun kept up, a ledge to jump down right there (it comes first), or running out of
+the item's reach in the step of the press (seen once on the old build; the prompt on screen is a step old).
+Doors, ladders and other prompts pressed while busy are lost as before. Real keyboards and controllers, Mac, Deck, split screen and online: not tried.
+
 ## Mouse aim (2026-12-21)
 
 With the weapon raised the aim turns as far as the mouse moved (`aim.rs`, from the RE4 port; what was decided:

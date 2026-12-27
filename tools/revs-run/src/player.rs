@@ -46,6 +46,15 @@ const AIM: u16 = 2;
 const AIM_SCOPE: u16 = 4;
 const AIM_MOVE: u16 = 5;
 const FIRE: u16 = 6;
+/// `GM_CtrlMain_Player::_Check_ObjTouch(this, GM_CtrlMain*)`: what the player
+/// stands at (items on the ground, doors, ladders, partners), and the only
+/// place where the action button picks an item up. It runs in state 0 alone.
+const CHECK_TOUCH: u32 = 0x14399c;
+/// `GM_MisConduct` (a static object) +0x46: the step's event (main.rs
+/// `event_now`), -1 for none; one set before the check leaves the check out.
+const STEP_EVENT: u32 = 0x396564 + 0x46;
+/// Player +0x64: steps left without the check (10 after a scripted event).
+const TOUCH_WAIT: u32 = 0x64;
 /// Research only (REVS_PLAYERLOG): reload, equip, the HUD layout's handlers.
 const SET_AC_RELOAD: u32 = 0x154d64;
 const EQUIP: u32 = 0x13b454;
@@ -65,7 +74,7 @@ const SELECT_ITEM: u32 = 0x953ac;
 /// Research only: `LYT_Cmp_VirtualPad::_Set_InputPoint(this, Point2i&)`.
 const PAD_POINT: u32 = 0x45164;
 pub fn hooks() -> Vec<u32> {
-    let mut v = vec![CHANGE_STATE, MAIN_MISSION, crate::aim::SHOT, SELECT_ITEM, SET_AC_RELOAD, EQUIP, SET_EQUIP_CTG, QUICK_EQP_MODE, SET_EVE_BTN, HDL_PAD, HDL_KNIF, HDL_GUN, HDL_EVE, HDL_POST, HDL_SCOPE, AIM_CANCEL];
+    let mut v = vec![CHANGE_STATE, MAIN_MISSION, CHECK_TOUCH, crate::aim::SHOT, SELECT_ITEM, SET_AC_RELOAD, EQUIP, SET_EQUIP_CTG, QUICK_EQP_MODE, SET_EVE_BTN, HDL_PAD, HDL_KNIF, HDL_GUN, HDL_EVE, HDL_POST, HDL_SCOPE, AIM_CANCEL];
     if log() {
         v.extend(STATE_FNS.iter().map(|e| e.0));
         v.push(PAD_POINT);
@@ -114,6 +123,58 @@ const STATE_FNS: [(u32, &str); 38] = [
     (0x14c158, "_State_Respawn"),
     (0x14d3f0, "_State_HoldDamage"),
 ];
+
+/// A press of E / A the game didn't look at. It looks for the button only in
+/// the step of the press and only while the player stands or walks: pressed
+/// during a stagger, a reload, a weapon swap or while the gun goes down, or in
+/// the very step a hit lands, an item at the player's feet stayed there and a
+/// second press took it. Such a press is kept until that is over, and `KEEP`
+/// seconds more, for an item on the ground alone: it is given again once
+/// "Pick up ...?" is up.
+struct Press {
+    at: Option<f64>,
+}
+
+impl Press {
+    const KEEP: f64 = 1.0;
+    /// The event of an item on the ground.
+    const PICK_UP: u8 = 0;
+
+    /// The states a press is kept through: walking, aiming, firing, reloading,
+    /// staggered (0-9), weapon changes (13-19), turning around (28), equipping
+    /// (32). The others have their own use for the button (doors, traps, melee)
+    /// or end what the player was doing (down, ladders).
+    fn keeps(state: u16) -> bool {
+        matches!(state, 0..=9 | 13..=19 | 28 | 32)
+    }
+
+    /// Of these, the ones that end by themselves: the player can only wait, so
+    /// the time doesn't count (a reload takes up to 2 s). With the gun up or on
+    /// foot it does.
+    fn waits(state: u16) -> bool {
+        Self::keeps(state) && !matches!(state, MOVE | AIM | AIM_SCOPE | AIM_MOVE)
+    }
+
+    /// A player step. `event`: what the last step's prompt was for. True: the
+    /// game gets the button now.
+    fn step(&mut self, now: f64, state: u16, event: Option<u8>, pressed: bool) -> bool {
+        if pressed {
+            self.at = Some(now);
+        }
+        self.at = self.at.filter(|t| now - t <= Self::KEEP && Self::keeps(state));
+        if Self::waits(state) {
+            self.at = self.at.map(|_| now);
+        }
+        pressed || self.at.is_some() && state == MOVE && event == Some(Self::PICK_UP)
+    }
+
+    /// The game looked at the button.
+    fn looked(&mut self) {
+        self.at = None;
+    }
+}
+
+static PRESS: Mutex<Press> = Mutex::new(Press { at: None });
 
 #[derive(Default)]
 struct State {
@@ -207,12 +268,22 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
             swap_weapon(h, frame, r[0], dir);
         }
         crate::quick::step(h, c, frame, r[0], r[1]);
-        let bits = PENDING.swap(0, Ordering::Relaxed);
+        let mut bits = PENDING.swap(0, Ordering::Relaxed);
+        if PRESS.lock().unwrap().step(h.ui.now(), h.rd16(r[0] + 0x2a), crate::event_shown(), bits & EVENT != 0) {
+            bits |= EVENT;
+        }
         if bits != 0 {
             h.wr32(INPUT_TRIG, h.rd32(INPUT_TRIG) | bits);
             if log() {
                 println!("player f{frame}: trig {bits:#x}");
             }
+        }
+        return;
+    }
+    if addr == CHECK_TOUCH {
+        let skipped = h.rd8(STEP_EVENT) != 0xff || h.rd8(r[0] + TOUCH_WAIT) as i8 > 0;
+        if !skipped && h.rd32(INPUT_TRIG) & EVENT != 0 {
+            PRESS.lock().unwrap().looked();
         }
         return;
     }
@@ -544,5 +615,59 @@ fn use_heal(h: &Host, c: &mut Cpu, frame: u64, player: u32, ctrl: u32) {
             }
         }
         None => play_se(c, SE_CAUTION),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ITEM: Option<u8> = Some(Press::PICK_UP);
+
+    #[test]
+    fn a_press_while_staggered_takes_the_item_afterwards_once() {
+        let mut p = Press { at: None };
+        // Hit: the game gets the press and doesn't look at it.
+        assert!(p.step(1.00, 9, None, true));
+        assert!(!p.step(1.05, 9, None, false));
+        // On its feet: nothing until the prompt is up, then the button.
+        assert!(!p.step(1.40, MOVE, None, false));
+        assert!(p.step(1.45, MOVE, ITEM, false));
+        p.looked();
+        assert!(!p.step(1.50, MOVE, ITEM, false));
+    }
+
+    #[test]
+    fn a_press_the_game_looked_at_is_over() {
+        let mut p = Press { at: None };
+        assert!(p.step(1.0, MOVE, None, true));
+        p.looked();
+        assert!(!p.step(1.05, MOVE, ITEM, false));
+    }
+
+    #[test]
+    fn a_long_reload_does_not_lose_the_press() {
+        let mut p = Press { at: None };
+        p.step(1.0, 8, None, true);
+        for k in 1..50 {
+            assert!(!p.step(1.0 + k as f64 * 0.05, 8, None, false));
+        }
+        assert!(!p.step(3.5, MOVE, None, false));
+        assert!(p.step(3.55, MOVE, ITEM, false));
+    }
+
+    #[test]
+    fn a_kept_press_is_for_items_only_and_not_for_long() {
+        let mut p = Press { at: None };
+        p.step(1.0, AIM, None, true);
+        // A door's prompt, then too late.
+        assert!(!p.step(1.5, MOVE, Some(2), false));
+        assert!(!p.step(2.1, MOVE, ITEM, false));
+        // Down, a door or a trap: forgotten.
+        for state in [10, 11, 26, 27, 33] {
+            p.step(3.0, 9, None, true);
+            p.step(3.05, state, None, false);
+            assert!(!p.step(3.1, MOVE, ITEM, false));
+        }
     }
 }

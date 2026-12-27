@@ -1126,7 +1126,12 @@ fn force_event() -> Option<u8> {
 /// The step has an event for the player (the message window's prompt:
 /// Examine, Open, Take...), as `GM_MisConduct::Draw` saw it.
 pub fn event_now() -> bool {
-    EVENT.load(std::sync::atomic::Ordering::Relaxed) != 0xff
+    event_shown().is_some()
+}
+
+/// Which event that is (0: an item on the ground).
+pub fn event_shown() -> Option<u8> {
+    Some(EVENT.load(std::sync::atomic::Ordering::Relaxed)).filter(|&e| e != 0xff)
 }
 
 /// Makes rc_trace run at the entry of game function `a` (a hook, not logged).
