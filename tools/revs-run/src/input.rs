@@ -852,6 +852,32 @@ fn paused(s: &mut State, now: f64, dt: f32) -> Vec<crate::actions::Act> {
     pauseui::hints()
 }
 
+/// The keys while the Recomp settings page is up (settingspage.rs): returns
+/// the bar. The box of the screen under it stays where it was, and what is
+/// held when it closes does nothing there until it is let go.
+fn settings_page(s: &mut State, dt: f32, focused: bool) -> Vec<crate::actions::Act> {
+    let (dx, dy) = dead_zone(s.rstick);
+    if dx != 0.0 || dy != 0.0 {
+        s.pointer.0 = (s.pointer.0 + dx * POINTER_SPEED * dt).clamp(0.0, 479.0);
+        s.pointer.1 = (s.pointer.1 + dy * POINTER_SPEED * dt).clamp(0.0, 319.0);
+        s.pointer_moved = true;
+    }
+    let on = |p: Button, k: &[K]| s.pad.contains(&p) || k.iter().any(|k| s.keys.contains(k));
+    let held = crate::settingspage::Held {
+        dir: dpad(s),
+        turn: on(Button::RightShoulder, &[K::E]) as i32 - on(Button::LeftShoulder, &[K::Q]) as i32,
+        ok: on(Button::A, &[K::Return, K::KpEnter, K::Space]),
+        back: on(Button::B, &[K::Escape, K::Backspace]) || s.right_mouse,
+    };
+    let pointer = (s.pointer_moved && s.pointer_shown).then_some(s.pointer);
+    let acts = crate::settingspage::input(held, std::mem::take(&mut s.wheel), pointer, focused);
+    (s.a_held, s.b_held, s.pause_held, s.controls_held, s.help_held, s.lb_held, s.rb_held) = (true, true, true, true, true, true, true);
+    (s.a_follow, s.a_at, s.b_at) = (false, None, None);
+    (s.nav, s.nav_next) = (held.dir, f64::INFINITY);
+    s.focus = crate::settingspage::entry().or(s.focus);
+    acts
+}
+
 /// `GM_CtrlLayout` (a static object) +0x8c: the player's input is on. The
 /// match's `EnableInput(1)` event sets it at the start; it clears when time
 /// runs out (MISSION OVER). It stays set in the pause dialog and inventory.
@@ -1190,6 +1216,8 @@ fn game_button(name: &str) -> &str {
         "BtnOK"
     } else if crate::howto::is_topic(name) {
         "BtnBack"
+    } else if name == crate::settingspage::ENTRY {
+        "BtnSel4"
     } else {
         crate::matchscr::game_button(name)
     }
@@ -1500,7 +1528,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         }
     }
     let covers = crate::pauseui::covers();
-    if covers {
+    // The port's settings, over that menu or over Options.
+    let settings = crate::settingspage::update(h, now);
+    if covers || settings {
         btns.clear();
     }
     let screen = if covers {
@@ -1631,6 +1661,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         s.a_held = true;
         s.b_held = true;
         s.wheel = 0;
+    } else if settings {
+        acts = settings_page(s, dt, focused);
+        focus_rect = crate::settingspage::focus();
     } else if covers {
         acts = paused(s, now, dt);
         focus_rect = crate::pauseui::focus().filter(|_| !crate::controls::visible());
@@ -1871,6 +1904,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 Some(_) if howto => crate::howto::turn(1, By::Wheel),
                 Some(b) if b.kind == Kind::Slider => slide(h, b),
                 Some(b) if crate::setpages::is_value(&b.name) => crate::setpages::step(&b.name, 0),
+                Some(b) if b.name == crate::settingspage::ENTRY => crate::settingspage::open(crate::settingspage::Place::Options),
                 Some(b) => {
                     if b.name == "BtnHelp" {
                         s.help_pressed_at = now;
@@ -2089,6 +2123,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     port_ui.extend(board);
     let play_parts = icon_at..port_ui.len();
     port_ui.extend(crate::pauseui::ui());
+    port_ui.extend(crate::settingspage::ui());
     port_ui.extend(crate::controls::frame(now, scheme));
     port_ui.extend(crate::matchscr::help_ui(now));
     let bar_at = port_ui.len();

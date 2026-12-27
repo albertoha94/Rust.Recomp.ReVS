@@ -330,7 +330,7 @@ fn row(ui: &mut Vec<Ui>, col: usize, i: usize, p: Prompt, label: &Word) {
 }
 
 /// A D-pad of half-size `r` centred on `c`: the lit arms bright, the others dim.
-fn dpad(ui: &mut Vec<Ui>, c: (f32, f32), r: f32, arms: Arms) {
+pub(crate) fn dpad(ui: &mut Vec<Ui>, c: (f32, f32), r: f32, arms: Arms) {
     let t = r * 0.66;
     ui.push(Ui::RoundRect([c.0 - r, c.1 - t / 2.0, 2.0 * r, t], 1.2, DIM, DIM));
     ui.push(Ui::RoundRect([c.0 - t / 2.0, c.1 - r, t, 2.0 * r], 1.2, DIM, DIM));

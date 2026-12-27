@@ -687,7 +687,8 @@ overshoot when something stops or turns), `REVS_FORCE_EVENT=N` (every step sees 
 Full screen (2026-11-21; how it is done on Windows changed in 0.4, see "0.4: full screen"): the game starts full screen (borderless, at the desktop's resolution) and **Alt+Enter**
 switches between full screen and a window; the window can also be resized. The picture keeps its 3:2 shape, with
 black bars on a screen of another shape, and mouse clicks are mapped through the same rectangle (`window::fit`).
-Alt+Enter is not passed to the game as Enter. `--windowed` starts in a window; test runs (`--frames`) and Local
+Alt+Enter is not passed to the game as Enter. `--windowed` starts in a window (since 2026-12-26 the window's state is
+remembered: "Recomp settings"); test runs (`--frames`) and Local
 Match windows (`--player`) always start in a window.
 
 Sharper picture (2026-11-21): the game draws into a framebuffer several times its own 480 x 320 (as touchHLE's
@@ -1189,8 +1190,10 @@ The game designer's six small items before 0.4 (`out/plans/design-review-2026-12
   pointer is drawn only after the mouse moves or clicks (or the right stick moves it) and goes at the next key, button or
   left-stick tilt (`pointer_shown`). The left stick moves the selection box like the D-pad, with its repeat (`stick_dir`:
   tilt 0.5, diagonals near 45 degrees); only the right stick moves the pointer.
-- **Launcher** (`tools/release/recomplauncher.json`): Screen (Full screen / Window: `--windowed`), Frames per second (60 /
-  40 / 20: `--fps`), Picture sharpness (Automatic / 1x / 2x / 4x: `--scale`). The first choice of each is today's start.
+- **Launcher** (`tools/release/recomplauncher.json`): Screen (as set in the game / Window: `--windowed` / Full screen:
+  `--fullscreen`), Frames per second (as set in the game / 40 / 20 / 60: `--fps`), Picture sharpness (Automatic / 1x / 2x / 4x:
+  `--scale`), Overall volume (`--volume`, a slider: passed once it was moved). The launcher keeps a choice by its number: new
+  ones go at the end, and the first one gives no option.
   `--fps` reaches split-screen parts already; a `--scale` asked for now caps theirs too (`gfx::SCALE_ASKED`).
 - Test aids: `REVS_CHAR=N[,N2...]` (autonav: Training's setup, or the host's lobby with `--gk-auto=host`: your portrait,
   Next N times from the character shown, OK; one number per match), `--key=F:Move:X,Y` (the mouse moves there).
@@ -2094,3 +2097,36 @@ new to see: the ground for more controller kinds, the Deck's own controls and wi
   (without the XTEST and libusb headers), never started. macOS: not built; its new scripts have never run.
 - **Split-screen test runs:** REVS_AUTOREADY taps OK for player 2 as well, so what a scripted A does in the lobby
   after a match depends on the frame: with that tap ready, just before it Character, after it no longer ready.
+
+## Recomp settings (2026-12-26)
+
+The port's own page: full screen, frame rate, overall volume, reset. Spec: `out/plans/recomp-settings-and-controllers.md`
+(its section 0 wins), approved pictures and measures: `out/mocks/0.6/settings-controllers/`.
+
+- **`settings.rs`**: the values, where each comes from, and `<home>/settings.json` (only what isn't the default; a second file,
+  then a rename; a broken file or value is the default; keys of other versions stay). Who wins: start option (`take_args`; from
+  RecompLauncher when `RECOMPLAUNCHER=1`), the file, the default. A start option is never written. Written 1 s after a change
+  (`tick`), when the page closes and when the game ends. Test runs (`--frames`, `--hidden`) neither read nor write it, unless
+  `REVS_SETTINGS=1`: then the hidden window also has the size the setting says.
+- **`settingspage.rs`**: the page. `input` gets what is held (keys, D-pad, stick, Q / E, LB / RB, the wheel, where the pointer
+  moved), `mouse` the left button; both only change `State`. Held from before the page opened: nothing until let go. In Options
+  it is drawn into the game's own screen (`draw`, a hook on the layout's Draw, as howto.rs): the game's entries, "?" and title
+  fade out (opacity +0x4c and drawn +0x51 of each and of every part in it, put back after the call; the button list is taken before) as the page fades in. Over a match it is an overlay on the pause's
+  dim, and the pause's window fades out under it (`over_pause`). The fourth entry of Options is a button of the port's in the
+  list (`fix`), enabled as long as the game's first one is.
+- **Frame rate while playing**: `extra_frames()` is looked at after every step, `interp::begin_step` looks at the mode before
+  it. The hooks of interp.rs are there from the start, also at 20 (mode 0: what a step draws is noted, nothing is changed), so
+  40 or 60 have a step before to blend from at once.
+- **Volume**: a gain in audio.rs's one mix loop, before the cut to 16 bits; squared (50 is 12 dB down); 100 leaves the samples as
+  they are. The end-of-run "peak" is after the gain and before `--mute`.
+- **Full screen**: `update` compares the window with how it was last pass, so Alt+Enter and the Mac's green button are noted like
+  the row. Not in Gaming Mode (`REVS_GAMING_MODE=1` says it is on, for tests).
+- **Split-screen**: only player 1's process has the file. The others get `--fps` and `--volume` as they are when they start, and
+  `fps N` / `volume N` lines on their stdin after a change, put to use between two steps (`split::pump`).
+- **Chinese**: 14 letters more in `assets/chinese_extra.dat` (23 of the 28 places in the sheet's empty row are used).
+- **Mouse**: touch.rs's `claimed` asks the page before the pause: the pause's menu is hidden under it, and a click there would
+  reach "End match". After the page was opened with the mouse, the box is on its entry (`entry`).
+- **Tested** (2026-12-26, Windows, hidden and muted): each row by keys, mouse, wheel, drag and a virtual controller; set by the
+  launcher and by options; Gaming Mode (simulated); a file that can't be written; restart; Reset; 1, 2 and 4 parts; five languages.
+  20 > 60 > 40 > 20 in one match: 97 % game speed, as without changes. Peak of the sound: 7480 at 100 (as before), 1870 at 50, 0
+  at 0. **Not tested**: a shown window (Full screen, Alt+Enter), the sound by ear, real controllers, macOS, the Steam Deck.

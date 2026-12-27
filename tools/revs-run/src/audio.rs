@@ -341,7 +341,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
         }
     }
     let mut out = Vec::with_capacity(n as usize * 2);
+    let gain = GAIN.load(std::sync::atomic::Ordering::Relaxed);
     for (l, r) in mix {
+        let (l, r) = (with_gain(l, gain), with_gain(r, gain));
         let (l, r) = (l.clamp(-32768, 32767) as i16, r.clamp(-32768, 32767) as i16);
         h.audio.peak = h.audio.peak.max(l.saturating_abs()).max(r.saturating_abs());
         if h.audio.mute || !crate::split::shown() {
@@ -557,4 +559,39 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
         },
         _ => return crate::touch::native_imp(class, meta, s),
     })
+}
+
+/// The overall volume (Recomp settings, `--volume`) as a gain on everything
+/// mixed; `UNITY`: none.
+static GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(UNITY);
+const UNITY: u32 = 1 << 16;
+
+pub fn set_volume(v: u32) {
+    GAIN.store(gain(v), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A squared curve: 50 is 12 dB down, about half as loud to the ear.
+fn gain(volume: u32) -> u32 {
+    let v = volume.min(100) as u64;
+    (v * v * UNITY as u64 / 10000) as u32
+}
+
+/// (At 100 the samples are as they were.)
+fn with_gain(s: i32, gain: u32) -> i32 {
+    if gain == UNITY { s } else { ((s as i64 * gain as i64) >> 16) as i32 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_curve() {
+        assert_eq!([100, 50, 0, 500].map(gain), [UNITY, UNITY / 4, 0, UNITY]);
+        for s in [-40000, -32768, -1, 0, 1, 12345, 32767, 50000] {
+            assert_eq!(with_gain(s, gain(100)), s);
+            assert_eq!(with_gain(s, gain(0)), 0);
+            assert!((with_gain(s, gain(50)) - s / 4).abs() <= 1);
+        }
+    }
 }

@@ -21,6 +21,8 @@ pub enum Act {
     Continue,
     /// Back on the main menu: closes the game.
     Quit,
+    /// Recomp settings: from row to row.
+    Move,
     Help,
     Ok,
     /// The Match screen: the value the selection box is on.
@@ -41,8 +43,8 @@ pub enum Act {
 
 impl Act {
     #[cfg(test)]
-    const ALL: [Act; 16] = [
-        Act::Select, Act::Close, Act::Back, Act::Cancel, Act::Continue, Act::Quit, Act::Help, Act::Ok, Act::Change, Act::Colour, Act::Page, Act::Equip, Act::Use, Act::Give, Act::Combine, Act::Discard,
+    const ALL: [Act; 17] = [
+        Act::Select, Act::Close, Act::Back, Act::Cancel, Act::Continue, Act::Quit, Act::Move, Act::Help, Act::Ok, Act::Change, Act::Colour, Act::Page, Act::Equip, Act::Use, Act::Give, Act::Combine, Act::Discard,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -58,6 +60,7 @@ impl Act {
             Act::Cancel => &["Cancel", "Annuler", "Cancelar", "取消", "取消"],
             Act::Continue => &crate::pauseui::GO_ON,
             Act::Quit => &["Quit", "Abandonner", "Retirarse", "退出", "退出"],
+            Act::Move => &["Move", "Aller", "Mover", "移动", "移動"],
             Act::Help => &["Help", "Aide", "Ayuda", "帮助", "幫助"],
             Act::Ok => &["OK", "OK", "Aceptar", "OK", "OK"],
             Act::Change => &["Change", "Changer", "Cambiar", "更改", "更改"],
@@ -76,6 +79,7 @@ impl Act {
         match self {
             Act::Select | Act::Close => Pad::Face("A"),
             Act::Back | Act::Cancel | Act::Continue | Act::Quit => Pad::Face("B"),
+            Act::Move => Pad::UpDown,
             Act::Help => Pad::View,
             Act::Ok => Pad::Menu,
             Act::Change | Act::Colour | Act::Page => Pad::Bumpers,
@@ -91,6 +95,7 @@ impl Act {
         match self {
             Act::Select | Act::Close => &["Enter"],
             Act::Back | Act::Cancel | Act::Continue | Act::Quit => &["Esc"],
+            Act::Move => &["W", "S"],
             Act::Help => &["F2"],
             // No key: Enter on the selected OK does it.
             Act::Ok => &[],
@@ -111,6 +116,8 @@ pub(crate) enum Pad {
     View,
     /// Menu (three lines).
     Menu,
+    /// The D-pad's up and down.
+    UpDown,
     /// LB and RB, two small pills.
     Bumpers,
     /// One of them.
@@ -226,6 +233,9 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
 /// A controller button: a teal disc with a dark centre and its symbol.
 pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
     let r = PROMPT / 2.0;
+    if let Pad::UpDown = p {
+        return crate::controls::dpad(ui, c, r, [true, true, false, false]);
+    }
     ui.push(Ui::Circle(c, r, rgba(TEAL_HI, 1.0)));
     ui.push(Ui::Circle(c, r - 1.2, INK));
     let hi = rgba(TEAL_HI, 1.0);
@@ -243,7 +253,7 @@ pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
                 ui.extend(crate::matchscr::outline(f, TEAL_HI, 0.8));
             }
         }
-        Pad::Bumpers | Pad::Pill(_) => {}
+        Pad::Bumpers | Pad::Pill(_) | Pad::UpDown => {}
         Pad::Menu => {
             for dy in [-1.8, 0.0, 1.8] {
                 ui.push(Ui::Rect([c.0 - 2.6, c.1 + dy - 0.45, 5.2, 0.9], hi));

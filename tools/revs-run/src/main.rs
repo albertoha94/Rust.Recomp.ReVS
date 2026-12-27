@@ -73,6 +73,8 @@ mod results;
 mod rows8;
 mod selector;
 mod setpages;
+mod settings;
+mod settingspage;
 mod melee8;
 mod msg8;
 mod stack;
@@ -500,8 +502,14 @@ fn main() {
         // (Unless --gk-auto set a mode already.)
         autonav::enable_if_off(autonav::Mode::Assist);
     }
-    // Options the split-screen children get too.
-    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--fps=") || a.starts_with("--upscale=") || *a == "--mods=off" || *a == "--slow-join" || *a == "--mute").cloned().collect();
+    // --fullscreen / --windowed, --fps=20, 40 or 60 (default), --volume=0..100:
+    // the port's settings (settings.rs), instead of the Recomp settings page's.
+    // RecompLauncher (RECOMPLAUNCHER=1) gives its own the same way.
+    let launcher = std::env::var("RECOMPLAUNCHER").is_ok_and(|v| v == "1");
+    let mut given = settings::take_args(&mut args, launcher);
+    // Options the split-screen children get too (and the frame rate and the
+    // volume as they are when they start: split.rs).
+    let split_pass: Vec<String> = args.iter().filter(|a| a.starts_with("--upscale=") || *a == "--mods=off" || *a == "--slow-join" || *a == "--mute").cloned().collect();
     // --child=N --split-frame=NAME:WxH: started by player 1's --split, as
     // player N (split.rs; not for use by hand).
     let child: Option<u32> = args.iter().find_map(|a| a.strip_prefix("--child=")?.parse().ok());
@@ -518,16 +526,18 @@ fn main() {
     args.retain(|a| !a.starts_with("--split=") && !a.starts_with("--child=") && !a.starts_with("--split-frame="));
     args.retain(|a| !a.starts_with("--player=") && !a.starts_with("--controller=") && !a.starts_with("--gk-peer="));
     let _ = window::PLAYER.set(player);
-    // --windowed: start in a window (default: full screen). Test runs
-    // (--frames) and Local Match windows always start windowed.
-    let _ = window::WINDOWED.set(args.iter().any(|a| a == "--windowed") || frames.is_some() || (player_given && split::players() == 1));
-    args.retain(|a| a != "--windowed");
+    // Test runs (--frames) and Local Match windows always start windowed.
+    // (Unless the settings are what is tested: REVS_SETTINGS=1.)
+    if frames.is_some() && !settings::tested() || (player_given && split::players() == 1) {
+        given[0] = Some((0, settings::From::Start));
+    }
     // --hidden: the window is never shown (test runs in the background, with
     // --frames / --screenshot; split-screen players are hidden anyway).
     let _ = window::HIDDEN.set(args.iter().any(|a| a == "--hidden"));
     args.retain(|a| a != "--hidden");
     // --scale=N: the game draws N times its 480 x 320 (sharper picture);
-    // default: picked from the desktop size (1080p: 4). --scale=1 = original.
+    // default (and --scale=auto): picked from the desktop size (1080p: 4).
+    // --scale=1 = original.
     if let Some(n) = args.iter().find_map(|a| a.strip_prefix("--scale=")?.parse::<i32>().ok()) {
         let _ = gfx::RENDER_SCALE.set(n.clamp(1, 8));
         let _ = gfx::SCALE_ASKED.set(n.clamp(1, 8));
@@ -575,12 +585,6 @@ fn main() {
         let _ = DUMP.set((f.parse().expect("--dump=FRAME:FILE"), PathBuf::from(p)));
     }
     args.retain(|a| !a.starts_with("--dump="));
-    // --fps=60 (default), 40 or 20: frames drawn per second. The game runs
-    // at 20 steps a second; above 20, in-between frames are drawn with the
-    // camera, models and animation blended between steps (interp.rs).
-    let fps: u32 = args.iter().find_map(|a| a.strip_prefix("--fps=")?.parse().ok()).unwrap_or(60);
-    let _ = FPS.set(fps.clamp(20, 60) / 20 * 20);
-    args.retain(|a| !a.starts_with("--fps="));
     // --mute: sound runs but the output is silent (for test runs).
     let mute = args.iter().any(|a| a == "--mute");
     args.retain(|a| a != "--mute");
@@ -695,6 +699,13 @@ fn main() {
             std::process::exit(1);
         }
     }
+    // The settings the page keeps, next to the save. Not in test runs (unless
+    // REVS_SETTINGS=1), and only player 1's process has them.
+    let watched = frames.is_none() && !window::HIDDEN.get().copied().unwrap_or(false);
+    settings::start((child.is_none() && (watched || settings::tested())).then_some(&home), given);
+    let _ = window::WINDOWED.set(settings::value(settings::Key::FullScreen) == 0);
+    set_fps(settings::value(settings::Key::FrameRate) as u32);
+    audio::set_volume(settings::value(settings::Key::Volume) as u32);
     // Player 1 can start a split-screen (--split=N, or the Match screen in
     // Local Match): what its other players' copies are started with.
     if split::child().is_none() {
@@ -1008,6 +1019,7 @@ fn main() {
         println!("  call to {a:#x} ({what}): {n} times");
     }
     split::stop();
+    settings::write_now();
     objc::report(h);
     fs::report(h);
     for l in &h.touch.log {
@@ -1087,22 +1099,33 @@ fn trace_setup() {
     let _ = TRACED.set(traced);
 }
 
-/// Frames drawn per second (--fps): 20, 40 or 60.
-static FPS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+/// Frames drawn per second: 20, 40 or 60. The game runs at 20 steps a second;
+/// above 20, in-between frames are drawn with the camera, models and animation
+/// blended between steps (interp.rs).
+static FPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(60);
 
-/// In-between frames per game step: 0, 1 or 2 from --fps;
+/// From the next step on.
+pub fn set_fps(n: u32) {
+    FPS.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// In-between frames per game step: 0, 1 or 2 from the frame rate;
 /// REVS_EXTRA_RENDER=N overrides it (tests).
 pub fn extra_frames() -> u32 {
-    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("REVS_EXTRA_RENDER").ok().and_then(|v| v.parse().ok()).unwrap_or(FPS.get().copied().unwrap_or(20) / 20 - 1)
-    })
+    static FORCED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let forced = *FORCED.get_or_init(|| std::env::var("REVS_EXTRA_RENDER").ok().and_then(|v| v.parse().ok()));
+    forced.unwrap_or(FPS.load(std::sync::atomic::Ordering::Relaxed) / 20 - 1)
 }
 
 /// Blending of in-between frames: 1 (delay, the default with in-between
 /// frames) or 0 (off); REVS_INTERP=0/1/2 overrides it (2 = predict, tests).
 pub fn interp_mode() -> u8 {
-    std::env::var("REVS_INTERP").ok().and_then(|v| v.parse().ok()).unwrap_or(if extra_frames() > 0 { 1 } else { 0 })
+    interp_forced().unwrap_or(if extra_frames() > 0 { 1 } else { 0 })
+}
+
+pub fn interp_forced() -> Option<u8> {
+    static FORCED: std::sync::OnceLock<Option<u8>> = std::sync::OnceLock::new();
+    *FORCED.get_or_init(|| std::env::var("REVS_INTERP").ok().and_then(|v| v.parse().ok()))
 }
 
 /// `GM_MisConduct::Draw(GM_CtrlMain*)`: draws the HUD. It reads the step's
@@ -1195,7 +1218,7 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
             return 1;
         }
         let drawn = rows8::on_draw(host(), &mut *c);
-        if drawn || howto::draw(host(), &mut *c) {
+        if drawn || howto::draw(host(), &mut *c) || settingspage::draw(host(), &mut *c) {
             return 1;
         }
     }
@@ -1445,8 +1468,9 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// The launcher's settings (A5): each one's first choice starts the game
-    /// as before (no options), and the others give options the runner reads.
+    /// The launcher's settings: each one's first choice gives no option (the
+    /// game's own page counts then), the others give options the runner reads.
+    /// The launcher keeps a choice by its number: new ones go at the end.
     #[test]
     fn launcher_settings_give_known_options() {
         let m: serde_json::Value = serde_json::from_str(include_str!("../../release/recomplauncher.json")).unwrap();
@@ -1456,9 +1480,20 @@ mod tests {
             assert_eq!(s["in"], "args");
             s["choices"].as_array().unwrap().iter().map(|c| c["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect()).collect()
         };
-        let empty: Vec<String> = Vec::new();
-        assert_eq!(args_of("screen"), [empty.clone(), vec!["--windowed".to_string()]]);
-        assert_eq!(args_of("fps"), [empty.clone(), vec!["--fps=40".to_string()], vec!["--fps=20".to_string()]]);
-        assert_eq!(args_of("sharpness"), [empty, vec!["--scale=1".to_string()], vec!["--scale=2".to_string()], vec!["--scale=4".to_string()]]);
+        let choices = |list: &[&str]| -> Vec<Vec<String>> { list.iter().map(|a| a.split_whitespace().map(str::to_string).collect()).collect() };
+        assert_eq!(args_of("fast_join"), choices(&["", "--slow-join"]));
+        assert_eq!(args_of("screen"), choices(&["", "--windowed", "--fullscreen"]));
+        assert_eq!(args_of("fps"), choices(&["", "--fps=40", "--fps=20", "--fps=60"]));
+        assert_eq!(args_of("sharpness"), choices(&["", "--scale=1", "--scale=2", "--scale=4"]));
+        let volume = settings.iter().find(|s| s["id"] == "volume").unwrap();
+        assert_eq!(volume["slider"]["args"], serde_json::json!(["--volume={value}"]));
+        // Each of the port's settings, as its option gives it.
+        for (arg, i, v) in [("--windowed", 0, 0), ("--fullscreen", 0, 1), ("--fps=40", 1, 40), ("--fps=20", 1, 20), ("--fps=60", 1, 60), ("--volume=35", 2, 35)] {
+            let mut a = args_of("sharpness").concat();
+            a.push(arg.into());
+            let given = crate::settings::take_args(&mut a, true);
+            assert_eq!(given[i], Some((v, crate::settings::From::Launcher)), "{arg}");
+            assert_eq!(a.len(), 3, "the sharpness is not one of them");
+        }
     }
 }

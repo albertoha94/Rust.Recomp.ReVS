@@ -168,7 +168,7 @@ impl Window {
         let (w, h) = if child { (64, 64) } else { zoomed(w, h, zoom) };
         let mut builder = video_ctx.window(&title, w, h);
         builder.position_centered().opengl().high_pixel_density();
-        let full = !child && !hidden && !WINDOWED.get().copied().unwrap_or(false);
+        let full = !child && (!hidden || crate::settings::tested()) && !WINDOWED.get().copied().unwrap_or(false);
         if child || hidden {
             builder.hidden();
         } else {
@@ -188,7 +188,9 @@ impl Window {
         plug_pad::start();
         if full {
             w.toggle_fullscreen();
-            w.window.show();
+            if !hidden {
+                w.window.show();
+            }
         }
         Ok(w)
     }
@@ -455,6 +457,10 @@ impl Window {
     /// is above the screen.
     fn over_top(&self) -> u32 {
         self.windowed_rect.is_some() as u32
+    }
+
+    pub fn full_screen(&self) -> bool {
+        if cfg!(windows) { self.windowed_rect.is_some() } else { self.window.fullscreen_state() != sdl3::video::FullscreenType::Off }
     }
 
     /// Full screen (borderless, desktop resolution) <-> a window.

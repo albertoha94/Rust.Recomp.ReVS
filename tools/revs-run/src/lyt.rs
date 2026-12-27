@@ -24,7 +24,7 @@
 
 use crate::Host;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// `LYT_CmpProduct::Draw`.
@@ -46,10 +46,28 @@ pub const SCREEN_HOOKS: [u32; 3] = [TMENU_UPDATE, OPT_UPDATE, CTRLB_RENDER];
 /// Roots of the title menu, Options and Other Settings while they run.
 static SCREENS: Mutex<[u32; 3]> = Mutex::new([0; 3]);
 
+/// Presented frame of Options' last update.
+static OPTIONS_AT: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// `root` is Options' layout, and Options runs. (The next screen's layout can
+/// be at the address of the one just gone.)
+pub fn is_options(root: u32) -> bool {
+    let now = || crate::host().gfx.as_ref().map_or(0, |g| g.frames);
+    root != 0 && root == SCREENS.lock().unwrap()[1] && now().wrapping_sub(OPTIONS_AT.load(Ordering::Relaxed)) <= 2
+}
+
+/// Options was on screen in the last complete frame.
+pub fn options_up() -> bool {
+    button_at("BtnSel4").iter().any(|b| is_options(b.0))
+}
+
 /// Called at the entry of a SCREEN_HOOKS function with its context (r1).
 pub fn on_update(h: &Host, addr: u32, ctx: u32) {
     let Some(i) = SCREEN_HOOKS.iter().position(|&a| a == addr) else { return };
     let layout = if addr == CTRLB_RENDER { 1 } else { 0 };
+    if addr == OPT_UPDATE {
+        OPTIONS_AT.store(h.gfx.as_ref().map_or(0, |g| g.frames), Ordering::Relaxed);
+    }
     let p = h.rd32(ctx + 0x7c);
     SCREENS.lock().unwrap()[i] = if p == 0 { 0 } else { h.rd32(p + 4 * layout) };
 }
@@ -814,9 +832,9 @@ pub fn hidden_buttons() -> Vec<Btn> {
 /// The buttons on screen in the last complete frame (the Match screen's
 /// where the port draws them: matchscr.rs; the results' page number:
 /// results.rs; the game's selectors: ctlpage.rs; How to Play's topics:
-/// howto.rs).
+/// howto.rs; Options' "Recomp settings": settingspage.rs).
 pub fn buttons() -> Vec<Btn> {
-    crate::howto::fix(crate::ctlpage::fix(crate::results::fix(crate::matchscr::fix(raw_buttons()))))
+    crate::settingspage::fix(crate::howto::fix(crate::ctlpage::fix(crate::results::fix(crate::matchscr::fix(raw_buttons())))))
 }
 
 /// The same as the game has them.

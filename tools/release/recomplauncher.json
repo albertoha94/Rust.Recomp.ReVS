@@ -36,22 +36,24 @@
     {
       "id": "screen",
       "label": "Screen",
-      "help": "Full screen fills your screen (the picture keeps its shape). Window: a window you can resize. Alt+Enter switches between the two at any time.",
+      "help": "As set in the game: what you chose in the game's Options > Recomp settings (full screen at first). Full screen fills your screen (the picture keeps its shape). Window: a window you can resize. Alt+Enter switches between the two at any time.",
       "in": "args",
       "choices": [
-        { "label": "Full screen", "args": [] },
-        { "label": "Window", "args": ["--windowed"] }
+        { "label": "As set in the game", "args": [] },
+        { "label": "Window", "args": ["--windowed"] },
+        { "label": "Full screen", "args": ["--fullscreen"] }
       ]
     },
     {
       "id": "fps",
       "label": "Frames per second",
-      "help": "How many pictures a second the game draws: 60 is smoothest (camera, characters and animation are blended in between). 20 is the original game's. The game itself runs at the same speed with each.",
+      "help": "How many pictures a second the game draws: 60 is smoothest (camera, characters and animation are blended in between). 20 is the original game's. The game itself runs at the same speed with each. As set in the game: what you chose in its Options > Recomp settings (60 at first).",
       "in": "args",
       "choices": [
-        { "label": "60", "args": [] },
+        { "label": "As set in the game", "args": [] },
         { "label": "40", "args": ["--fps=40"] },
-        { "label": "20 (the original)", "args": ["--fps=20"] }
+        { "label": "20 (the original)", "args": ["--fps=20"] },
+        { "label": "60", "args": ["--fps=60"] }
       ]
     },
     {
@@ -65,6 +67,13 @@
         { "label": "2x", "args": ["--scale=2"] },
         { "label": "4x", "args": ["--scale=4"] }
       ]
+    },
+    {
+      "id": "volume",
+      "label": "Overall volume",
+      "help": "The game's music and effects together: 0 is silent, 100 is the game's own level. Once moved, this always wins over the game's own page (Options > Recomp settings).",
+      "in": "args",
+      "slider": { "min": 0, "max": 100, "step": 5, "format": "%d", "args": ["--volume={value}"] }
     }
   ],
   "folders": {

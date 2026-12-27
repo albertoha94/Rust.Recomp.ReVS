@@ -68,6 +68,8 @@ const FADE: f64 = 0.15;
 fn entry(i: usize) -> R {
     [162.5, 106.0 + 38.0 * i as f32, 155.0, 28.0]
 }
+/// The menu's window with all four entries (from y 66 on).
+pub const HEIGHT: f32 = 196.0;
 const YES_BAR: R = [110.0, 190.0, 260.0, 31.0];
 const CANCEL: R = [162.5, 237.0, 155.0, 28.0];
 /// The knob on the Yes bar: its width, and how far it goes.
@@ -280,6 +282,11 @@ pub fn covers() -> bool {
     STATE.lock().unwrap().look.is_some()
 }
 
+/// Player 1's menu is up (Recomp settings can be open over it).
+pub fn player_1s_menu() -> bool {
+    matches!(STATE.lock().unwrap().look, Some(Look::Menu { end: true, .. }))
+}
+
 /// The person has something to choose (a pointer, hints).
 pub fn menu() -> bool {
     matches!(STATE.lock().unwrap().look, Some(Look::Menu { .. } | Look::Ask(_)))
@@ -287,7 +294,7 @@ pub fn menu() -> bool {
 
 fn places(l: &Option<Look>) -> Vec<R> {
     match l {
-        Some(Look::Menu { end, .. }) => (0..2 + *end as usize).map(entry).collect(),
+        Some(Look::Menu { end, .. }) => (0..2 + 2 * *end as usize).map(entry).collect(),
         Some(Look::Ask(_)) => vec![YES_BAR, CANCEL],
         _ => Vec::new(),
     }
@@ -296,7 +303,9 @@ fn places(l: &Option<Look>) -> Vec<R> {
 /// Where the selection box is.
 pub fn focus() -> Option<R> {
     let s = STATE.lock().unwrap();
-    places(&s.look).get(s.at).copied()
+    let r = places(&s.look).get(s.at).copied()?;
+    // (The menu's plates with some air, as the game's own buttons.)
+    Some(if let Some(Look::Menu { .. }) = s.look { [r[0] - 5.0, r[1] - 4.0, r[2] + 10.0, r[3] + 8.0] } else { r })
 }
 
 /// The box up (-1) or down.
@@ -326,6 +335,7 @@ fn contains([x, y, w, h]: R, (px, py): (f32, f32)) -> bool {
 enum Does {
     GoOn,
     Controls,
+    Settings,
     Ask,
     Yes,
     Cancel,
@@ -338,6 +348,7 @@ pub fn choose() {
         match (&s.look, s.at) {
             (Some(Look::Menu { .. }), 0) => Does::GoOn,
             (Some(Look::Menu { .. }), 1) => Does::Controls,
+            (Some(Look::Menu { .. }), 2) => Does::Settings,
             (Some(Look::Menu { .. }), _) => Does::Ask,
             (Some(Look::Ask(_)), 0) => Does::Yes,
             (Some(Look::Ask(_)), _) => Does::Cancel,
@@ -388,12 +399,15 @@ fn run(d: Does) {
     if pause8::deaf() {
         return;
     }
+    if let Does::Settings = d {
+        return crate::settingspage::open(crate::settingspage::Place::Pause);
+    }
     crate::split::sound(CHOSE);
     let mut s = STATE.lock().unwrap();
     match d {
         Does::Controls => crate::controls::toggle(),
         Does::Ask => (s.asking, s.at) = (true, 1),
-        Does::Cancel => (s.asking, s.at, s.yes_at, s.knob) = (false, 2, None, 0.0),
+        Does::Cancel => (s.asking, s.at, s.yes_at, s.knob) = (false, 3, None, 0.0),
         Does::Yes if s.yes_at.is_none() => s.yes_at = Some(s.now),
         _ => {}
     }
@@ -464,9 +478,9 @@ fn plate(r: R, text: &str) -> [Ui; 2] {
 
 /// The menu as it looks, for a picture of it (howto.rs).
 pub fn sample() -> Vec<Ui> {
-    let mut ui = back(99.0, 66.0, 282.0, 158.0, [1.0, 1.0, 1.0, 0.93], [0.0; 3]);
+    let mut ui = back(99.0, 66.0, 282.0, HEIGHT, [1.0, 1.0, 1.0, 0.93], [0.0; 3]);
     ui.push(line(pick(&PAUSED), (240.0, 85.0), 250.0, TITLE));
-    for (i, w) in [&GO_ON, &CONTROLS, &END].into_iter().enumerate() {
+    for (i, w) in [&GO_ON, &CONTROLS, &crate::settingspage::TITLE, &END].into_iter().enumerate() {
         ui.extend(plate(entry(i), pick(w)));
     }
     ui
@@ -482,13 +496,15 @@ pub fn ui() -> Vec<Ui> {
     let mut window = |[x, y, w, h]: R, a: f32| ui.extend(back(x, y, w, h, [1.0, 1.0, 1.0, a], [0.0; 3]));
     match look {
         Look::Menu { title, go, end } => {
-            window([99.0, 66.0, 282.0, if *end { 158.0 } else { 120.0 }], 0.93);
+            window([99.0, 66.0, 282.0, if *end { HEIGHT } else { 120.0 }], 0.93);
             ui.push(line(title, (240.0, 85.0), 250.0, TITLE));
-            ui.extend(plate(entry(0), go));
-            ui.extend(plate(entry(1), pick(&CONTROLS)));
-            if *end {
-                ui.extend(plate(entry(2), pick(&END)));
+            let more: &[&str] = if *end { &[pick(&crate::settingspage::TITLE), pick(&END)] } else { &[] };
+            for (i, text) in [go, pick(&CONTROLS)].iter().chain(more).enumerate() {
+                ui.extend(plate(entry(i), text));
             }
+            // (The settings' page takes its place, on the same dim.)
+            let k = 1.0 - crate::settingspage::over_pause();
+            ui = ui.into_iter().enumerate().map(|(i, u)| if i == 0 { u } else { u.faded(k) }).collect();
         }
         Look::Told(lines) => {
             let h = if lines.len() == 1 { 46.0 } else { 66.0 };
