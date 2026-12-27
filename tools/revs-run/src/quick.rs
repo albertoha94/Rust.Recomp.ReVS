@@ -583,8 +583,10 @@ pub fn ui(now: f64, scheme: Scheme, px: f32) -> Vec<Ui> {
             l.closing = None;
         }
         // Its key, as F1 and Esc under "?" and pause.
-        let (name, h) = if scheme == Scheme::Controller { ("RB", 12.0) } else { ("Space", 14.0) };
-        let w = if scheme == Scheme::Controller { 20.0 } else { (label_width(name, 10.0) + 6.0).max(17.0) };
+        let (name, w, h) = match scheme {
+            Scheme::Controller(kind) => (kind.pill("RB"), 17.0, 11.0),
+            Scheme::Keyboard => ("Space", (label_width("Space", 10.0) + 6.0).max(17.0), 14.0),
+        };
         crate::actions::keycap(&mut ui, name, [HAND.0 - w / 2.0, 67.0 - h / 2.0, w, h]);
         ui
     })

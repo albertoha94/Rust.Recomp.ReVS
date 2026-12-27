@@ -74,8 +74,6 @@ pub struct Gfx {
     pub pointer: Option<(f32, f32)>,
     /// Focused button's rectangle (x, y, w, h, landscape points), from input.rs.
     pub focus: Option<[f32; 4]>,
-    /// Controller overlay badges, from input.rs.
-    pub badges: Vec<Badge>,
     /// The port's own menu parts (colour bar, lobby chips), from colorui.rs.
     pub ui: Vec<Ui>,
     /// Which screen input.rs made all that for: `present` leaves out what
@@ -103,7 +101,7 @@ pub struct Gfx {
 /// What the port draws over the game was made for (input.rs). The game's
 /// buttons are known from its last complete frame, so when the inventory or
 /// the pause dialog closes, the picture can already be the match again while
-/// the box, pointer, badges and actions bar are still the closed screen's.
+/// the box, pointer and actions bar are still the closed screen's.
 #[derive(Clone, Default, Debug)]
 pub struct Overlay {
     /// The root layout it goes with (the inventory's), if only that one.
@@ -131,7 +129,7 @@ pub const SCOREBOARD: &str = "Sub_lytScore";
 
 impl Overlay {
     /// What belongs on a picture with these root layouts (name, enabled):
-    /// (the menu parts: box, pointer, badges and bar; gameplay's parts).
+    /// (the menu parts: box, pointer and bar; gameplay's parts).
     pub fn shows(&self, drawn: &[(String, bool)]) -> (bool, bool) {
         let in_match = drawn.iter().any(|r| r.0.starts_with(SCOREBOARD));
         let menu = match self.root {
@@ -141,15 +139,6 @@ impl Overlay {
         let covered = drawn.iter().any(|r| r.0 == crate::input::INVENTORY_ROOT);
         (menu, in_match && !covered)
     }
-}
-
-/// One controller overlay badge: a coloured disc with the button's name.
-#[derive(Clone, Copy)]
-pub struct Badge {
-    /// Centre, landscape game points.
-    pub at: (f32, f32),
-    pub label: &'static str,
-    pub colour: [f32; 3],
 }
 
 /// One of the port's own menu parts, in landscape game points.
@@ -604,21 +593,6 @@ unsafe fn draw_ui(items: &[Ui]) {
     }
 }
 
-/// 3 x 5 glyphs for the badge labels (rows top down, bit 2 = left column).
-fn glyph(ch: char) -> [u8; 5] {
-    match ch {
-        'A' => [2, 5, 7, 5, 5],
-        'B' => [6, 5, 6, 5, 6],
-        'X' => [5, 5, 2, 5, 5],
-        'Y' => [5, 5, 2, 2, 2],
-        'L' => [4, 4, 4, 4, 7],
-        'R' => [6, 5, 6, 5, 5],
-        'T' => [7, 2, 2, 2, 2],
-        'S' => [3, 4, 2, 1, 6],
-        _ => [0; 5],
-    }
-}
-
 /// Landscape game point -> GL window coordinates (-1..1, y up).
 fn ndc(x: f32, y: f32) -> (f32, f32) {
     (x / 480.0 * 2.0 - 1.0, 1.0 - y / 320.0 * 2.0)
@@ -721,53 +695,6 @@ unsafe fn draw_pointer(at: (f32, f32), px: f32) {
         gl::Vertex2f(x, y);
     }
     gl::End();
-}
-
-/// Draws the focus rectangle and the badges (GL state already set up for
-/// untextured 2D in window space by `present`).
-unsafe fn draw_overlay(focus: Option<[f32; 4]>, solid: f32, badges: &[Badge]) {
-    use gl21 as gl;
-    if let Some(r) = focus {
-        draw_selection(r, solid);
-    }
-    for bd in badges {
-        let (cx, cy) = bd.at;
-        // Dark rim, then the coloured disc.
-        for (r, col) in [(10.0, [0.05, 0.05, 0.05]), (8.5, bd.colour)] {
-            gl::Color3f(col[0], col[1], col[2]);
-            gl::Begin(gl::TRIANGLE_FAN);
-            let (vx, vy) = ndc(cx, cy);
-            gl::Vertex2f(vx, vy);
-            for k in 0..=24 {
-                let a = k as f32 / 24.0 * std::f32::consts::TAU;
-                let (vx, vy) = ndc(cx + r * a.cos(), cy + r * a.sin());
-                gl::Vertex2f(vx, vy);
-            }
-            gl::End();
-        }
-        // The label in white, centred.
-        let n = bd.label.chars().count() as f32;
-        let px = if n > 1.0 { 1.5 } else { 2.0 };
-        let width = (n * 4.0 - 1.0) * px;
-        let (x0, y0) = (cx - width / 2.0, cy - 2.5 * px);
-        gl::Color3f(1.0, 1.0, 1.0);
-        gl::Begin(gl::QUADS);
-        for (i, ch) in bd.label.chars().enumerate() {
-            for (row, bits) in glyph(ch).iter().enumerate() {
-                for col in 0..3 {
-                    if bits & (4 >> col) != 0 {
-                        let x = x0 + (i as f32 * 4.0 + col as f32) * px;
-                        let y = y0 + row as f32 * px;
-                        for (qx, qy) in [(x, y), (x + px, y), (x + px, y + px), (x, y + px)] {
-                            let (vx, vy) = ndc(qx, qy);
-                            gl::Vertex2f(vx, vy);
-                        }
-                    }
-                }
-            }
-        }
-        gl::End();
-    }
 }
 
 /// Split-screen player 1: draws players 2..N's newest frames, each centred
@@ -995,7 +922,7 @@ impl Gfx {
         let _ = RENDER_SCALE.set(scale.clamp(1, 8));
         println!("render scale: {}", render_scale());
         let ctx = GLES1OnGL2Context::new(&mut window)?;
-        let mut g = Gfx { window, ctx, strings: HashMap::new(), present_fbo: 0, present_tex: 0, rotation, frames: 0, extra: false, extra_frames: 0, pointer: None, focus: None, badges: Vec::new(), ui: Vec::new(), overlay: Overlay::default(), capture_next: false, captured: None, child_fbo: (0, 0), split_tex: Vec::new(), kept: false, page: (0, 0, 0) };
+        let mut g = Gfx { window, ctx, strings: HashMap::new(), present_fbo: 0, present_tex: 0, rotation, frames: 0, extra: false, extra_frames: 0, pointer: None, focus: None, ui: Vec::new(), overlay: Overlay::default(), capture_next: false, captured: None, child_fbo: (0, 0), split_tex: Vec::new(), kept: false, page: (0, 0, 0) };
         let desc = unsafe { g.gl().driver_description() };
         println!("OpenGL: {}", desc.replace('\n', ", "));
         Ok(g)
@@ -1022,7 +949,6 @@ impl Gfx {
         let pointer = self.pointer.filter(|_| if self.overlay.play_pointer { play } else { menu });
         let at = crate::lyt::take_drawn_at();
         let focus = self.focus.filter(|_| page_first || menu && (self.overlay.box_on.is_empty() || self.overlay.box_on.iter().any(|r| at.contains(r))));
-        let badges = if menu { self.badges.clone() } else { Vec::new() };
         let o = &self.overlay;
         let solid = if o.fades && !page_first { crate::matchscr::solid() } else { 1.0 };
         let left_out = |i: usize| (!menu && o.bar.contains(&i)) || (!play && o.play.iter().any(|r| r.contains(&i)));
@@ -1129,7 +1055,9 @@ impl Gfx {
                 }
                 gl::LoadIdentity();
                 draw_ui(&p.parts);
-                draw_overlay(p.focus, p.old, &[]);
+                if let Some(r) = p.focus {
+                    draw_selection(r, p.old);
+                }
                 draw_ui(&p.ui);
             } else {
                 gl::Begin(gl::QUADS);
@@ -1144,10 +1072,10 @@ impl Gfx {
                 gl::Disable(gl::TEXTURE_2D);
                 draw_ui(&ui);
             }
-            if focus.is_some() || !badges.is_empty() {
+            if let Some(r) = focus {
                 gl::LoadIdentity();
                 gl::Disable(gl::TEXTURE_2D);
-                draw_overlay(focus, solid, &badges);
+                draw_selection(r, solid);
             }
             // The menu pointer, over everything.
             if let Some(at) = pointer {

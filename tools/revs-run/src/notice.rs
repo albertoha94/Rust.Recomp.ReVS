@@ -5,23 +5,47 @@
 //! - At start: the icon alone, until a few seconds after the first input.
 //!
 //! Everything fades in and out; an icon flashes for its first seconds.
-//! - Switching between keyboard / mouse and a controller: "Control scheme
-//!   changed." and the new scheme's icon.
+//! - Switching between keyboard / mouse and a controller, or to another kind
+//!   of controller (pads.rs): "Control scheme changed." and the new scheme's
+//!   icon. In a match under your place (`LOW`).
 //! - A controller unplugged: "Control disconnected". In split-screen the player
-//!   it belonged to gets "Controller disconnected. Press A to continue" instead,
+//!   it belonged to gets "Controller disconnected. Press (A) to continue" instead,
 //!   in the middle under the timer (the match's "?" icon covers the top left),
 //!   until a controller takes its place (split.rs `pad_lost`, `adopt`).
 //!
 //! The scheme is whatever sent the last input (input.rs calls `used`).
 
-use crate::gfx::{label_width, Ui};
+use crate::gfx::Ui;
 use crate::lang::{pick, Word};
+use crate::pads::{self, Kind};
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Scheme {
     Keyboard,
-    Controller,
+    /// And what is printed on its buttons (pads.rs).
+    Controller(Kind),
+}
+
+impl Scheme {
+    /// The controller in the player's hands.
+    pub fn held() -> Scheme {
+        Scheme::Controller(pads::current())
+    }
+
+    /// The kind of controller to draw, where a screen shows one's button to
+    /// somebody at the keyboard too.
+    pub fn kind(self) -> Kind {
+        match self {
+            Scheme::Keyboard => pads::any(),
+            Scheme::Controller(k) => k,
+        }
+    }
+
+    /// The keyboard and every kind of controller.
+    pub fn all() -> [Scheme; 5] {
+        [Scheme::Keyboard, Scheme::Controller(Kind::Xbox), Scheme::Controller(Kind::Ps5), Scheme::Controller(Kind::Switch), Scheme::Controller(Kind::Deck)]
+    }
 }
 
 /// A message fades in over FADE_IN, stays until SHOW (seconds), then fades
@@ -36,6 +60,10 @@ const TEXT: f32 = 13.0;
 const MARGIN: f32 = 4.0;
 /// Top of the lost controller's message: under the match's timer.
 const LOST_Y: f32 = 40.0;
+/// Top of the other messages in a match: under your place (leaderboard.rs).
+const LOW: f32 = 48.0;
+/// In a Team match: under the partner's panel, which ends at 87.
+const LOW_TEAM: f32 = 90.0;
 /// The game's menu teal, and its brighter edge.
 const TEAL: [f32; 3] = [0.33, 0.78, 0.68];
 const TEAL_HI: [f32; 3] = [0.62, 0.95, 0.86];
@@ -53,6 +81,8 @@ struct State {
     lost: bool,
     /// Opacity of that message (it fades like the others), and the last frame's time.
     lost_a: f32,
+    /// How far the message has made way for the leaderboard.
+    board_a: f32,
     last: f64,
 }
 
@@ -72,7 +102,7 @@ fn lost_text() -> String {
     format!("{gone}{}{press}", if gone.is_ascii() || gone.ends_with('.') { " " } else { "，" })
 }
 
-static STATE: Mutex<State> = Mutex::new(State { scheme: None, msg: None, first_input: None, start: None, lost: false, lost_a: 0.0, last: 0.0 });
+static STATE: Mutex<State> = Mutex::new(State { scheme: None, msg: None, first_input: None, start: None, lost: false, lost_a: 0.0, board_a: 0.0, last: 0.0 });
 
 /// Input came from `s` at time `now`.
 pub fn used(s: Scheme, now: f64) {
@@ -91,8 +121,15 @@ pub fn used(s: Scheme, now: f64) {
 pub fn disconnected(left: usize, now: f64) {
     let mut st = STATE.lock().unwrap();
     st.msg = Some((&UNPLUGGED, now));
-    if left == 0 && st.scheme == Some(Scheme::Controller) {
-        st.scheme = Some(Scheme::Keyboard);
+    if let Some(Scheme::Controller(_)) = st.scheme {
+        st.scheme = Some(if left > 0 {
+            Scheme::held()
+        } else if pads::on_deck() {
+            // (Its own controls are still there, also where SDL has none.)
+            Scheme::Controller(Kind::Deck)
+        } else {
+            Scheme::Keyboard
+        });
     }
 }
 
@@ -117,7 +154,7 @@ pub fn pad_back() {
 
 /// The scheme in use (before any input: a controller if one is connected).
 pub fn scheme(pads: usize) -> Scheme {
-    STATE.lock().unwrap().scheme.unwrap_or(if pads > 0 || crate::split::child().is_some() { Scheme::Controller } else { Scheme::Keyboard })
+    STATE.lock().unwrap().scheme.unwrap_or(if pads > 0 || crate::split::child().is_some() { Scheme::held() } else { Scheme::Keyboard })
 }
 
 fn mix(c: [f32; 3], a: f32) -> [f32; 4] {
@@ -137,14 +174,26 @@ fn fade_out(now: f64, since: f64) -> f32 {
 /// The most the corner's message may take, in points: the match's "?" is next.
 const CORNER_W: f32 = 96.0;
 
-/// The header to draw now (empty when there is nothing to show).
-pub fn frame(now: f64, pads: usize) -> Vec<Ui> {
+fn top(play: bool, team: bool) -> f32 {
+    match (play, team) {
+        (false, _) => MARGIN,
+        (true, false) => LOW,
+        (true, true) => LOW_TEAM,
+    }
+}
+
+/// The header to draw now (empty when there is nothing to show); `play`: in
+/// a match, your place is shown (also under the pause).
+pub fn frame(now: f64, pads: usize, play: bool) -> Vec<Ui> {
     let mut st = STATE.lock().unwrap();
     let start = *st.start.get_or_insert(now);
-    let scheme = st.scheme.unwrap_or(if pads > 0 || crate::split::child().is_some() { Scheme::Controller } else { Scheme::Keyboard });
+    let scheme = st.scheme.unwrap_or(if pads > 0 || crate::split::child().is_some() { Scheme::held() } else { Scheme::Keyboard });
     let step = (now - st.last).clamp(0.0, 0.1) as f32;
     st.last = now;
     st.lost_a = if st.lost { (st.lost_a + step / FADE_IN as f32).min(1.0) } else { (st.lost_a - step / FADE as f32).max(0.0) };
+    // (The leaderboard, while it is held, has the place to itself.)
+    let held = play && crate::leaderboard::is_open();
+    st.board_a = if held { (st.board_a + step / FADE_IN as f32).min(1.0) } else { (st.board_a - step / FADE as f32).max(0.0) };
     // (The pause for everyone says it in its own window: pauseui.rs.)
     let lost_a = if crate::pauseui::covers() { 0.0 } else { st.lost_a };
     let msg = st.msg.as_ref().map(|(word, since)| (say(word), *since, fade_in(now, *since) * fade_out(now, *since))).filter(|m| m.2 > 0.0);
@@ -158,21 +207,22 @@ pub fn frame(now: f64, pads: usize) -> Vec<Ui> {
     let mut ui = Vec::new();
     // (The lost controller's message has the place to itself.)
     let lost = lost_text();
-    let lost_at = ((480.0 - label_width(&lost, TEXT) - 12.0) / 2.0, LOST_Y);
-    let plate = if lost_a > 0.0 { Some((lost.as_str(), lost_a, lost_at)) } else { msg.map(|(text, _, a)| (text, a, (MARGIN, MARGIN))) };
+    let lost_at = ((480.0 - crate::actions::sentence_w(&lost, TEXT) - 12.0) / 2.0, LOST_Y);
+    let plate = if lost_a > 0.0 { Some((lost.as_str(), lost_a, lost_at)) } else { msg.map(|(text, _, a)| (text, a * (1.0 - st.board_a), (MARGIN, top(play, crate::eight::team())))) };
     if let Some((text, a, (x, y))) = plate {
         // A see-through plate with a teal underline, like the game's bars.
         // (The Chinese font's Latin letters are wide: smaller, so that the
         // message in the corner ends before the match's "?".)
         let room = if lost_a > 0.0 { f32::MAX } else { CORNER_W };
         let mut size = TEXT;
-        while label_width(text, size) + 12.0 > room && size > TEXT * 0.6 {
+        while crate::actions::sentence_w(text, size) + 12.0 > room && size > TEXT * 0.6 {
             size -= 0.5;
         }
-        let w = label_width(text, size) + 12.0;
+        let w = crate::actions::sentence_w(text, size) + 12.0;
         ui.push(Ui::Rect([x, y, w, 15.0], [0.02, 0.07, 0.07, 0.5 * a]));
         ui.push(Ui::Rect([x, y + 14.0, w, 1.0], mix(TEAL_HI, a)));
-        ui.push(Ui::Label((x + 6.0, y + 7.5), text.to_string(), size, [0.93, 0.93, 0.89, a]));
+        // (The button the lost controller has.)
+        ui.extend(crate::actions::sentence(text, (x + 6.0, y + 7.5), size, [0.93, 0.93, 0.89, 1.0], pads::current()).0.into_iter().map(|u| u.faded(a)));
     }
     if icon_a > 0.0 {
         // Flashing for its first seconds: the icon pulses, the plate stays.
@@ -203,6 +253,23 @@ const PAD_BAND: [(f32, f32); 20] = [
     (650.0, 238.0), (590.0, 304.0), (550.0, 316.0), (430.0, 316.0), (390.0, 304.0), (330.0, 238.0),
 ];
 
+/// The Deck's icon with its frame `more` thicker above and below the screen.
+/// As drawn (0.72) it is thinner than a pixel in a small part of a
+/// split-screen, and gone.
+fn rim(u: Ui, kind: Kind, more: f32) -> Ui {
+    match u {
+        Ui::RoundRect([x, y, w, h], c, top, bottom) if kind == Kind::Deck && h > 9.0 => {
+            Ui::RoundRect([x, y + more, w, h - 2.0 * more], c, top, bottom)
+        }
+        u => u,
+    }
+}
+
+/// The icon at the size of the Match screen's rows.
+pub fn small_icon(s: Scheme, c: (f32, f32)) -> Vec<Ui> {
+    icon(s, (0.0, 0.0), 1.0).into_iter().map(|u| if s == Scheme::Controller(Kind::Deck) { rim(u, Kind::Deck, 0.53) } else { u }.scaled(0.62, c)).collect()
+}
+
 /// The scheme's icon, centred at `c` (about 32 x 23 points), after the usual
 /// controller and keyboard pictograms: one teal shape (a gradient from the
 /// bright edge teal to a deeper one) with its details cut out in dark teal.
@@ -213,7 +280,12 @@ pub fn icon(s: Scheme, c: (f32, f32), a: f32) -> Vec<Ui> {
     let hole = rgba([0.03, 0.14, 0.13]);
     let mut v = Vec::new();
     match s {
-        Scheme::Controller => {
+        Scheme::Controller(kind @ (Kind::Ps5 | Kind::Switch | Kind::Deck)) => {
+            use crate::controls_art as art;
+            let shapes = [art::ICON_PS5, art::ICON_SWITCH, art::ICON_DECK][kind as usize - 1];
+            v.extend(shapes.iter().map(|s| rim(s.ui(), kind, 0.13).scaled(1.0, c).faded(a)));
+        }
+        Scheme::Controller(Kind::Xbox) => {
             // Reference units -> points.
             let (k, ox, oy) = (32.0 / 850.0, 490.0, 495.0);
             let pt = |(x, y): (f32, f32)| (c.0 + (x - ox) * k, c.1 + (y - oy) * k);
@@ -269,6 +341,14 @@ pub fn icon(s: Scheme, c: (f32, f32), a: f32) -> Vec<Ui> {
 mod tests {
     use super::*;
 
+    /// The place display ends at 44.7, the partner's panel at 87.
+    #[test]
+    fn the_message_covers_no_panel() {
+        assert_eq!(top(false, false), top(false, true));
+        assert!(top(true, false) > 44.7);
+        assert!(top(true, true) > 87.0);
+    }
+
     #[test]
     fn words() {
         [CHANGED, UNPLUGGED].iter().for_each(crate::lang::tests::check);
@@ -279,32 +359,38 @@ mod tests {
         // At start: the icon alone (no message), fading in, until after the
         // first input.
         let text = |ui: &[Ui]| ui.iter().any(|u| matches!(u, Ui::Label(..)));
-        assert!(frame(0.0, 0).is_empty());
-        let start_icon = frame(0.5, 0);
+        assert!(frame(0.0, 0, false).is_empty());
+        let start_icon = frame(0.5, 0, false);
         assert!(!start_icon.is_empty() && !text(&start_icon));
         used(Scheme::Keyboard, 1.0);
-        assert!(!text(&frame(1.2, 0)));
-        assert!(frame(1.0 + SHOW + FADE + 0.1, 0).is_empty());
+        assert!(!text(&frame(1.2, 0, false)));
+        assert!(frame(1.0 + SHOW + FADE + 0.1, 0, false).is_empty());
         // A switch shows the message and the icon for a while.
-        used(Scheme::Controller, 10.0);
-        assert!(text(&frame(10.5, 1)));
-        assert!(frame(10.0 + SHOW + FADE + 0.1, 1).is_empty());
-        assert_eq!(scheme(1), Scheme::Controller);
+        used(Scheme::Controller(Kind::Xbox), 10.0);
+        assert!(text(&frame(10.5, 1, false)));
+        assert!(frame(10.0 + SHOW + FADE + 0.1, 1, false).is_empty());
+        assert_eq!(scheme(1), Scheme::Controller(Kind::Xbox));
+        // The same kind again: nothing; another kind: the message.
+        used(Scheme::Controller(Kind::Xbox), 14.0);
+        assert!(frame(14.5, 1, false).is_empty());
+        used(Scheme::Controller(Kind::Ps5), 15.0);
+        assert!(text(&frame(15.5, 1, true)));
+        assert_eq!(scheme(1), Scheme::Controller(Kind::Ps5));
         // Unplugging the last controller goes back to the keyboard.
         disconnected(0, 20.0);
         assert_eq!(scheme(0), Scheme::Keyboard);
-        assert!(!frame(20.5, 0).is_empty());
+        assert!(!frame(20.5, 0, false).is_empty());
         // Split-screen: a lost controller's message stays until it is back.
         pad_lost();
         for t in [30.0, 30.1, 30.2, 30.3, 60.0] {
-            frame(t, 0);
+            frame(t, 0, false);
         }
-        assert!(text(&frame(60.1, 0)));
+        assert!(text(&frame(60.1, 0, false)));
         pad_back();
         for k in 1..8 {
-            frame(60.1 + 0.1 * k as f64, 0);
+            frame(60.1 + 0.1 * k as f64, 0, false);
         }
-        assert!(frame(61.0, 0).is_empty());
+        assert!(frame(61.0, 0, false).is_empty());
     }
 
     #[test]

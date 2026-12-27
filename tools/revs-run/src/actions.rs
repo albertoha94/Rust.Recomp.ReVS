@@ -7,6 +7,7 @@
 use crate::gfx::{label_width, Ui};
 use crate::lang::{pick, Word};
 use crate::notice::Scheme;
+use crate::pads::{Face, Kind};
 
 /// One action on the bar.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -108,13 +109,16 @@ impl Act {
     }
 }
 
+/// A controller's button, by its name on an Xbox controller; drawn as the
+/// player's own kind has it (pads.rs).
 #[derive(Clone, Copy)]
 pub(crate) enum Pad {
-    /// A round face button with its letter.
+    /// A round face button.
     Face(&'static str),
-    /// View (two overlapping windows).
+    /// The small one on the left: View (two overlapping windows), Create
+    /// (three rays), minus.
     View,
-    /// Menu (three lines).
+    /// The small one on the right: Menu, Options (three lines), plus.
     Menu,
     /// The D-pad's up and down.
     UpDown,
@@ -160,7 +164,7 @@ fn rgba(c: [f32; 3], a: f32) -> [f32; 4] {
 /// Width of a prompt.
 fn prompt_w(scheme: Scheme, a: Act) -> f32 {
     match scheme {
-        Scheme::Controller => pad_w(a.pad()),
+        Scheme::Controller(_) => pad_w(a.pad()),
         Scheme::Keyboard => {
             let keys = a.keys();
             keys.iter().map(|k| key_w(k)).sum::<f32>() + (keys.len() as f32 - 1.0) * 8.0
@@ -174,7 +178,7 @@ fn key_w(k: &str) -> f32 {
 
 /// The actions the scheme has a button for.
 fn shown(scheme: Scheme, acts: &[Act]) -> Vec<Act> {
-    acts.iter().copied().filter(|a| scheme == Scheme::Controller || !a.keys().is_empty()).collect()
+    acts.iter().copied().filter(|a| scheme != Scheme::Keyboard || !a.keys().is_empty()).collect()
 }
 
 /// The bar's rectangle (x, y, w, h) for these actions.
@@ -201,14 +205,14 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
     let mut x = r[0] + PAD_X;
     for &a in acts {
         match scheme {
-            Scheme::Controller => match a.pad() {
+            Scheme::Controller(kind) => match a.pad() {
                 Pad::Bumpers => {
                     for (i, name) in ["LB", "RB"].into_iter().enumerate() {
-                        keycap(&mut ui, name, [x + i as f32 * (PILL_W + PILL_GAP), cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]);
+                        keycap(&mut ui, kind.pill(name), [x + i as f32 * (PILL_W + PILL_GAP), cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]);
                     }
                 }
-                Pad::Pill(name) => keycap(&mut ui, name, [x, cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]),
-                p => pad_prompt(&mut ui, p, (x + PROMPT / 2.0, cy)),
+                Pad::Pill(name) => keycap(&mut ui, kind.pill(name), [x, cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]),
+                p => pad_prompt(&mut ui, p, (x + PROMPT / 2.0, cy), kind),
             },
             Scheme::Keyboard => {
                 let mut kx = x;
@@ -230,8 +234,9 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
     ui
 }
 
-/// A controller button: a teal disc with a dark centre and its symbol.
-pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
+/// A button of this kind of controller: a teal disc with a dark centre and
+/// its symbol.
+pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32), kind: Kind) {
     let r = PROMPT / 2.0;
     if let Pad::UpDown = p {
         return crate::controls::dpad(ui, c, r, [true, true, false, false]);
@@ -240,9 +245,22 @@ pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
     ui.push(Ui::Circle(c, r - 1.2, INK));
     let hi = rgba(TEAL_HI, 1.0);
     match p {
-        Pad::Face(letter) => {
-            let w = label_width(letter, FACE_TEXT);
-            ui.push(Ui::Label((c.0 - w / 2.0, c.1), letter.into(), FACE_TEXT, hi));
+        Pad::Face(name) => match kind.face(name) {
+            Face::Letter(letter) => {
+                let w = label_width(letter, FACE_TEXT);
+                ui.push(Ui::Label((c.0 - w / 2.0, c.1), letter.into(), FACE_TEXT, hi));
+            }
+            shape => ps_shape(ui, shape, c),
+        },
+        Pad::View if kind == Kind::Ps5 => {
+            for angle in [-50f32, -90.0, -130.0] {
+                ui.push(ray((c.0, c.1 + 2.34), angle, 0.91, 4.68, 0.55));
+            }
+        }
+        Pad::View if kind == Kind::Switch => ui.push(Ui::Rect([c.0 - 2.4, c.1 - 0.5, 4.8, 1.0], hi)),
+        Pad::Menu if kind == Kind::Switch => {
+            ui.push(Ui::Rect([c.0 - 2.4, c.1 - 0.5, 4.8, 1.0], hi));
+            ui.push(Ui::Rect([c.0 - 0.5, c.1 - 2.4, 1.0, 4.8], hi));
         }
         Pad::View => {
             // Two overlapping window outlines.
@@ -260,6 +278,67 @@ pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
             }
         }
     }
+}
+
+/// A bar from `from` to `to` points away from `c`, at `angle` degrees.
+fn ray(c: (f32, f32), angle: f32, from: f32, to: f32, half: f32) -> Ui {
+    let (dy, dx) = angle.to_radians().sin_cos();
+    let p = |d: f32, side: f32| (c.0 + dx * d - dy * side, c.1 + dy * d + dx * side);
+    let hi = rgba(TEAL_HI, 1.0);
+    Ui::Poly(vec![p(from, half), p(to, half), p(to, -half), p(from, -half)], hi, hi)
+}
+
+/// What a PS5 controller has on its face buttons.
+fn ps_shape(ui: &mut Vec<Ui>, shape: Face, c: (f32, f32)) {
+    const K: f32 = 1.05;
+    let hi = rgba(TEAL_HI, 1.0);
+    let square = |half: f32| [c.0 - half, c.1 - half, 2.0 * half, 2.0 * half];
+    let triangle = |up: f32, wide: f32, down: f32| vec![(c.0, c.1 - up * K), (c.0 + wide * K, c.1 + down * K), (c.0 - wide * K, c.1 + down * K)];
+    match shape {
+        Face::Cross => ui.extend([45.0, -45.0].map(|a| ray(c, a, -2.6 * K, 2.6 * K, 0.55 * K))),
+        Face::Circle => ui.extend([Ui::Circle(c, 2.6 * K, hi), Ui::Circle(c, 1.75 * K, INK)]),
+        Face::Square => ui.extend([Ui::Rect(square(2.3 * K), hi), Ui::Rect(square(1.4 * K), INK)]),
+        Face::Triangle => ui.extend([Ui::Poly(triangle(2.9, 2.8, 2.0), hi, hi), Ui::Poly(triangle(1.1, 1.25, 1.15), INK, INK)]),
+        Face::Letter(_) => {}
+    }
+}
+
+/// A button in the middle of a menu's plate or at its left end: round, or a
+/// pill (LB, RB, LT, RT).
+pub(crate) fn badge(ui: &mut Vec<Ui>, name: &'static str, c: (f32, f32), kind: Kind) {
+    if name.len() == 2 {
+        keycap(ui, kind.pill(name), [c.0 - PILL_W / 2.0, c.1 - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]);
+    } else {
+        pad_prompt(ui, Pad::Face(name), c, kind);
+    }
+}
+
+/// A sentence with the A button of the player's controller where it has "@":
+/// its width, and drawn from `at` on (left end, middle).
+pub(crate) fn sentence_w(text: &str, size: f32) -> f32 {
+    sentence(text, (0.0, 0.0), size, WHITE, Kind::Xbox).1
+}
+
+pub(crate) fn sentence(text: &str, at: (f32, f32), size: f32, colour: [f32; 4], kind: Kind) -> (Vec<Ui>, f32) {
+    // (Of the message's own size, 25: a button 1.12 times the bar's in 26 points.)
+    let k = 1.12 * (size / 25.0).max(0.8);
+    let gap = 5.7 * size / 25.0;
+    let (mut ui, mut x) = (Vec::new(), at.0);
+    for (i, part) in text.split('@').enumerate() {
+        if i > 0 {
+            x += if x > at.0 { gap } else { 0.0 };
+            let mut button = Vec::new();
+            pad_prompt(&mut button, Pad::Face("A"), (0.0, 0.0), kind);
+            ui.extend(button.into_iter().map(|u| u.scaled(k, (x + PROMPT / 2.0 * k, at.1 + 0.3))));
+            x += PROMPT * k + if part.trim().is_empty() { 0.0 } else { gap };
+        }
+        let part = part.trim();
+        if !part.is_empty() {
+            ui.push(Ui::Label((x, at.1), part.into(), size, colour));
+            x += label_width(part, size);
+        }
+    }
+    (ui, x - at.0)
 }
 
 /// A key: a teal keycap with its name.
@@ -282,22 +361,46 @@ mod tests {
     #[test]
     fn the_whole_bar_can_fade() {
         // (The Match screen takes the bar along when it fades.)
-        for s in [Scheme::Controller, Scheme::Keyboard] {
+        for s in Scheme::all() {
             for a in Act::ALL {
                 assert!(!frame(s, &[a]).iter().any(|u| matches!(u, Ui::Frame(..))), "{a:?}");
             }
         }
     }
 
+    /// Each kind's own labels on the bar, and no other's.
+    #[test]
+    fn the_bar_has_the_pads_labels() {
+        let text = |k: Kind, acts: &[Act]| -> Vec<String> {
+            frame(Scheme::Controller(k), acts).into_iter().filter_map(|u| if let Ui::Label(_, t, ..) = u { Some(t) } else { None }).collect()
+        };
+        let page = |k| text(k, &[Act::Page])[..2].to_vec();
+        assert_eq!(Kind::ALL.map(page), [["LB", "RB"], ["L1", "R1"], ["L", "R"], ["L1", "R1"]].map(|v| v.map(String::from).to_vec()));
+        let first = |k, a| text(k, &[a])[0].clone();
+        assert_eq!((first(Kind::Switch, Act::Select), first(Kind::Switch, Act::Back), first(Kind::Switch, Act::Combine)), ("A".into(), "B".into(), "Y".into()));
+        assert_eq!((first(Kind::Switch, Act::Equip), first(Kind::Ps5, Act::Equip)), ("ZR".into(), "R2".into()));
+        // The PS5's shapes are drawn.
+        assert_eq!(text(Kind::Ps5, &[Act::Select, Act::Combine]).len(), 2);
+    }
+
+    #[test]
+    fn a_sentence_with_a_button() {
+        let labels = |t: &str| sentence(t, (10.0, 5.0), 25.0, WHITE, Kind::Ps5).0.into_iter().filter_map(|u| if let Ui::Label(_, t, ..) = u { Some(t) } else { None }).collect::<Vec<_>>();
+        assert_eq!(labels("Press @ to continue"), ["Press", "to continue"]);
+        let w = |t: &str| label_width(t, 25.0);
+        assert!((sentence_w("Press @ to continue", 25.0) - w("Press") - w("to continue") - 26.0).abs() < 0.1);
+        assert!(sentence_w("Pulsa @", 25.0) < w("Pulsa") + 21.0);
+    }
+
     #[test]
     fn bar_fits_and_grows() {
-        let one = rect(Scheme::Controller, &[Act::Select]).unwrap();
-        let four = rect(Scheme::Controller, &[Act::Select, Act::Back, Act::Help, Act::Ok]).unwrap();
+        let one = rect(Scheme::Controller(Kind::Xbox), &[Act::Select]).unwrap();
+        let four = rect(Scheme::Controller(Kind::Xbox), &[Act::Select, Act::Back, Act::Help, Act::Ok]).unwrap();
         assert!(four[2] > one[2]);
         assert_eq!(one[1] + one[3], 320.0 - MARGIN);
         assert!(rect(Scheme::Keyboard, &[]).is_none());
         assert!(frame(Scheme::Keyboard, &[Act::Ok]).is_empty());
-        assert!(!frame(Scheme::Controller, &[Act::Ok]).is_empty());
+        assert!(!frame(Scheme::Controller(Kind::Xbox), &[Act::Ok]).is_empty());
     }
 }
 
@@ -307,7 +410,7 @@ mod tests {
 pub fn prompt(scheme: Scheme, key: &str, face: &'static str, c: (f32, f32), size: f32) -> Vec<Ui> {
     let mut ui = Vec::new();
     match scheme {
-        Scheme::Controller => pad_prompt(&mut ui, Pad::Face(face), (0.0, 0.0)),
+        Scheme::Controller(kind) => pad_prompt(&mut ui, Pad::Face(face), (0.0, 0.0), kind),
         Scheme::Keyboard => {
             let w = key_w(key);
             keycap(&mut ui, key, [-w / 2.0, -PROMPT / 2.0, w, PROMPT]);

@@ -212,7 +212,7 @@ impl View {
             return Some(&FAILED);
         }
         Some(match row? {
-            FULL if scheme == Scheme::Controller => &FILL,
+            FULL if scheme != Scheme::Keyboard => &FILL,
             FULL => &ALT_ENTER,
             RATE => &ORIGINAL,
             VOLUME => &TOGETHER,

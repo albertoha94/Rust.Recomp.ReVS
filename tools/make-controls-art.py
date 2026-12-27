@@ -6,7 +6,8 @@ RE4_TOOLS   tools/controls-art of the RE4 port (its drawings, traced from photos
 
 The drawings are the RE4 port's, run with this game's colours and placed and sized as the approved mocks have them
 (out/mocks/0.6/settings-controllers/MEASURES.md, "Controls pictures"). Only the drawing itself: the lines, buttons and
-names around it are controls.rs `XBOX`. Another controller: its line in PICTURES here, and its layout there.
+names around it are controls.rs (`XBOX`, `PS5`, `SWITCH`, `DECK`), and so are the letters on the face buttons, which
+it prints here. The controllers' small icons (notice.rs) too, around (0, 0).
 Standard library only."""
 import importlib, math, os, re, sys
 sys.dont_write_bytecode = True
@@ -51,7 +52,7 @@ def rgba(c, a=1.0):
 class Rec:
     """The calls RE4's drawings make, written down. A place and a size to start with."""
     def __init__(s, at, k):
-        s.out, s.st, s.grads, s.defs, s.ids, s.clip, s.kind = [], [(at[0], at[1], k)], {}, [], 0, [], []
+        s.out, s.st, s.grads, s.defs, s.ids, s.clip, s.kind, s.letters = [], [(at[0], at[1], k)], {}, [], 0, [], [], []
     def P(s, p): x, y, k = s.st[-1]; return (x + p[0] * k, y + p[1] * k)
     def K(s, v): return v * s.st[-1][2]
     def grad(s, top, bot, a=1.0):
@@ -70,7 +71,7 @@ class Rec:
         for q in pieces: s.out.append(("P", q, mix(min(p[1] for p in q)), mix(max(p[1] for p in q))))
     def frame(s, r, c, t):
         for q in ([r[0], r[1], r[2], t], [r[0], r[1] + r[3] - t, r[2], t], [r[0], r[1], t, r[3]], [r[0] + r[2] - t, r[1], t, r[3]]): s.rect(q, c)
-    def img(s, *a): raise SystemExit("a letter in a drawing: give it to controls.rs")
+    def img(s, name, x, y, w, h): s.letters.append((name[-1], s.P((x + w / 2, y + h / 2)), s.K(h)))
     def raw(s, t):
         num = lambda p: [tuple(map(float, q.split(","))) for q in p.split()]
         if t.startswith("<g clip-path"):
@@ -92,8 +93,24 @@ class Rec:
         else: raise SystemExit("not known: " + t[:60])
 
 
+def pad_dim(s, r):
+    """A trackpad that does nothing in the game yet."""
+    s.rr(r, 2.2, L.DIM); s.rr([r[0] + .7, r[1] + .7, r[2] - 1.4, r[3] - 1.4], 1.8, INK)
+
+
+d3.pad_lit = pad_dim
+L.CAPS = {**{"f" + c: ("L" + c, 24, 24, 12) for c in "ABXY"}, "L": ("LL", 24, 24, 12), "R": ("LR", 24, 24, 12)}
+L.ps_shape.__defaults__ = (1.0, HI, INK)
+
 # name, what it is, RE4's drawing, its middle and size
-PICTURES = [("XBOX", "An Xbox controller", d3.xbox, (240, 182), 1.1)]
+PICTURES = [("XBOX", "An Xbox controller", d3.xbox, (240, 182), 1.1),
+            ("PS5", "A PS5 controller", grp.ps5, (240, 180), 1.22),
+            ("SWITCH", "A Switch 2 Pro Controller", d3.switch, (240, 186), 1.1),
+            ("DECK", "A Steam Deck", d3.deck, (240, 168), .2 / d3.KD)]
+icon = lambda draw: lambda r, x, y: draw(r, (x, y))
+PICTURES += [("ICON_PS5", "The PS5 controller's icon", icon(ps_ns.icon_ps5), (0, 0), 1),
+             ("ICON_SWITCH", "The Switch controller's icon", icon(ps_ns.icon_switch2), (0, 0), 1),
+             ("ICON_DECK", "The Steam Deck's icon", icon(L.icon_deck), (0, 0), .86)]
 
 f = lambda v: "%.2f" % v
 col = lambda c: "[" + ", ".join("%.3f" % v for v in c) + "]"
@@ -112,5 +129,5 @@ for name, what, draw, at, k in PICTURES:
         elif a[0] == "RR": o.append("    RR(%s, %s, %s, %s)," % (rect(a[1]), f(a[2]), col(a[3]), col(a[4])))
         elif a[0] == "C": o.append("    C(%s, %s, %s)," % (pt(a[1]), f(a[2]), col(a[3])))
         else: o.append("    P(&[%s], %s, %s)," % (", ".join(pt(p) for p in a[1]), col(a[2]), col(a[3])))
-    o.append("];"); print(name, len(r.out), "shapes")
+    o.append("];"); print(name, len(r.out), "shapes", *("%s (%.1f, %.1f) %.1f" % (c, *p, z) for c, p, z in r.letters))
 open(OUT, "w", encoding="utf-8", newline="\n").write("\n".join(o) + "\n")

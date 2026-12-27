@@ -53,7 +53,8 @@ it yet, please report what you find. ❌ Not available.
 | A Help window the game opens by itself: Enter / A closes it (help stays on); "Auto Help Off" is one step down | ✅ Tested (by script, new save) |
 | Alone: the same pause as in split-screen (Continue, Controls, Recomp settings, End match; 3-2-1 before play goes on), in Local Match and Coin Shoot; switching to another window during play pauses too | ✅ Tested (by script) |
 | Split-screen: pause for everyone, with a 3-2-1 before play goes on; player 1 can end the match for everyone; a lost controller or switching to another window pauses too | ⚠️ Not tested yet with real controllers |
-| Header: "Control scheme changed." and the scheme's icon when you switch between keyboard / mouse and a controller; "Control disconnected" when a controller is unplugged | ✅ Tested (message); ⚠️ unplugging not tested yet |
+| **Your own controller's buttons** on every screen: Xbox, PS5 / PS4, Switch / Switch 2 Pro and Steam Deck, with a controls picture of each; they change as soon as you use another one. A confirms and B goes back on a Switch controller too, where they are printed | ✅ Tested on Windows (simulated controllers, by script); ⚠️ real ones not tested yet |
+| Header: "Control scheme changed." and the scheme's icon when you switch between keyboard / mouse and a controller, or to another kind of controller; "Control disconnected" when a controller is unplugged | ✅ Tested (message); ⚠️ unplugging a real one not tested yet |
 | Aiming with the mouse while the weapon is raised: as far as the hand moves, at every frame rate; no lock-on while the mouse aims | ✅ Tested |
 | Mouse pointer hidden and kept in the window during play; free in the pause dialog, the inventory, after the match and when you switch to another window | ✅ Tested; ⚠️ a second monitor not tested yet |
 | Ammo and grenades you pick up fill the stacks you carry before they take a new slot | ✅ Tested |
@@ -69,7 +70,7 @@ it yet, please report what you find. ❌ Not available.
 | Title screen: "Tap" reads "Press any key", in the same style and in the game's language | ✅ Tested |
 | Main menu logo: drawn sharp, from the title screen's logo | ✅ Tested |
 | Slide-to-confirm bars pressed with A / Enter | ✅ Tested |
-| Button badges (menus and inventory, shown while the controller is in use) | ✅ Tested |
+| Your controller's buttons on the inventory's commands (while the controller is in use) | ✅ Tested |
 | B / Esc / Backspace on the main menu asks "Quit game?" (the box starts on Cancel; Yes slides across and closes the game). The window's X, Alt+F4 and Cmd+Q still close at once | ✅ Tested (Windows) |
 | Launcher settings: Screen (full screen / window), Frames per second (60 / 40 / 20), Picture sharpness (automatic / 1x / 2x / 4x) | ⚠️ Not tested yet in the launcher |
 
@@ -80,9 +81,9 @@ v0.3.2 the port only creates sessions ("Join Session" is gone with the game's Lo
 
 | Feature | Status |
 |---|---|
-| Split-screen: 2-4 players in one window on one PC, joined with A on each controller (see "New feature: Split-screen" below) | ✅ Tested (simulated controllers, by script) |
+| Split-screen: 2-4 players in one window on one PC, joined with A (Cross) on each controller (see "New feature: Split-screen" below) | ✅ Tested (simulated controllers, by script) |
 | Split-screen with real controllers (each controller drives its own player) | ⚠️ Not tested yet |
-| Split-screen: a controller that drops out can come back (press A) | ✅ Tested (simulated controllers, by script) |
+| Split-screen: a controller that drops out can come back (press A, or Cross) | ✅ Tested (simulated controllers, by script) |
 | Joining from a second window on the same PC (`--player=2`) or from another computer | ❌ Not available since v0.3.2 |
 | A Local Match played to the end | ✅ Tested (4 players, split-screen, by script) |
 | Playing with touchHLE | ❌ Not supported: neither can join the other's Local Match in split-screen |
@@ -234,8 +235,9 @@ and with others on this PC. Computer players fill the match up to the number you
 Up to 4 players on one PC, each with their own part of one window.
 
 1. Open **Local Match** on the main menu. Player 1 is whoever opened it: on the keyboard and mouse, or on that controller.
-2. Every other player presses **A** on their own controller, at any time on this screen: the next row becomes theirs (the
-   hint at the bottom right says whose turn it is). **B** leaves again. If player 1 played with a controller and
+2. Every other player presses **A** (PS5: Cross) on their own controller, at any time on this screen: the next row becomes theirs (the
+   hint at the bottom right says whose turn it is, with the button of each free controller). **B** (PS5: Circle) leaves
+   again. If player 1 played with a controller and
    presses a key, they go on with the keyboard and that controller is free to join.
 3. Player 1 picks stage, type, number and the computer players' characters, then presses **OK**. The screen splits after
    about 6 seconds ("Starting split-screen..."; Back cancels). The other parts show "Player 2 is joining..." until their
@@ -254,7 +256,7 @@ Notes:
 - **Pause** (Menu / Esc) stops the match for everyone. The person who paused or player 1 goes on, after a 3-2-1; player
   1 can end the match. Hold the stick or W A S D to walk at once; other buttons count after you let go of them.
 - If a player's controller drops out (flat battery, unplugged), the match pauses for everyone and that player's part
-  shows "Controller disconnected. Press A to continue". Press **A** on that controller when it is back, or on any
+  shows "Controller disconnected. Press (A) to continue", with that controller's button. Press **A** (PS5: Cross) on that controller when it is back, or on any
   controller nobody uses: it takes the place (if two players lost theirs, the lower number first). Player 1 can also
   go on with the keyboard, or choose "Continue without P2".
 - Each player has their own save (player 2's is `build/home_p2`, first a copy of player 1's) and name: player 2's
@@ -336,6 +338,23 @@ F2, or "Controls" on the pause menu, shows these pictures:
 ![Keyboard and mouse controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.5.3/controls_keyboard_mouse.png)
 
 ![Controller controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.5.3/controls_controller.png)
+
+The buttons below are an Xbox controller's. The game shows your own controller's, and the controls picture is drawn for
+it:
+
+| Xbox | PS5 / PS4 | Switch | Steam Deck | |
+|---|---|---|---|---|
+| A | Cross | A (right) | A | select, join, interact |
+| B | Circle | B (bottom) | B | back, leave, quick heal |
+| X | Square | Y | X | reload |
+| Y | Triangle | X | Y | inventory |
+| LB, RB | L1, R1 | L, R | L1, R1 | previous weapon, quick inventory |
+| LT, RT | L2, R2 | ZL, ZR | L2, R2 | aim, fire |
+| View, Menu | Create, Options | -, + | View, Menu | leaderboard / help, pause |
+
+The Switch 2 Pro Controller works with a USB cable only, and with Steam closed. A controller the port doesn't know gets
+the Xbox names. On a Steam Deck in Desktop Mode the port leaves out the keys and clicks Steam makes from the Deck's own
+buttons; a tap on the screen or the right trackpad works like the mouse in the menus, without changing the buttons shown.
 
 | Gameplay | Controller | Keyboard / mouse |
 |---|---|---|

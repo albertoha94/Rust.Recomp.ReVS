@@ -54,9 +54,10 @@ const PAD_GONE: Word = [
     "\u{73a9}\u{5bb6} #\u{ff1a}\u{8fde}\u{63a5}\u{5df2}\u{65ad}\u{5f00}",
     "\u{73a9}\u{5bb6} #\u{ff1a}\u{624b}\u{628a}\u{5df2}\u{4e2d}\u{65b7}\u{9023}\u{7dda}",
 ];
+/// ("@": the button that stands for A on the controller that is gone.)
 pub const YOURS_GONE: [Word; 2] = [
     ["Controller disconnected.", "Manette d\u{e9}connect\u{e9}e.", "Mando desconectado.", "\u{8fde}\u{63a5}\u{5df2}\u{65ad}\u{5f00}", "\u{624b}\u{628a}\u{5df2}\u{4e2d}\u{65b7}\u{9023}\u{7dda}"],
-    ["Press A to continue", "Appuyez sur A", "Pulsa A", "\u{8bf7}\u{6309} A", "\u{8acb}\u{6309} A"],
+    ["Press @ to continue", "Appuyez sur @", "Pulsa @", "\u{8bf7}\u{6309} @", "\u{8acb}\u{6309} @"],
 ];
 
 const TITLE: [f32; 4] = [0.933, 0.808, 0.718, 1.0];
@@ -472,6 +473,16 @@ fn line(text: &str, c: (f32, f32), room: f32, colour: [f32; 4]) -> Ui {
     Ui::Label((c.0 - label_width(text, size) / 2.0, c.1 - 0.2), text.into(), size, colour)
 }
 
+/// The same with a button in it (`YOURS_GONE`).
+fn button_line(text: &str, c: (f32, f32), room: f32, colour: [f32; 4]) -> Vec<Ui> {
+    let mut size = if crate::lang::chinese() { 19.0 } else { 25.0 };
+    while crate::actions::sentence_w(text, size) > room && size > 10.0 {
+        size -= 0.5;
+    }
+    let x = c.0 - crate::actions::sentence_w(text, size) / 2.0;
+    crate::actions::sentence(text, (x, c.1 - 0.2), size, colour, crate::pads::current()).0
+}
+
 fn plate(r: R, text: &str) -> [Ui; 2] {
     [pic(Sheet::Plates, [1.0, 3.0, 154.0, 30.0], r, [1.0; 4]), line(text, (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), 143.0, GREEN)]
 }
@@ -511,7 +522,11 @@ pub fn ui() -> Vec<Ui> {
             window([99.0, 92.0, 282.0, h], 0.93);
             for (i, t) in lines.iter().enumerate() {
                 let y = 92.0 + h / 2.0 + (i as f32 - (lines.len() as f32 - 1.0) / 2.0) * 22.0;
-                ui.push(line(t, (240.0, y), 250.0, if i == 0 { TITLE } else { WHITE }));
+                if t.contains('@') {
+                    ui.extend(button_line(t, (240.0, y), 250.0, WHITE));
+                } else {
+                    ui.push(line(t, (240.0, y), 250.0, if i == 0 { TITLE } else { WHITE }));
+                }
             }
         }
         Look::Ask(asks) => {
@@ -566,7 +581,7 @@ mod tests {
     fn a_lost_controller() {
         let at = |me, lost| look(me, Phase::Stopped { who: None }, lost, 0.0, false).unwrap();
         assert_eq!(at(0, 0b10), Look::Menu { title: "P2: controller disconnected".into(), go: "Continue without P2".into(), end: true });
-        assert_eq!(at(1, 0b10), Look::Told(vec!["Controller disconnected.".into(), "Press A to continue".into()]));
+        assert_eq!(at(1, 0b10), Look::Told(vec!["Controller disconnected.".into(), "Press @ to continue".into()]));
         assert_eq!(at(2, 0b10), Look::Told(vec!["P2: controller disconnected".into()]));
         // In P3's pause: the same, and P3's words again once it is back.
         let in_3s = |me, lost| look(me, Phase::Stopped { who: Some(2) }, lost, 0.0, false).unwrap();
@@ -638,8 +653,9 @@ mod tests {
 
     #[test]
     fn words_are_there_in_every_language() {
-        for w in [&PAUSED, &BY, &GO_ON, &WITHOUT, &CONTROLS, &END, &ASK, &QUIT, &YES, &RETURNING, &PAD_GONE, &YOURS_GONE[0], &YOURS_GONE[1]] {
+        for w in [&PAUSED, &BY, &GO_ON, &WITHOUT, &CONTROLS, &END, &ASK, &QUIT, &YES, &RETURNING, &PAD_GONE, &YOURS_GONE[0]] {
             crate::lang::tests::check(w);
         }
+        crate::lang::tests::check(&YOURS_GONE[1].map(|t| &*t.replace('@', "A").leak()));
     }
 }

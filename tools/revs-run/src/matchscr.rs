@@ -1433,7 +1433,7 @@ const TEXT_GREY: [f32; 4] = [0.82, 0.82, 0.82, 1.0];
 const GREEN_TEXT: [f32; 4] = [0.624, 0.906, 0.812, 1.0];
 
 /// The help page as it stands now (over the screen).
-pub fn help_ui(now: f64) -> Vec<Ui> {
+pub fn help_ui(now: f64, kind: crate::pads::Kind) -> Vec<Ui> {
     NOW.lock().unwrap().0 = now;
     if help_open() && view(|_| ()).is_none() {
         close_help();
@@ -1461,7 +1461,7 @@ pub fn help_ui(now: f64) -> Vec<Ui> {
         let mut x = 97.0;
         for (i, part) in l.split('@').enumerate() {
             if i > 0 {
-                crate::actions::pad_prompt(&mut ui, crate::actions::Pad::Face("A"), (x + 1.0 + crate::actions::PROMPT / 2.0, y));
+                crate::actions::pad_prompt(&mut ui, crate::actions::Pad::Face("A"), (x + 1.0 + crate::actions::PROMPT / 2.0, y), kind);
                 x += 15.0;
             }
             ui.push(Ui::Label((x, y - 0.2), part.into(), size, TEXT_GREY));
@@ -1688,9 +1688,9 @@ fn training(h: &Host, c: &mut Cpu, info: u32) -> Option<View> {
             (String::from_utf16_lossy(&crate::eight::bot_name(h, c, p)), crate::eight::tra_char(p) as usize)
         };
         if own {
-            let names: Vec<String> = (2..=people).map(|k| crate::split::local_name(&name, k)).collect();
+            let joined: Vec<_> = (2..=people).map(|k| (crate::split::local_name(&name, k), Scheme::Controller(crate::split::kind_of_player(k)))).collect();
             looks.push(Look::own(name, Some(ch), device(h)));
-            looks.extend(names.into_iter().map(|name| Look { own: false, joined: true, live: false, ..Look::own(name, None, Scheme::Controller) }));
+            looks.extend(joined.into_iter().map(|(name, device)| Look { own: false, joined: true, live: false, ..Look::own(name, None, device) }));
         } else if row < n {
             looks.push(Look::com(name, Some(ch), true));
         }
@@ -1815,12 +1815,18 @@ fn scheme_byte(s: Option<Scheme>) -> u8 {
     match s {
         None => 0,
         Some(Scheme::Keyboard) => 1,
-        Some(Scheme::Controller) => 2,
+        // (2 was every controller before 0.6.)
+        Some(Scheme::Controller(k)) => 2 + k as u8,
     }
 }
 
 fn scheme_of(b: u8) -> Option<Scheme> {
-    [None, Some(Scheme::Keyboard), Some(Scheme::Controller)].get(b as usize).copied().flatten()
+    match b {
+        0 => None,
+        1 => Some(Scheme::Keyboard),
+        // (A kind of a later version: a controller.)
+        _ => Some(Scheme::Controller(crate::pads::Kind::from_number(b - 2))),
+    }
 }
 
 /// `FROM_HOST`, the number, the COMs' bits, 4 devices, then for P5 on the
@@ -1985,7 +1991,9 @@ pub(crate) fn person_ui([x, y, w, rh]: R, look: &Look) -> Vec<Ui> {
     if look.joined {
         let w = 15.0 + label_width(pick(&LEAVE), 12.0);
         let (x, cy) = (face[0] + (face[2] - w) / 2.0, face[1] + face[3] / 2.0);
-        crate::actions::pad_prompt(&mut ui, crate::actions::Pad::Face("B"), (x + crate::actions::PROMPT / 2.0, cy));
+        // (Their own controller's.)
+        let kind = look.device.map_or(Default::default(), Scheme::kind);
+        crate::actions::pad_prompt(&mut ui, crate::actions::Pad::Face("B"), (x + crate::actions::PROMPT / 2.0, cy), kind);
         ui.push(Ui::Label((x + 15.0, cy - 0.2), pick(&LEAVE).into(), 12.0, WHITE));
     }
     if look.gone {
@@ -2010,7 +2018,7 @@ pub(crate) fn person_ui([x, y, w, rh]: R, look: &Look) -> Vec<Ui> {
             ui.push(shield(t, [x + 107.0, y + 28.0, 14.0, 17.0]));
         }
         if let Some(d) = look.device {
-            ui.extend(crate::notice::icon(d, (0.0, 0.0), 1.0).into_iter().map(|u| u.scaled(0.62, (x + 147.0, y + 37.0))));
+            ui.extend(crate::notice::small_icon(d, (x + 147.0, y + 37.0)));
         }
         if look.ready {
             ui.push(pic(Sheet::Marks, [415.0, 20.0, 46.0, 30.0], [x + 160.5, y + 27.2, 30.0, 19.6], [1.0; 4]));
@@ -2019,7 +2027,7 @@ pub(crate) fn person_ui([x, y, w, rh]: R, look: &Look) -> Vec<Ui> {
     }
     if let Some(d) = look.device {
         let c = (x + 181.0, if look.ready { mid - 7.0 } else { mid });
-        ui.extend(crate::notice::icon(d, (0.0, 0.0), 1.0).into_iter().map(|u| u.scaled(0.62, c)));
+        ui.extend(crate::notice::small_icon(d, c));
     }
     if look.ready {
         ui.push(pic(Sheet::Marks, [415.0, 20.0, 46.0, 30.0], [x + 165.5, mid - 1.3, 30.0, 19.6], [1.0; 4]));
@@ -2116,18 +2124,29 @@ fn hint_plate(w: f32) -> [Ui; 2] {
     [Ui::Rect([x, 298.0, w, 18.0], [0.02, 0.07, 0.07, 0.5]), Ui::Rect([x, 315.0, w, 1.0], HINT)]
 }
 
-/// "P2 (A) Join": a free controller could take the place after `people`.
-pub fn join_hint(people: u32) -> Vec<Ui> {
+/// "P2 (A) Join": a free controller could take the place after `people`;
+/// `kinds`: one for each different button they join with ("(A) / (Cross)").
+pub fn join_hint(people: u32, kinds: &[crate::pads::Kind]) -> Vec<Ui> {
     // (In Chinese as on the rows: "2人".)
     let p = pick(&P_WORD);
     let who = if p.is_ascii() { format!("{p}{}", people + 1) } else { format!("{}人", people + 1) };
     let (a, b) = (label_width(&who, 13.0), label_width(pick(&JOIN), 13.0));
-    let w = 6.0 + a + 5.0 + crate::actions::PROMPT + 3.0 + b + 6.0;
+    const SLASH: f32 = 10.0;
+    let buttons = (crate::actions::PROMPT + SLASH) * kinds.len() as f32 - SLASH;
+    let w = 6.0 + a + 5.0 + buttons + 3.0 + b + 6.0;
     let x = 476.0 - w + 6.0;
     let mut ui = hint_plate(w).to_vec();
     ui.push(Ui::Label((x, 306.3), who, 13.0, HINT));
-    crate::actions::pad_prompt(&mut ui, crate::actions::Pad::Face("A"), (x + a + 5.0 + crate::actions::PROMPT / 2.0, 306.5));
-    ui.push(Ui::Label((x + a + 5.0 + crate::actions::PROMPT + 3.0, 306.3), pick(&JOIN).into(), 13.0, WHITE));
+    let mut bx = x + a + 5.0;
+    for (i, &kind) in kinds.iter().enumerate() {
+        if i > 0 {
+            ui.push(Ui::Label((bx + 3.0, 306.5), "/".into(), 11.0, HINT));
+            bx += SLASH;
+        }
+        crate::actions::pad_prompt(&mut ui, crate::actions::Pad::Face("A"), (bx + crate::actions::PROMPT / 2.0, 306.5), kind);
+        bx += crate::actions::PROMPT;
+    }
+    ui.push(Ui::Label((bx + 3.0, 306.3), pick(&JOIN).into(), 13.0, WHITE));
     ui
 }
 
@@ -2344,7 +2363,14 @@ mod tests {
     #[test]
     fn player_1_tells_the_lobby() {
         let more = vec![(Some(2), "COM 3".to_string()), (None, "COM 4".to_string())];
-        let devices = [Some(Scheme::Keyboard), Some(Scheme::Controller), None, None];
+        use crate::pads::Kind;
+        let devices = [Some(Scheme::Keyboard), Some(Scheme::Controller(Kind::Switch)), None, Some(Scheme::Controller(Kind::Deck))];
+        for s in Scheme::all() {
+            assert_eq!(scheme_of(scheme_byte(Some(s))), Some(s));
+        }
+        assert_eq!((scheme_byte(None), scheme_of(0)), (0, None));
+        // An older version's controller, a newer one's kind.
+        assert_eq!([2, 99].map(scheme_of), [Some(Scheme::Controller(Kind::Xbox)); 2]);
         let m = lobby_message(6, 0b1100, devices, &more);
         assert_eq!(read_message(&m), Some(Shared { n: 6, coms: 0b1100, devices, more }));
         assert_eq!(read_message(&lobby_message(4, 0, devices, &[])).unwrap().more, []);

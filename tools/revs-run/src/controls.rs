@@ -13,6 +13,7 @@ use crate::controls_art::Art;
 use crate::gfx::{label_width, Ui};
 use crate::lang::{pick, Word};
 use crate::notice::Scheme;
+use crate::pads::Kind;
 use std::sync::Mutex;
 
 /// Fade time (seconds).
@@ -21,13 +22,14 @@ const FADE: f32 = 0.2;
 struct State {
     /// Asked to show.
     shown: bool,
-    /// Opacity of each scheme's picture (keyboard, controller).
-    alpha: [f32; 2],
+    /// Opacity of each scheme's picture (`Scheme::all`: the keyboard, each
+    /// kind of controller).
+    alpha: [f32; 5],
     /// Time of the last frame (seconds).
     last: f64,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { shown: false, alpha: [0.0; 2], last: 0.0 });
+static STATE: Mutex<State> = Mutex::new(State { shown: false, alpha: [0.0; 5], last: 0.0 });
 
 /// Shows the picture, or hides it if shown.
 pub fn toggle() {
@@ -49,7 +51,7 @@ pub fn visible() -> bool {
 /// How solid it is (0: not there).
 pub fn solid() -> f32 {
     let s = STATE.lock().unwrap();
-    s.alpha[0].max(s.alpha[1])
+    s.alpha.iter().copied().fold(0.0, f32::max)
 }
 
 /// Hides it (fading out).
@@ -63,21 +65,21 @@ pub fn frame(now: f64, scheme: Scheme) -> Vec<Ui> {
     let dt = if s.last == 0.0 { 0.0 } else { (now - s.last).clamp(0.0, 0.1) as f32 };
     s.last = now;
     let step = dt / FADE;
-    for (i, sch) in [Scheme::Keyboard, Scheme::Controller].into_iter().enumerate() {
+    for (i, sch) in Scheme::all().into_iter().enumerate() {
         let target = if s.shown && sch == scheme { 1.0 } else { 0.0 };
         let a = &mut s.alpha[i];
         *a = if *a < target { (*a + step).min(target) } else { (*a - step).max(target) };
     }
-    let plate = s.alpha[0].max(s.alpha[1]);
+    let plate = s.alpha.iter().copied().fold(0.0, f32::max);
     if plate <= 0.0 {
         return Vec::new();
     }
     let mut ui: Vec<Ui> = panel().into_iter().map(|u| u.faded(plate)).collect();
-    for (i, sch) in [Scheme::Keyboard, Scheme::Controller].into_iter().enumerate() {
+    for (i, sch) in Scheme::all().into_iter().enumerate() {
         if s.alpha[i] > 0.0 {
             let body = match sch {
                 Scheme::Keyboard => keyboard(),
-                Scheme::Controller => controller(),
+                Scheme::Controller(kind) => controller(kind),
             };
             ui.extend(body.into_iter().map(|u| u.faded(s.alpha[i])));
         }
@@ -117,12 +119,10 @@ pub fn icons(scheme: Scheme, pause: bool, board: bool) -> Vec<Ui> {
             let w = (label_width(key, 10.0) + 6.0).max(17.0);
             keycap(&mut ui, key, [c.0 - w / 2.0, c.1 - 7.0, w, 14.0]);
         }
-        Scheme::Controller => {
-            pad_prompt(&mut ui, pad.unwrap_or(Pad::Face("")), c);
-            if pad.is_none() {
-                view_glyph(&mut ui, c, 1.0, TEAL_HI);
-            }
-        }
+        Scheme::Controller(kind) => match pad {
+            Some(pad) => pad_prompt(&mut ui, pad, c, kind),
+            None => view(&mut ui, c, kind),
+        },
     };
     if board {
         under((CUP.0, PROMPT_Y), "F1", None);
@@ -215,11 +215,11 @@ pub(crate) enum Prompt {
     Either(&'static [&'static str]),
     /// A small mouse with one button lit, or none and an arrow on each side.
     Mouse(Click),
-    /// A round face button (A, B, X, Y) or Menu.
+    /// A round face button (A, B, X, Y: an Xbox controller's names) or Menu.
     Face(Pad),
-    /// The View button (two windows).
+    /// The View button.
     View,
-    /// Pills with their names (LB, RT...).
+    /// Pills with their names (LB, RT..., an Xbox controller's).
     Pill(&'static [&'static str]),
     /// A thumbstick, "L" or "R".
     Stick(&'static str),
@@ -244,8 +244,9 @@ impl Prompt {
         }
     }
 
-    /// Draws it from `x` on, its middle at `cy`.
-    pub(crate) fn draw(&self, ui: &mut Vec<Ui>, x: f32, cy: f32) {
+    /// Draws it from `x` on, its middle at `cy`; a controller's button as
+    /// `kind` has it.
+    pub(crate) fn draw(&self, ui: &mut Vec<Ui>, x: f32, cy: f32, kind: Kind) {
         let mid = (x + ROUND / 2.0, cy);
         match *self {
             Prompt::Keys(keys) | Prompt::Either(keys) => {
@@ -270,15 +271,12 @@ impl Prompt {
                     }
                 }
             }
-            Prompt::Face(pad) => pad_prompt(ui, pad, mid),
-            Prompt::View => {
-                pad_prompt(ui, Pad::Face(""), mid);
-                view_glyph(ui, mid, 1.0, TEAL_HI);
-            }
+            Prompt::Face(pad) => pad_prompt(ui, pad, mid, kind),
+            Prompt::View => view(ui, mid, kind),
             Prompt::Pill(names) => {
                 let mut px = x;
                 for n in names {
-                    keycap(ui, n, [px, cy - ROUND / 2.0 + 1.0, pill_w(n), ROUND - 2.0]);
+                    keycap(ui, kind.pill(n), [px, cy - ROUND / 2.0 + 1.0, pill_w(n), ROUND - 2.0]);
                     px += pill_w(n) + PILL_GAP;
                 }
             }
@@ -317,7 +315,7 @@ fn row(ui: &mut Vec<Ui>, col: usize, i: usize, p: Prompt, label: &Word) {
         }
         SLOT
     } else {
-        p.draw(ui, x, cy);
+        p.draw(ui, x, cy, Kind::Xbox);
         p.width()
     };
     let lx = (x + LABEL_X[col]).max(x + wide + 6.0);
@@ -350,7 +348,16 @@ pub(crate) fn dpad(ui: &mut Vec<Ui>, c: (f32, f32), r: f32, arms: Arms) {
     ui.push(Ui::Rect([c.0 - t / 2.0, c.1 - t / 2.0, t, t], centre));
 }
 
-/// The View button's picture: two overlapping windows, `k` times its size in
+/// The View button: a little bigger than the bar's where it is two windows.
+fn view(ui: &mut Vec<Ui>, c: (f32, f32), kind: Kind) {
+    if matches!(kind, Kind::Ps5 | Kind::Switch) {
+        return pad_prompt(ui, Pad::View, c, kind);
+    }
+    pad_prompt(ui, Pad::Face(""), c, kind);
+    view_glyph(ui, c, 1.0, TEAL_HI);
+}
+
+/// Its picture: two overlapping windows, `k` times its size in
 /// a prompt (filled shapes only, so it fades).
 fn view_glyph(ui: &mut Vec<Ui>, c: (f32, f32), k: f32, colour: [f32; 4]) {
     for (dx, dy) in [(-1.2, -1.2), (1.2, 1.2)] {
@@ -378,12 +385,30 @@ struct Group {
 }
 /// A controller's picture (out/mocks/0.6/settings-controllers/MEASURES.md,
 /// "Controls pictures"): its drawing (controls_art.rs), the letters on its
-/// face buttons, and everything around it. Another kind of controller is
-/// another one of these.
+/// face buttons, and everything around it.
 struct Device {
     art: &'static [Art],
-    letters: &'static [(&'static str, (f32, f32), [f32; 4])],
+    letters: Letters,
     groups: &'static [Group],
+}
+
+impl Art {
+    pub(crate) fn ui(&self) -> Ui {
+        match *self {
+            Art::R(r, c) => Ui::Rect(r, c),
+            Art::RR(r, rad, a, b) => Ui::RoundRect(r, rad, a, b),
+            Art::C(c, r, col) => Ui::Circle(c, r, col),
+            Art::P(p, a, b) => Ui::Poly(p.to_vec(), a, b),
+        }
+    }
+}
+
+/// The letters on the drawing's face buttons: their size, the dark circle
+/// that covers the drawing's own dot (its radius, 0: none), and each one.
+struct Letters {
+    size: f32,
+    hole: f32,
+    at: &'static [(&'static str, (f32, f32), [f32; 4])],
 }
 
 const fn sign(prompt: Prompt, name: &'static Word, x: f32, y: f32, left: bool) -> Sign {
@@ -395,12 +420,12 @@ const XBOX: Device = {
     use Prompt::*;
     Device {
         art: crate::controls_art::XBOX,
-        letters: &[
+        letters: Letters { size: 8.0, hole: 5.0, at: &[
             ("Y", (289.3, 172.5), [0.95, 0.80, 0.25, 1.0]),
             ("B", (301.2, 182.6), [0.95, 0.36, 0.31, 1.0]),
             ("A", (287.8, 193.9), [0.45, 0.85, 0.35, 1.0]),
             ("X", (275.3, 183.5), [0.40, 0.62, 1.0, 1.0]),
-        ],
+        ] },
         groups: &[
             Group {
                 signs: &[sign(Pill(&["LT"]), &n::AIM, 158.0, 72.0, true), sign(Pill(&["LB"]), &n::PREVIOUS, 158.0, 90.0, true)],
@@ -456,6 +481,359 @@ const XBOX: Device = {
     }
 };
 
+const PS5: Device = {
+    use names as n;
+    use Prompt::*;
+    Device {
+        art: crate::controls_art::PS5,
+        letters: Letters { size: 0.0, hole: 0.0, at: &[] },
+        groups: &[
+            // The left shoulders.
+            Group {
+                signs: &[
+                    sign(Pill(&["LT"]), &n::AIM, 156.0, 72.0, true),
+                    sign(Pill(&["LB"]), &n::PREVIOUS, 156.0, 90.0, true),
+                ],
+                lines: &[
+                    &[(156.0, 96.0), (156.0, 147.1)],
+                    &[(156.0, 133.3), (174.1, 133.3)],
+                    &[(156.0, 147.1), (166.4, 147.1)],
+                ],
+                dots: &[(174.1, 133.3), (166.4, 147.1)],
+            },
+            // The right shoulders.
+            Group {
+                signs: &[
+                    sign(Pill(&["RT"]), &n::FIRE, 324.0, 72.0, false),
+                    sign(Pill(&["RB"]), &n::QUICK, 324.0, 90.0, false),
+                ],
+                lines: &[
+                    &[(324.0, 96.0), (324.0, 147.1)],
+                    &[(324.0, 133.3), (305.9, 133.3)],
+                    &[(324.0, 147.1), (313.6, 147.1)],
+                ],
+                dots: &[(305.9, 133.3), (313.6, 147.1)],
+            },
+            // The View.
+            Group {
+                signs: &[
+                    sign(View, &n::BOARD, 198.8, 72.0, false),
+                ],
+                lines: &[
+                    &[(198.8, 78.5), (198.8, 158.3)],
+                ],
+                dots: &[(198.8, 158.3)],
+            },
+            // The Menu.
+            Group {
+                signs: &[
+                    sign(Face(Pad::Menu), &n::PAUSE, 281.2, 90.0, true),
+                ],
+                lines: &[
+                    &[(281.2, 96.5), (281.2, 158.3)],
+                ],
+                dots: &[(281.2, 158.3)],
+            },
+            // The face buttons.
+            Group {
+                signs: &[
+                    sign(Face(Pad::Face("A")), &n::INTERACT, 352.0, 152.5, false),
+                    sign(Face(Pad::Face("X")), &n::RELOAD, 352.0, 170.5, false),
+                    sign(Face(Pad::Face("Y")), &n::INVENTORY, 352.0, 188.5, false),
+                    sign(Face(Pad::Face("B")), &n::HEAL, 352.0, 206.5, false),
+                ],
+                lines: &[
+                    &[(339.0, 152.5), (345.0, 152.5)],
+                    &[(339.0, 170.5), (345.0, 170.5)],
+                    &[(339.0, 188.5), (345.0, 188.5)],
+                    &[(339.0, 206.5), (345.0, 206.5)],
+                    &[(339.0, 152.5), (339.0, 206.5)],
+                    &[(339.0, 179.5), (316.8, 179.5)],
+                ],
+                dots: &[(316.8, 179.5)],
+            },
+            // The left stick.
+            Group {
+                signs: &[
+                    sign(Stick("L"), &n::MOVE, 211.7, 263.0, false),
+                    sign(Stick("L"), &n::AIMING, 211.7, 281.0, false),
+                ],
+                lines: &[
+                    &[(198.7, 263.0), (204.7, 263.0)],
+                    &[(198.7, 281.0), (204.7, 281.0)],
+                    &[(198.7, 263.0), (198.7, 281.0)],
+                    &[(211.7, 256.0), (211.7, 214.9)],
+                ],
+                dots: &[(211.7, 214.9)],
+            },
+            // The D-pad.
+            Group {
+                signs: &[
+                    sign(DPad([false, true, false, false]), &n::TURN, 130.0, 245.0, true),
+                    sign(DPad([true, false, false, false]), &n::DASH, 130.0, 263.0, true),
+                    sign(DPad([true; 4]), &n::DODGE, 130.0, 281.0, true),
+                ],
+                lines: &[
+                    &[(143.0, 245.0), (137.0, 245.0)],
+                    &[(143.0, 263.0), (137.0, 263.0)],
+                    &[(143.0, 281.0), (137.0, 281.0)],
+                    &[(143.0, 245.0), (143.0, 281.0)],
+                    &[(143.0, 245.0), (143.0, 179.7), (168.4, 179.7)],
+                ],
+                dots: &[(168.4, 179.7)],
+            },
+            // The right stick.
+            Group {
+                signs: &[
+                    sign(Stick("R"), &n::KNIFE_PRESS, 268.3, 245.0, false),
+                ],
+                lines: &[
+                    &[(268.3, 238.0), (268.3, 214.9)],
+                ],
+                dots: &[(268.3, 214.9)],
+            },
+        ],
+    }
+};
+
+const SWITCH: Device = {
+    use names as n;
+    use Prompt::*;
+    Device {
+        art: crate::controls_art::SWITCH,
+        letters: Letters { size: 6.6, hole: 0.0, at: &[("X", (287.4, 186.0), TEAL_HI), ("A", (301.3, 195.0), TEAL_HI), ("B", (287.4, 204.0), TEAL_HI), ("Y", (273.4, 195.0), TEAL_HI)] },
+        groups: &[
+            // The left shoulders.
+            Group {
+                signs: &[
+                    sign(Pill(&["LT"]), &n::AIM, 157.0, 72.0, true),
+                    sign(Pill(&["LB"]), &n::PREVIOUS, 157.0, 90.0, true),
+                ],
+                lines: &[
+                    &[(157.0, 96.0), (157.0, 160.7)],
+                    &[(157.0, 143.6), (175.5, 143.6)],
+                    &[(157.0, 160.7), (166.9, 160.7)],
+                ],
+                dots: &[(175.5, 143.6), (166.9, 160.7)],
+            },
+            // The right shoulders.
+            Group {
+                signs: &[
+                    sign(Pill(&["RT"]), &n::FIRE, 323.0, 72.0, false),
+                    sign(Pill(&["RB"]), &n::QUICK, 323.0, 90.0, false),
+                ],
+                lines: &[
+                    &[(323.0, 96.0), (323.0, 160.7)],
+                    &[(323.0, 143.6), (304.5, 143.6)],
+                    &[(323.0, 160.7), (313.1, 160.7)],
+                ],
+                dots: &[(304.5, 143.6), (313.1, 160.7)],
+            },
+            // The View.
+            Group {
+                signs: &[
+                    sign(View, &n::BOARD, 218.8, 72.0, false),
+                ],
+                lines: &[
+                    &[(218.8, 78.5), (218.8, 179.2)],
+                ],
+                dots: &[(218.8, 179.2)],
+            },
+            // The Menu.
+            Group {
+                signs: &[
+                    sign(Face(Pad::Menu), &n::PAUSE, 261.6, 90.0, false),
+                ],
+                lines: &[
+                    &[(261.6, 96.5), (261.6, 179.2)],
+                ],
+                dots: &[(261.6, 179.2)],
+            },
+            // The face buttons.
+            Group {
+                signs: &[
+                    sign(Face(Pad::Face("A")), &n::INTERACT, 350.0, 168.0, false),
+                    sign(Face(Pad::Face("X")), &n::RELOAD, 350.0, 186.0, false),
+                    sign(Face(Pad::Face("Y")), &n::INVENTORY, 350.0, 204.0, false),
+                    sign(Face(Pad::Face("B")), &n::HEAL, 350.0, 222.0, false),
+                ],
+                lines: &[
+                    &[(337.0, 168.0), (343.0, 168.0)],
+                    &[(337.0, 186.0), (343.0, 186.0)],
+                    &[(337.0, 204.0), (343.0, 204.0)],
+                    &[(337.0, 222.0), (343.0, 222.0)],
+                    &[(337.0, 168.0), (337.0, 222.0)],
+                    &[(337.0, 195.0), (307.2, 195.0)],
+                ],
+                dots: &[(307.2, 195.0)],
+            },
+            // The left stick.
+            Group {
+                signs: &[
+                    sign(Stick("L"), &n::MOVE, 132.0, 182.4, true),
+                    sign(Stick("L"), &n::AIMING, 132.0, 200.4, true),
+                ],
+                lines: &[
+                    &[(145.0, 182.4), (139.0, 182.4)],
+                    &[(145.0, 200.4), (139.0, 200.4)],
+                    &[(145.0, 182.4), (145.0, 200.4)],
+                    &[(145.0, 191.4), (177.8, 191.4)],
+                ],
+                dots: &[(177.8, 191.4)],
+            },
+            // The D-pad.
+            Group {
+                signs: &[
+                    sign(DPad([false, true, false, false]), &n::TURN, 162.0, 256.0, true),
+                    sign(DPad([true, false, false, false]), &n::DASH, 162.0, 274.0, true),
+                    sign(DPad([true; 4]), &n::DODGE, 162.0, 292.0, true),
+                ],
+                lines: &[
+                    &[(175.0, 256.0), (169.0, 256.0)],
+                    &[(175.0, 274.0), (169.0, 274.0)],
+                    &[(175.0, 292.0), (169.0, 292.0)],
+                    &[(175.0, 256.0), (175.0, 292.0)],
+                    &[(175.0, 256.0), (212.9, 256.0), (212.9, 223.0)],
+                ],
+                dots: &[(212.9, 223.0)],
+            },
+            // The right stick.
+            Group {
+                signs: &[
+                    sign(Stick("R"), &n::KNIFE_PRESS, 261.2, 256.0, false),
+                ],
+                lines: &[
+                    &[(261.2, 249.0), (261.2, 223.4)],
+                ],
+                dots: &[(261.2, 223.4)],
+            },
+        ],
+    }
+};
+
+const DECK: Device = {
+    use names as n;
+    use Prompt::*;
+    Device {
+        art: crate::controls_art::DECK,
+        letters: Letters { size: 7.0, hole: 4.2, at: &[("Y", (396.3, 147.4), TEAL_HI), ("B", (406.3, 153.4), TEAL_HI), ("A", (394.7, 160.6), TEAL_HI), ("X", (385.3, 154.0), TEAL_HI)] },
+        groups: &[
+            // The left shoulders.
+            Group {
+                signs: &[
+                    sign(Pill(&["LT"]), &n::AIM, 54.0, 65.0, false),
+                    sign(Pill(&["LB"]), &n::PREVIOUS, 54.0, 81.0, false),
+                ],
+                lines: &[
+                    &[(54.0, 87.0), (54.0, 132.4)],
+                    &[(54.0, 115.0), (73.7, 115.0)],
+                    &[(54.0, 132.4), (66.3, 132.4)],
+                ],
+                dots: &[(73.7, 115.0), (66.3, 132.4)],
+            },
+            // The right shoulders.
+            Group {
+                signs: &[
+                    sign(Pill(&["RT"]), &n::FIRE, 426.0, 65.0, true),
+                    sign(Pill(&["RB"]), &n::QUICK, 426.0, 81.0, true),
+                ],
+                lines: &[
+                    &[(426.0, 87.0), (426.0, 132.4)],
+                    &[(426.0, 115.0), (406.3, 115.0)],
+                    &[(426.0, 132.4), (413.7, 132.4)],
+                ],
+                dots: &[(406.3, 115.0), (413.7, 132.4)],
+            },
+            // The View.
+            Group {
+                signs: &[
+                    sign(View, &n::BOARD, 134.0, 97.0, false),
+                ],
+                lines: &[
+                    &[(134.0, 103.5), (134.0, 131.5), (103.3, 131.5), (103.3, 140.4)],
+                ],
+                dots: &[(103.3, 140.4)],
+            },
+            // The left stick.
+            Group {
+                signs: &[
+                    sign(Stick("L"), &n::MOVE, 222.0, 65.0, false),
+                    sign(Stick("L"), &n::AIMING, 222.0, 81.0, false),
+                ],
+                lines: &[
+                    &[(209.0, 65.0), (215.0, 65.0)],
+                    &[(209.0, 81.0), (215.0, 81.0)],
+                    &[(209.0, 65.0), (209.0, 81.0)],
+                    &[(222.0, 88.0), (222.0, 140.0), (118.3, 140.0), (118.3, 147.2)],
+                ],
+                dots: &[(118.3, 147.2)],
+            },
+            // The right stick.
+            Group {
+                signs: &[
+                    sign(Stick("R"), &n::KNIFE_PRESS, 268.0, 97.0, false),
+                ],
+                lines: &[
+                    &[(268.0, 104.0), (268.0, 140.0), (361.3, 140.0), (361.3, 147.2)],
+                ],
+                dots: &[(361.3, 147.2)],
+            },
+            // The Menu.
+            Group {
+                signs: &[
+                    sign(Face(Pad::Menu), &n::PAUSE, 346.0, 97.0, false),
+                ],
+                lines: &[
+                    &[(346.0, 103.5), (346.0, 131.5), (376.9, 131.5), (376.9, 140.4)],
+                ],
+                dots: &[(376.9, 140.4)],
+            },
+            // The D-pad.
+            Group {
+                signs: &[
+                    sign(DPad([false, true, false, false]), &n::TURN, 83.7, 244.0, false),
+                    sign(DPad([true, false, false, false]), &n::DASH, 83.7, 260.0, false),
+                    sign(DPad([true; 4]), &n::DODGE, 83.7, 276.0, false),
+                ],
+                lines: &[
+                    &[(70.7, 244.0), (76.7, 244.0)],
+                    &[(70.7, 260.0), (76.7, 260.0)],
+                    &[(70.7, 276.0), (76.7, 276.0)],
+                    &[(70.7, 244.0), (70.7, 276.0)],
+                    &[(83.7, 237.0), (83.7, 165.7)],
+                ],
+                dots: &[(83.7, 165.7)],
+            },
+            // The face buttons.
+            Group {
+                signs: &[
+                    sign(Face(Pad::Face("A")), &n::INTERACT, 394.7, 244.0, true),
+                    sign(Face(Pad::Face("X")), &n::RELOAD, 394.7, 260.0, true),
+                    sign(Face(Pad::Face("Y")), &n::INVENTORY, 394.7, 276.0, true),
+                    sign(Face(Pad::Face("B")), &n::HEAL, 394.7, 292.0, true),
+                ],
+                lines: &[
+                    &[(407.7, 244.0), (401.7, 244.0)],
+                    &[(407.7, 260.0), (401.7, 260.0)],
+                    &[(407.7, 276.0), (401.7, 276.0)],
+                    &[(407.7, 292.0), (401.7, 292.0)],
+                    &[(407.7, 244.0), (407.7, 292.0)],
+                    &[(394.7, 237.5), (394.7, 167.9)],
+                ],
+                dots: &[(394.7, 167.9)],
+            },
+        ],
+    }
+};
+fn device(kind: Kind) -> &'static Device {
+    match kind {
+        Kind::Xbox => &XBOX,
+        Kind::Ps5 => &PS5,
+        Kind::Switch => &SWITCH,
+        Kind::Deck => &DECK,
+    }
+}
+
 /// How far the names may go, and a name's distance from its button and the
 /// next one's in its row.
 const NAMES: [f32; 2] = [46.0, 434.0];
@@ -467,41 +845,53 @@ impl Device {
     }
 
     /// The name of `s` as it is written: its left end, its size, its width.
-    fn name(&self, s: &Sign, width: impl Fn(&str, f32) -> f32) -> (f32, f32, f32) {
-        let half = s.prompt.width() / 2.0;
-        let row = || self.signs().filter(|o| (o.at.1 - s.at.1).abs() < 11.0);
-        let text = pick(s.name);
-        let room = if s.left {
-            let end = row().filter(|o| o.at.0 < s.at.0).map(|o| o.at.0 + o.prompt.width() / 2.0 + NAME_AIR).fold(NAMES[0], f32::max);
-            s.at.0 - half - NAME_AIR - end
-        } else {
-            let end = row().filter(|o| o.at.0 > s.at.0).map(|o| o.at.0 - o.prompt.width() / 2.0 - NAME_AIR).fold(NAMES[1], f32::min);
-            end - s.at.0 - half - NAME_AIR
-        };
-        let mut size = if crate::lang::chinese() { TEXT - 1.0 } else { TEXT };
-        while width(text, size) > room && size > 7.0 {
+    /// `word`: a name in the game's language.
+    fn name(&self, s: &Sign, word: impl Fn(&'static Word) -> &'static str, width: impl Fn(&str, f32) -> f32) -> (f32, f32, f32) {
+        let half = |o: &Sign| o.prompt.width() / 2.0;
+        let base = if crate::lang::chinese() { TEXT - 1.0 } else { TEXT };
+        // From its button outwards: where the next thing in its row begins,
+        // or a line that comes down through it.
+        let out = |x: f32| if s.left { s.at.0 - x } else { x - s.at.0 };
+        let lines = self.groups.iter().filter(|g| !g.signs.iter().any(|o| o.at == s.at)).flat_map(|g| g.lines).flat_map(|l| l.windows(2));
+        let mut end = out(NAMES[!s.left as usize]);
+        for p in lines.filter(|p| p[0].0 == p[1].0 && p[0].1.min(p[1].1) < s.at.1 + 8.0 && p[0].1.max(p[1].1) > s.at.1 - 8.0) {
+            if out(p[0].0) > 0.0 {
+                end = end.min(out(p[0].0) - NAME_AIR);
+            }
+        }
+        let text = word(s.name);
+        for o in self.signs().filter(|o| (o.at.1 - s.at.1).abs() < 11.0 && out(o.at.0) > 0.0) {
+            let mut room = out(o.at.0) - half(o) - NAME_AIR;
+            // Its name comes towards this one: they share the room.
+            if o.left != s.left {
+                let (own, others) = (width(text, base), width(word(o.name), base));
+                let free = room - half(s) - 3.0 * NAME_AIR;
+                room = half(s) + NAME_AIR + if own + others > free { free * own / (own + others) } else { own };
+            }
+            end = end.min(room);
+        }
+        let room = end - half(s) - NAME_AIR;
+        let mut size = base;
+        while width(text, size) > room + 0.01 && size > 7.0 {
             size -= 0.25;
         }
         let w = width(text, size);
-        (if s.left { s.at.0 - half - NAME_AIR - w } else { s.at.0 + half + NAME_AIR }, size, w)
+        (if s.left { s.at.0 - half(s) - NAME_AIR - w } else { s.at.0 + half(s) + NAME_AIR }, size, w)
     }
 }
 
 /// The controller, a line from each group of its buttons to what they do.
-fn controller() -> Vec<Ui> {
+fn controller(kind: Kind) -> Vec<Ui> {
     let mut ui = Vec::new();
     title(&mut ui, pick(&CONTROLLER_TITLE));
-    let d = &XBOX;
-    ui.extend(d.art.iter().map(|a| match *a {
-        Art::R(r, c) => Ui::Rect(r, c),
-        Art::RR(r, rad, a, b) => Ui::RoundRect(r, rad, a, b),
-        Art::C(c, r, col) => Ui::Circle(c, r, col),
-        Art::P(p, a, b) => Ui::Poly(p.to_vec(), a, b),
-    }));
-    for &(l, c, colour) in d.letters {
-        // (Over the coloured dot of the drawing.)
-        ui.push(Ui::Circle(c, 5.0, INK));
-        ui.push(Ui::Label((c.0 - label_width(l, 8.0) / 2.0, c.1), l.into(), 8.0, colour));
+    let d = device(kind);
+    ui.extend(d.art.iter().map(Art::ui));
+    let Letters { size, hole, at } = d.letters;
+    for &(l, c, colour) in at {
+        if hole > 0.0 {
+            ui.push(Ui::Circle(c, hole, INK));
+        }
+        ui.push(Ui::Label((c.0 - label_width(l, size) / 2.0, c.1), l.into(), size, colour));
     }
     for (w, colour) in [(1.9, [INK[0], INK[1], INK[2], 0.75]), (0.75, TEAL)] {
         for l in d.groups.iter().flat_map(|g| g.lines) {
@@ -516,8 +906,8 @@ fn controller() -> Vec<Ui> {
         ui.push(Ui::Circle(c, 1.6, TEAL_HI));
     }
     for s in d.signs() {
-        s.prompt.draw(&mut ui, s.at.0 - s.prompt.width() / 2.0, s.at.1);
-        let (x, size, _) = d.name(s, label_width);
+        s.prompt.draw(&mut ui, s.at.0 - s.prompt.width() / 2.0, s.at.1, kind);
+        let (x, size, _) = d.name(s, |w| pick(w), label_width);
         ui.push(Ui::Label((x, s.at.1), pick(s.name).into(), size, WHITE));
     }
     ui
@@ -628,7 +1018,7 @@ mod tests {
     fn the_controllers_lines_never_cross() {
         // About the game's letters (the tests have no font).
         let width = |t: &str, size: f32| t.chars().map(|c| if c.is_ascii() || "áéíóúüñçèêÉ".contains(c) { 0.29 } else { 1.0 }).sum::<f32>() * size;
-        for d in [&XBOX] {
+        for d in Kind::ALL.map(device) {
             let mut segments = Vec::new();
             for (g, group) in d.groups.iter().enumerate() {
                 for p in group.lines.iter().flat_map(|l| l.windows(2)) {
@@ -653,9 +1043,8 @@ mod tests {
                         let (x, y) = s.at;
                         let half = s.prompt.width() / 2.0;
                         boxes.push((g, [x - half, y - 6.5, x + half, y + 6.5]));
-                        // (The width as `name` works it out, for this language's word.)
-                        let one: &'static Word = Box::leak(Box::new([s.name[lang]; 5]));
-                        let (nx, _, w) = d.name(&Sign { prompt: s.prompt, name: one, at: s.at, left: s.left }, width);
+                        let (nx, size, w) = d.name(s, |w| w[lang], width);
+                        assert!(size >= 7.5, "{lang}: {} at {size}", s.name[lang]);
                         boxes.push((g, [nx, y - 5.0, nx + w, y + 5.0]));
                     }
                 }
@@ -672,6 +1061,23 @@ mod tests {
         }
     }
 
+    /// Every kind's picture names all its buttons, with its own labels.
+    #[test]
+    fn every_kind_has_every_button() {
+        let names = |k: Kind| {
+            let mut v: Vec<&str> = device(k).signs().map(|s| s.name[0]).collect();
+            v.sort();
+            v
+        };
+        for k in Kind::ALL {
+            assert_eq!(names(k), names(Kind::Xbox), "{k:?}");
+            let labels: Vec<String> = controller(k).into_iter().filter_map(|u| if let Ui::Label(_, t, ..) = u { Some(t) } else { None }).collect();
+            for pill in ["LB", "RB", "LT", "RT"] {
+                assert!(labels.iter().any(|l| l == k.pill(pill)), "{k:?} {pill}");
+            }
+        }
+    }
+
     /// F1 is the leaderboard, F2 the controls, on the picture and its icons.
     #[test]
     fn the_key_map() {
@@ -681,20 +1087,21 @@ mod tests {
         assert_eq!(after("F1"), pick(&names::BOARD));
         assert_eq!(after("F2"), pick(&names::CONTROLS));
         assert_eq!(after("Esc"), pick(&names::PAUSE));
-        let c = text(controller());
+        let c = text(controller(Kind::Xbox));
         assert!(c.iter().any(|t| t == pick(&names::BOARD)) && !c.iter().any(|t| t == pick(&names::CONTROLS)));
         assert!(text(icons(Scheme::Keyboard, true, true)).contains(&"F1".to_string()));
         // Coin Shoot: only the pause.
         assert_eq!(text(icons(Scheme::Keyboard, true, false)), ["Esc"]);
-        assert!(icons(Scheme::Controller, false, false).is_empty());
+        assert!(icons(Scheme::Controller(Kind::Xbox), false, false).is_empty());
     }
 
     #[test]
     fn a_prompt_is_as_wide_as_it_says() {
         use Prompt::*;
         for p in [Keys(&["Shift", "WASD"]), Either(&["Q", "E"]), Mouse(Click::Move), Mouse(Click::Left), Face(Pad::Menu), View, Pill(&["LB", "RB"]), Stick("L"), DPad([true; 4])] {
-            let mut ui = Vec::new();
-            p.draw(&mut ui, 100.0, 50.0);
+            for kind in Kind::ALL {
+                let mut ui = Vec::new();
+                p.draw(&mut ui, 100.0, 50.0, kind);
             let (mut lo, mut hi) = (f32::MAX, f32::MIN);
             for u in ui {
                 let (a, b) = match u {
@@ -706,6 +1113,7 @@ mod tests {
                 (lo, hi) = (lo.min(a), hi.max(b));
             }
             assert!((lo - 100.0).abs() < 0.6 && (hi - 100.0 - p.width()).abs() < 0.6, "{lo} {hi} {}", p.width());
+            }
         }
     }
 }

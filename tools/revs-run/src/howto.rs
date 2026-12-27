@@ -373,7 +373,7 @@ fn page((topic, n): At, scheme: Scheme) -> Vec<Ui> {
         for (x, part) in line {
             match part {
                 Part::Text(t) => ui.push(Ui::Label((X + x, cy), t, TEXT, WHITE)),
-                Part::Key(k) => k.draw(&mut ui, X + x, cy),
+                Part::Key(k) => k.draw(&mut ui, X + x, cy, scheme.kind()),
             }
         }
     }
@@ -388,8 +388,8 @@ fn keys(n: usize, scheme: Scheme) -> Vec<Ui> {
     for (i, (key, label)) in rows.into_iter().enumerate() {
         let cy = KEYS_Y + KEYS_STEP * i as f32;
         // (The controller's signs: in the middle of their column.)
-        let x = if scheme == Scheme::Controller { X + (widest - key.width()) / 2.0 } else { X };
-        key.draw(&mut ui, x, cy);
+        let x = if scheme != Scheme::Keyboard { X + (widest - key.width()) / 2.0 } else { X };
+        key.draw(&mut ui, x, cy, scheme.kind());
         let lx = widest + 12.0;
         ui.push(fitted(pick(label), X + lx, cy, KEYS, W - lx, WHITE));
     }
@@ -401,7 +401,7 @@ const ITEMS: Word = ["Items & Menus", "Objets et menus", "Ítems y menús", "道
 
 fn rows(n: usize, scheme: Scheme) -> (&'static Word, Vec<(Prompt, &'static Word)>) {
     use names::*;
-    let pad = scheme == Scheme::Controller;
+    let pad = scheme != Scheme::Keyboard;
     let rows: Vec<(&str, &Word)> = if n == 0 {
         vec![("Move", &MOVE), ("Turn", &TURN), ("Dash", &DASH), ("Aim", &AIM), ("AimMove", &AIMING), ("Fire", &FIRE), ("Dodge", &DODGE), ("Knife", if pad { &KNIFE_PRESS } else { &KNIFE })]
     } else {
@@ -442,7 +442,7 @@ fn key(name: &str, scheme: Scheme) -> Option<Prompt> {
         "Mouse" => (Mouse(Click::Move), Mouse(Click::Move)),
         _ => return None,
     };
-    Some(if scheme == Scheme::Controller { pad } else { keyboard })
+    Some(if scheme != Scheme::Keyboard { pad } else { keyboard })
 }
 
 // ---- Text with keys in it ----
@@ -637,8 +637,6 @@ fn picture(p: Pic, scheme: Scheme) -> Vec<Ui> {
 mod tests {
     use super::*;
 
-    const SCHEMES: [Scheme; 2] = [Scheme::Keyboard, Scheme::Controller];
-
     fn all() -> impl Iterator<Item = &'static Page> {
         TOPICS.iter().flat_map(|t| t.pages)
     }
@@ -666,7 +664,7 @@ mod tests {
                     if i % 2 == 0 {
                         plain.push_str(&part.replace(['\n', '\u{a0}'], " "));
                     } else {
-                        for s in SCHEMES {
+                        for s in Scheme::all() {
                             assert!(key(part, s).is_some(), "{part:?} in {t:?}");
                         }
                     }
@@ -696,7 +694,7 @@ mod tests {
     #[test]
     fn no_line_is_longer_than_the_page() {
         // (Without the game's font: a plain one, wider than it.)
-        for s in SCHEMES {
+        for s in Scheme::all() {
             for t in all().flat_map(|p| p.text) {
                 let lines = lay(t, TEXT, W, s);
                 for l in &lines {
@@ -743,7 +741,7 @@ mod tests {
     #[test]
     fn everything_can_fade() {
         // (The outline has no opacity.)
-        for s in SCHEMES {
+        for s in Scheme::all() {
             for (t, topic) in TOPICS.iter().enumerate() {
                 for n in 0..pages(t) {
                     assert!(!page((t, n), s).iter().any(|u| matches!(u, Ui::Frame(..))), "{} {n}", topic.title[0]);

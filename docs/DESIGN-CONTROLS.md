@@ -144,3 +144,20 @@ approved the same day). How it is built: `docs/DEVELOPMENT.md`, "The leaderboard
 | Pause, the inventory, the window losing the focus, the match's end | The leaderboard goes and needs a new press. |
 | Kills nobody can be sure of | The column is left out rather than shown wrong. |
 | The icon beside the pause button | A cup, for "?". |
+
+## All controllers (2026-12-26)
+
+Asked for: every kind of controller with its own buttons, as in the RE4 port. Mocks `out/mocks/0.6/settings-controllers/` 11 to
+20c (approved the same day). How it is built: `docs/DEVELOPMENT.md`, "All controllers".
+
+| Question | Decision |
+|---|---|
+| Kinds | Xbox, PS5 (and PS4), Switch (and Switch 2 Pro), Steam Deck. Anything else shows Xbox's names. |
+| Switch | The printed A selects, joins, interacts and picks up; the printed B goes back, leaves and heals. Reload stays the left button (Y), the inventory the top one (X). |
+| PS5 | Its shapes are drawn, never spelled. |
+| When the buttons change | With the first use of another kind, with "Control scheme changed." and its icon (in a match under your place, in a Team match under the partner's panel; its text makes way for the held leaderboard). The same kind again: nothing. Plugging in: nothing. |
+| Unplugged | As before; on a Steam Deck back to the Deck's own controls, not to the keyboard. |
+| Split-screen | Each part shows its own player's buttons, everyone's row everyone's icon. The join hint shows what the free controllers have. |
+| Lost controller | The message has the lost one's button. Another kind may take the place: that part changes to it. |
+| Touchscreen | A tap is a click. It never changes the buttons shown and never takes player 1 off the controller. |
+| Logos | None: the maker's buttons are blank in the drawings. |

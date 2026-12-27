@@ -57,6 +57,8 @@ mod textures;
 mod tweaks;
 mod flow;
 mod net;
+mod pads;
+mod steam_kbm;
 mod notice;
 mod actions;
 mod aim;

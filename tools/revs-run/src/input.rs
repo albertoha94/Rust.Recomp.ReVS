@@ -42,7 +42,7 @@
 //! (none in gameplay: the controls picture shows the buttons).
 
 use crate::colorui;
-use crate::gfx::{Badge, Ui};
+use crate::gfx::Ui;
 use crate::lyt::{self, Btn, Kind};
 use crate::notice::{self, Scheme};
 use crate::selector::{self, By};
@@ -103,8 +103,8 @@ const MENU: &[Bind] = &[
 /// Menu swipe on X (touchHLE `--menu-button-to-swipe=X,147,228,353,228`).
 const SWIPE: ((f32, f32), (f32, f32)) = ((147.0, 228.0), (353.0, 228.0));
 
-/// Inventory buttons: pad button (None: RT), key, the game's button, badge
-/// label (their actions bar entries: `inventory_acts`). Y closes the
+/// Inventory buttons: pad button (None: RT), key, the game's button, the
+/// button drawn on it (their actions bar entries: `inventory_acts`). Y closes the
 /// inventory (the button that opened it), so Equip is on RT.
 const INVENTORY: [(Option<Button>, K, &str, &str); 4] = [
     (None, K::_1, "BtnSel1", "RT"),                        // Equip / Use
@@ -1125,23 +1125,10 @@ fn swipe_with(h: &mut Host, id: usize, from: (f32, f32), to: (f32, f32)) {
     h.touch.script.sort_by_key(|e| e.0);
 }
 
-fn badge_colour(label: &str) -> [f32; 3] {
-    match label {
-        "A" => [0.20, 0.65, 0.20],
-        "B" => [0.80, 0.18, 0.18],
-        "X" => [0.20, 0.40, 0.90],
-        "Y" => [0.85, 0.70, 0.10],
-        _ => [0.30, 0.30, 0.32],
-    }
-}
-
-fn badge(at: (f32, f32), label: &'static str) -> Badge {
-    Badge { at: (at.0.clamp(10.0, 470.0), at.1.clamp(10.0, 310.0)), label, colour: badge_colour(label) }
-}
-
-/// A badge at a button's left end (inside it, so it reads as that button's).
-fn badge_left(b: &Btn, label: &'static str) -> Badge {
-    badge((b.rect[0] + 14.0, b.rect[1] + b.rect[3] / 2.0), label)
+/// The controller's button (an Xbox controller's name) at the left end of one
+/// of the game's (inside it, so it reads as that button's).
+fn badge_left(b: &Btn, name: &'static str) -> ((f32, f32), &'static str) {
+    (((b.rect[0] + 14.0).clamp(10.0, 470.0), (b.rect[1] + b.rect[3] / 2.0).clamp(10.0, 310.0)), name)
 }
 
 /// The controller is gone: nothing it held stays held.
@@ -1282,7 +1269,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             if matches!(e, Input::Key(K::Escape | K::Backspace, true, _) | Input::RightMouse(true)) {
                 crate::split::cancel("key or right click");
             }
-            matches!(e, Input::Hover(..) | Input::Focus(_) | Input::PadLost | Input::PadBack | Input::PadPlugged(_) | Input::Key(_, false, _) | Input::Pad(_, false))
+            matches!(e, Input::Kind(_) | Input::Hover(..) | Input::Focus(_) | Input::PadLost | Input::PadBack | Input::PadPlugged(_) | Input::Key(_, false, _) | Input::Pad(_, false))
         });
         s.keys.clear();
         s.pad.clear();
@@ -1290,6 +1277,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     }
     let pads = h.gfx.as_ref().map_or(0, |g| g.window.pad_count());
     for e in events {
+        // From a finger: a click like the mouse's, but it changes neither the
+        // buttons shown nor who holds the controller.
+        let (e, touched) = match e {
+            Input::Touched(e) => (*e, true),
+            e => (e, false),
+        };
         match &e {
             Input::Key(k, true, _) => {
                 INPUT_LOG.lock().unwrap().keys += 1;
@@ -1307,24 +1300,28 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         let play = s.screen == Some(Screen::Gameplay);
         let nudge = play && matches!(e, Input::Hover(..) | Input::Mouse(1, ..) | Input::MouseDelta(..));
         match &e {
-            _ if nudge => {}
+            _ if nudge || touched => {}
             Input::Mouse(..) | Input::Hover(..) | Input::MouseDelta(..) | Input::RightMouse(_) | Input::Wheel(_) | Input::Key(..) => {
                 notice::used(Scheme::Keyboard, now)
             }
-            Input::Pad(..) => notice::used(Scheme::Controller, now),
-            Input::Axis(a, v) => {
-                let trigger = matches!(a, Axis::TriggerLeft | Axis::TriggerRight);
-                if (*v as f32 / 32767.0).abs() > if trigger { 0.5 } else { DEAD_ZONE } {
-                    notice::used(Scheme::Controller, now);
+            Input::Kind(k) => {
+                println!("controller in use: {}", k.name());
+                crate::pads::set_current(*k);
+            }
+            Input::Pad(..) | Input::Axis(..) => {
+                if matches!(e, Input::Pad(..)) || crate::pads::uses(&e) {
+                    notice::used(Scheme::held(), now);
                 }
             }
-            Input::PadPlugged(_) | Input::PadLost | Input::PadBack | Input::Focus(_) => {}
+            // (Another one may have taken the place: its buttons at once.)
+            Input::PadBack => notice::used(Scheme::held(), now),
+            Input::PadPlugged(_) | Input::PadLost | Input::Focus(_) | Input::Touched(_) => {}
         }
         // The menu pointer shows once the mouse moves or clicks, and goes at
         // the next key or controller press (or left stick tilt); the right
         // stick moves it, so it shows it too.
         match &e {
-            _ if nudge && notice::scheme(pads) == Scheme::Controller => {}
+            _ if nudge && notice::scheme(pads) != Scheme::Keyboard => {}
             Input::Hover(..) | Input::Mouse(..) | Input::MouseDelta(..) | Input::RightMouse(true) => s.pointer_shown = true,
             Input::Key(_, true, _) | Input::Pad(_, true) => s.pointer_shown = false,
             Input::Axis(Axis::LeftX | Axis::LeftY, v) if (*v as f32 / 32767.0).abs() > NAV_TILT => s.pointer_shown = false,
@@ -1333,7 +1330,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         }
         // Split-screen player 1, whose controller is gone, goes on with the
         // keyboard and mouse.
-        if matches!(e, Input::Key(_, true, _) | Input::Mouse(0, ..) | Input::RightMouse(true)) && crate::split::keyboard_takes_over() {
+        if !touched && matches!(e, Input::Key(_, true, _) | Input::Mouse(0, ..) | Input::RightMouse(true)) && crate::split::keyboard_takes_over() {
             notice::pad_back();
         }
         match e {
@@ -1408,7 +1405,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     s.mouse_blocked = false;
                 }
             }
-            Input::Focus(_) => {}
+            Input::Focus(_) | Input::Kind(_) | Input::Touched(_) => {}
             Input::RightMouse(d) => s.right_mouse = d,
             Input::Wheel(n) => s.wheel += n,
             Input::Key(k, true, _) => {
@@ -1472,7 +1469,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 continue;
             }
             let pad = matches!(k, Scripted::Pad(_) | Scripted::Axis(..));
-            notice::used(if pad { Scheme::Controller } else { Scheme::Keyboard }, h.ui.now());
+            notice::used(if pad { Scheme::held() } else { Scheme::Keyboard }, h.ui.now());
             if matches!((k, down), (Scripted::Key(_) | Scripted::MouseLeft | Scripted::MouseRight, true)) && crate::split::keyboard_takes_over() {
                 notice::pad_back();
             }
@@ -2080,7 +2077,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let pads = h.gfx.as_ref().map_or(0, |g| g.window.pad_count());
     // The overlay: while the controller is in use. REVS_OVERLAY=1 shows it
     // anyway (for test screenshots). Never over the controls picture.
-    let show_badges = (notice::scheme(pads) == Scheme::Controller || std::env::var_os("REVS_OVERLAY").is_some())
+    let show_badges = (notice::scheme(pads) != Scheme::Keyboard || std::env::var_os("REVS_OVERLAY").is_some())
         && !crate::controls::visible();
     let play = screen == Screen::Gameplay;
     let menu = matches!(screen, Screen::Inventory | Screen::Menu);
@@ -2097,7 +2094,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         port_ui.insert(0, Ui::Rect([r[0], r[1] + 6.0, r[2], r[3] - 12.0], [0.04, 0.05, 0.06, 0.62]));
     }
     let notice_at = port_ui.len();
-    port_ui.extend(notice::frame(now, pads));
+    // (The settings page leaves only the top edge free.)
+    let place_shown = play || covers && !crate::pause8::leaving() && !crate::settingspage::up();
+    port_ui.extend(notice::frame(now, pads, place_shown));
     let notice = notice_at..port_ui.len();
     let scheme = notice::scheme(pads);
     // Your place and gameplay's icons; made for the inventory too, ready for
@@ -2125,8 +2124,13 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     port_ui.extend(crate::pauseui::ui());
     port_ui.extend(crate::settingspage::ui());
     port_ui.extend(crate::controls::frame(now, scheme));
-    port_ui.extend(crate::matchscr::help_ui(now));
+    port_ui.extend(crate::matchscr::help_ui(now, scheme.kind()));
     let bar_at = port_ui.len();
+    if show_badges {
+        for (at, name) in badges {
+            crate::actions::badge(&mut port_ui, name, at, scheme.kind());
+        }
+    }
     port_ui.extend(crate::actions::frame(scheme, &acts));
     let mut overlay = crate::gfx::Overlay {
         root: (screen == Screen::Inventory).then_some(INVENTORY_ROOT),
@@ -2200,7 +2204,6 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         g.pointer = shown;
         g.kept = kept;
         g.focus = focus_rect.filter(|_| !kept && !blank && !page);
-        g.badges = if show_badges && !kept && !blank && !page { badges } else { Vec::new() };
         g.ui = port_ui;
         g.overlay = overlay;
     }

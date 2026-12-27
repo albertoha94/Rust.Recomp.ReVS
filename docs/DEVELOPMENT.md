@@ -527,7 +527,7 @@ class = vtable slot 12 `doMsgProc`: Button 0x42b4c, PushButton 0x59f64, ActionBu
     first time each string is read (same length; `cargo test -p revs-run tweaks`).
 - Focus: D-pad / arrows step to the nearest enabled button ahead (distance ahead + 2 x sideways), repeat after
   0.4 s then every 0.15 s. (2026-11-24: see "Menu pointer and selection box" below.)
-- Overlay: coloured badges (A green, B red, X blue, Y yellow, others grey) at each mapped point (none in gameplay since
+- Overlay (since 0.6 the bar's drawn buttons, `actions::badge`): coloured badges (A green, B red, X blue, Y yellow, others grey) at each mapped point (none in gameplay since
   gameplay stage 6): Equip/Give/Combine/Discard and the back button in the inventory, Cancel in menus (the hidden back
   button's B is on the actions bar since UI stage 2).
   Shown while the controller is the scheme in use (`REVS_OVERLAY=1` forces it for screenshots). (Until
@@ -934,7 +934,7 @@ Version 0.3.2, split-screen Local Match (2026-11-28; first planned as 0.3.0):
   (SDL names); a child's `poll_events` reads them from a thread's queue. Keyboard and mouse are always player 1's.
 - A controller that drops out during the session (0.4; `split::pad_lost`, `adopt`): the port releases everything it
   held (`Input::PadLost`, the line `lost` to a child; input.rs `release_pad`) and that player's part shows
-  "Controller disconnected. Press A to continue" under the timer (notice.rs `pad_lost`; the "?" icon covers the top left) until a controller takes the place. A press of
+  "Controller disconnected. Press (A) to continue" (the button drawn, as the lost controller has it) under the timer (notice.rs `pad_lost`; the "?" icon covers the top left) until a controller takes the place. A press of
   A on a controller nobody owns gives it the lowest place without one (`Input::PadBack`, `back`); that press goes to
   nobody's game. Player 1 can go on with a key or mouse button instead (`keyboard_takes_over`); a controller's A then
   takes their place back, after the players who have nothing to play with. The other parts hear nothing, and a spare
@@ -1107,7 +1107,9 @@ After the third test by hand (2026-12-03):
 | `--split=N` | split-screen with N players (2-4) at start, no join screen; with `--gk-auto=host` the host side runs by itself |
 | `REVS_FAKE_PADS=N` | N controllers counted as connected; on the join screen keys 1-N are controller 1-N's A |
 | `REVS_PADS=F:N:EVENT;...` | from presented frame F simulated controller N (1-`REVS_FAKE_PADS`; a higher number: one plugged in later) sends EVENT through the real events' path: `a+` / `a-` (a button down / up, SDL names), `leftx=0.9` (an axis), `drop` (unplugged) |
-| `REVS_PLUG_PAD=KIND[,KIND...]` | (since SDL3) SDL's own virtual controllers (`xbox`, `ps5`, `switch`), plugged in two seconds after the start as real ones are, and no real one is used. `REVS_PADS` then drives number N through SDL, its mapping and labels: the names are PLACES there (`a` the bottom button, a Switch controller's B) |
+| `REVS_PLUG_PAD=KIND[,KIND...]` | (since SDL3) SDL's own virtual controllers (`xbox`, `ps5`, `ps4`, `switch`, `switch2`, `deck`, `steam`: the one Steam puts in the Deck's place, `other`), plugged in two seconds after the start as real ones are, and no real one is used. `REVS_PADS` then drives number N through SDL, its mapping and labels: the names are PLACES there (`a` the bottom button, a Switch controller's B). Also `finger=X,Y` / `finger-`, `press+` / `press-` (the Deck's right trackpad), and with any number `key NAME+` / `key NAME-`, `click X,Y+` / `click X,Y-`, `move X,Y` (what Steam types and does with the mouse) and `tap X,Y+` / `tap X,Y-` (the touchscreen), through SDL, in window pixels |
+| `REVS_DEVICE=xbox` / `ps5` / `switch` / `deck` | every controller is of this kind (pads.rs) |
+| `REVS_KBM_TRACE=1` | each key, click and controller press with where it came from, and the keys and clicks left out (steam_kbm.rs) |
 | `REVS_AUTOREADY=1` | autonav goes on in the lobby: OK whenever it shows (guests ready; the host starts 180 frames after every split-screen player is connected), and on the results after a match |
 | `REVS_TEAM=1` / `2` | autonav picks Team / Free For All first: the host's Create Session (BtnSel1, then BtnSel`N`), Training's team screen (`2` = Team) |
 | `REVS_EIGHT_SCORES=1` | 8 players: every `_AddScore` (whose handler, points, acting player, caller) and every bot score a guest passed to the host |
@@ -2071,11 +2073,10 @@ code 1 on a wrong path or name and leaves earlier files alone.
 SDL 2.26 (touchHLE's rust-sdl2 fork) became **SDL 3.4.22** (`sdl3` crate 0.23, built from source, linked in), with nothing
 new to see: the ground for more controller kinds, the Deck's own controls and wired Xbox controllers on the Mac.
 
-- Only `window.rs` knows SDL. The rest uses its `Button` (named by the printed label, as SDL2 did: `label` asks SDL, since
-  SDL3 names face buttons by place), `Axis`, `Scancode` and `AudioOut` (an SDL3 audio stream used as SDL2's queue was).
+- Only `window.rs` knows SDL. The rest uses its `Button` (since "All controllers" by place, but A and B by their print), `Axis`, `Scancode` and `AudioOut` (an SDL3 audio stream used as SDL2's queue was).
 - **Kept as SDL2 had it, by hints** (a variable of the same name in the environment wins): SDL3's drivers for the Steam
-  Deck's own controls and the old Steam Controller are off (`SDL_JOYSTICK_HIDAPI_STEAMDECK` / `_STEAM` = 0) until the port
-  leaves out the keys Steam types for the same presses; on Linux X11 comes before Wayland (`SDL_VIDEO_DRIVER`).
+  Deck's own controls and the old Steam Controller are off (`SDL_JOYSTICK_HIDAPI_STEAMDECK` / `_STEAM` = 0; the Deck's is on since "All controllers", which leaves out the keys Steam
+  types for the same presses); on Linux X11 comes before Wayland (`SDL_VIDEO_DRIVER`).
 - **Different by itself:** on Windows SDL3 makes the program DPI aware: with a display scale over 100 % the picture has
   the screen's real pixels (before, Windows enlarged a smaller one). The window at the start is made larger by the same
   scale (`zoomed`), so it looks as large as before.
@@ -2130,3 +2131,43 @@ The port's own page: full screen, frame rate, overall volume, reset. Spec: `out/
   launcher and by options; Gaming Mode (simulated); a file that can't be written; restart; Reset; 1, 2 and 4 parts; five languages.
   20 > 60 > 40 > 20 in one match: 97 % game speed, as without changes. Peak of the sound: 7480 at 100 (as before), 1870 at 50, 0
   at 0. **Not tested**: a shown window (Full screen, Alt+Enter), the sound by ear, real controllers, macOS, the Steam Deck.
+
+## All controllers (2026-12-26)
+
+Every kind of controller shows its own buttons, in every place that names one. Spec: `out/plans/recomp-settings-and-controllers.md`
+(part B, steps 6 to 8), approved pictures and measures: `out/mocks/0.6/settings-controllers/` 11 to 20c.
+
+- **`pads.rs`**: `Kind` (Xbox, Ps5, Switch, Deck) from the USB ids, then the name, then what SDL takes it for; everything
+  unknown is Xbox. A button has a place, a meaning and a label: the code goes on naming buttons as an Xbox controller does
+  (`Pad::Face("A")`, `Pill("LB")`), and `Kind::face` / `Kind::pill` say what this kind has printed there. On Nintendo's,
+  `window.rs` `label` gives `Button::A` for the printed A (right) and `Button::B` for the printed B (bottom): A means yes
+  everywhere. X and Y stay places (left: reload, printed Y; top: inventory, printed X).
+- **The kind in use** comes before the event that changed it (`Input::Kind`; `split::tell_kind`, a controller each player used last):
+  a button, a stick past its dead zone or a trigger past half way (`pads::uses`). Plugging one in changes nothing until then,
+  except before any input. `Scheme::Controller` holds the kind, so whatever takes the scheme is right by itself, and a change
+  between two kinds is a change of scheme with its notice (in a match at y 48, under your place; in a Team match at 90, under the partner's panel; not while the leaderboard is held).
+- **Drawings**: `actions.rs` (`pad_prompt`: the PS5's shapes, Create's rays, plus and minus are drawn; `sentence`: a text with a
+  button in it, "@"), `controls.rs` (`device`: one `Device` a kind), the shapes and the notice's icons in `controls_art.rs`,
+  made by `tools/make-controls-art.py` from the RE4 port's drawings.
+- **Split-screen**: each player's kind goes to their copy as the line `kind ps5` when it starts and at every change. The rows' icons
+  come through the lobby message's byte a person (`scheme_byte`: 1 keyboard, 2 to 5 the kinds; what an older version doesn't know shows no icon
+  there). The join hint has one button for each different one the free controllers have (only the PS5's differs). A lost
+  controller's message has its own button; another kind that takes the place changes that part at once, with the notice.
+- **One controller shown twice**: where Steam's copy and the real one are both there, only Steam's counts (`pads::twins`).
+- **Steam Deck, Desktop Mode** (`steam_kbm.rs`, from the RE4 port): SDL reads the Deck's own controls now, and Steam types keys and
+  clicks for the same presses. Those are left out while a Valve controller is open. A tap on the touchscreen, and the right
+  trackpad's pointer and press, arrive as `Input::Touched`: they do what the mouse does, but neither the buttons shown nor who
+  plays with the controller change. Because the controller stays in use, the trackpad doesn't aim: that is the spec's step 9.
+- **Chinese**: no new letters.
+- **Adding a kind**: `Kind`, its labels and ids in `pads.rs`, a line in the script's `PICTURES`, a `Device`, an icon in `notice.rs`, a byte.
+  The tests go through `Kind::ALL`: labels, every button on the picture, no line or name over another in any language.
+- **A controller that drops out**: SDL first sends its sticks and triggers back to rest, when it no longer counts as connected.
+  `window.rs` `known` still has it then, so those events stay with their player and don't count as using it.
+- **Small parts**: shapes have no smooth edges there, and a line under a pixel comes and goes. The Deck's icon has a thicker frame in the
+  rows (`notice::small_icon`).
+- **Tested** (Windows, hidden runs with SDL's virtual controllers): the four kinds, a PS4 pad and an unknown one in the menus, the match, the
+  inventory, the pause, How to Play and the settings page; joining, four players, a lost controller and another kind in its place;
+  Team in one window, halves and quarters; the Steam filter, taps and trackpad with simulated input; one Deck listed twice; pictures in English, French and
+  simplified Chinese. The unit tests also ran on Linux (WSL), before the last changes to `notice.rs` and `window.rs`.
+- **Not tested**: any real controller, Switch 2 Pro over USB, a real Steam Deck, macOS; the controls pictures in Spanish and traditional Chinese
+  in the game (their layout only by the unit tests).

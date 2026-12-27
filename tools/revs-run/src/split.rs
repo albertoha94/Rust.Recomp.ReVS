@@ -17,7 +17,8 @@
 //!   slots (BGRA, bottom-up rows). `seq` counts finished frames; the newest is
 //!   in slot `seq % 2`.
 //! - Input: player 1 sends each child its own controller's events as text
-//!   lines on the child's stdin ("b NAME 0|1", "a NAME VALUE", SDL names). A
+//!   lines on the child's stdin ("b NAME 0|1", "a NAME VALUE", SDL names;
+//!   "kind ps5" when it is another kind of controller: pads.rs). A
 //!   child quits when its stdin closes (player 1 quit or crashed).
 //! - Controllers: keyboard and mouse are always player 1's. A controller is
 //!   whoever's who joined with it on the Match screen (`Join`). With
@@ -440,11 +441,73 @@ pub fn forward(p: u32, e: &Input) {
     let line = match e {
         Input::Pad(b, down) => format!("b {} {}", b.string(), *down as u8),
         Input::Axis(a, v) => format!("a {} {v}", a.string()),
+        Input::Kind(k) => format!("kind {}", k.name()),
         Input::PadLost => "lost".to_string(),
         Input::PadBack => "back".to_string(),
         _ => return,
     };
     FORWARD.lock().unwrap().push((p, line));
+}
+
+/// The controller each player used last (`NOBODY`: none yet).
+static LAST_PAD: Mutex<[u32; MAX_PLAYERS as usize]> = Mutex::new([NOBODY; MAX_PLAYERS as usize]);
+
+/// Player `p` is using controller `which` now: another one than before is
+/// told first, with its kind (to player 1's own events `out`, or their copy).
+pub fn tell_kind(p: u32, which: u32, out: &mut Vec<Input>) {
+    let Some(last) = LAST_PAD.lock().unwrap().get_mut(p as usize - 1).map(|l| std::mem::replace(l, which)) else { return };
+    if last == which {
+        return;
+    }
+    let e = Input::Kind(crate::pads::kind_of(which));
+    if p == 1 {
+        out.push(e);
+    } else {
+        forward(p, &e);
+    }
+}
+
+/// Player 1's last controller: `None` before they used one.
+pub fn last_pad() -> Option<u32> {
+    Some(LAST_PAD.lock().unwrap()[0]).filter(|&w| w != NOBODY)
+}
+
+pub fn forget_last_pad() {
+    LAST_PAD.lock().unwrap()[0] = NOBODY;
+}
+
+/// The controller in player 1's place, on the Match screen and in a
+/// split-screen.
+pub fn first_pad() -> Option<u32> {
+    OWNERS.lock().unwrap().first().copied().filter(|&w| w != KEYBOARD && w != NOBODY)
+}
+
+/// The controller of player `p`, if they have one.
+fn pad_of(p: u32) -> Option<u32> {
+    let owners = OWNERS.lock().unwrap();
+    if !owners.is_empty() {
+        return owners.get(p as usize - 1).copied().filter(|&w| w != KEYBOARD && w != NOBODY);
+    }
+    let ids = ATTACHED.lock().unwrap();
+    (0..ids.len()).find(|&i| pad_owner(i, ids.len()) == p).map(|i| ids[i])
+}
+
+/// The kind of controller player `p` joined with.
+pub fn kind_of_player(p: u32) -> crate::pads::Kind {
+    pad_of(p).map_or(Default::default(), crate::pads::kind_of)
+}
+
+/// One kind for each different button these controllers confirm with, in
+/// order.
+fn confirm_kinds(kinds: impl Iterator<Item = crate::pads::Kind>) -> Vec<crate::pads::Kind> {
+    let mut out: Vec<crate::pads::Kind> = Vec::new();
+    for k in kinds {
+        if !out.iter().any(|o| o.face("A") == k.face("A")) {
+            out.push(k);
+        }
+    }
+    out.sort_by_key(|k| *k == crate::pads::Kind::Ps5);
+    out
 }
 
 /// Sends a line to every other player's copy, if there are any.
@@ -542,6 +605,11 @@ fn start(w: u32, h: u32) -> Parent {
         }
         match cmd.spawn() {
             Ok(mut proc) => {
+                // (Before anything of its own: pads.rs.)
+                if let Some(which) = pad_of(p) {
+                    LAST_PAD.lock().unwrap()[p as usize - 1] = which;
+                    FORWARD.lock().unwrap().insert(0, (p, format!("kind {}", crate::pads::kind_of(which).name())));
+                }
                 println!("split: player {p} started (pid {}, {pw} x {ph}, scale {scale}, log {})", proc.id(), log.display());
                 let stdin = proc.stdin.take();
                 children.push(ChildProc { player: p, proc, stdin, shm, gone: false });
@@ -802,6 +870,7 @@ pub fn set_child(player: u32, frame: &str) -> Result<(), String> {
                 (Some("a"), Some(n), Some(v)) => {
                     crate::window::Axis::from_string(n).zip(v.parse().ok()).map(|(a, v)| Input::Axis(a, v))
                 }
+                (Some("kind"), Some(k), None) => crate::pads::Kind::from_name(k).map(Input::Kind),
                 (Some("lost"), ..) => Some(Input::PadLost),
                 (Some("back"), ..) => Some(Input::PadBack),
                 (Some(key @ ("fps" | "volume")), Some(v), None) => {
@@ -940,6 +1009,17 @@ mod tests {
         // The keyboard joined as player 1: no controller takes that place.
         let mut o = vec![KEYBOARD, 11];
         assert_eq!(give(&mut o, 31, false), None);
+    }
+
+    /// The join hint: only the PS5's button is another one.
+    #[test]
+    fn what_the_free_controllers_join_with() {
+        use crate::pads::Kind::*;
+        let of = |k: &[crate::pads::Kind]| confirm_kinds(k.iter().copied());
+        assert_eq!(of(&[]), []);
+        assert_eq!(of(&[Switch, Deck, Xbox]), [Switch]);
+        assert_eq!(of(&[Ps5, Ps5]), [Ps5]);
+        assert_eq!(of(&[Ps5, Xbox, Deck]), [Xbox, Ps5]);
     }
 
     #[test]
@@ -1491,9 +1571,9 @@ pub fn screen(btns: &[crate::lyt::Btn], now: f64) -> Vec<crate::gfx::Ui> {
     }
     if path == Way::No && players() == 1 && setup_up {
         let owners = OWNERS.lock().unwrap();
-        let free = ATTACHED.lock().unwrap().iter().any(|w| !owners.contains(w));
-        if free && owners.len() < MAX_PLAYERS as usize && owners.first() != Some(&NOBODY) {
-            return crate::matchscr::join_hint(owners.len() as u32);
+        let free = confirm_kinds(ATTACHED.lock().unwrap().iter().filter(|w| !owners.contains(w)).map(|&w| crate::pads::kind_of(w)));
+        if !free.is_empty() && owners.len() < MAX_PLAYERS as usize && owners.first() != Some(&NOBODY) {
+            return crate::matchscr::join_hint(owners.len() as u32, &free);
         }
     }
     Vec::new()
