@@ -411,11 +411,11 @@ fn numbered(one: &[u16], n: u32) -> Vec<u16> {
 /// after the match's records may be gone).
 static BOT_NAMES: std::sync::Mutex<[Option<Vec<u16>>; 8]> = std::sync::Mutex::new([None, None, None, None, None, None, None, None]);
 
-/// Player `p`'s (4-7) name: the one its record has (the game's way of
+/// Player `p`'s name (P1-P4 too, in a match): the one its record has (the game's way of
 /// naming COMs, `ENTRY_AI`; the host's in a Local Match), else the last one
 /// seen, else COM p (Single Player's numbers).
 pub fn bot_name(h: &Host, c: &mut Cpu, p: u32) -> Vec<u16> {
-    if !(4..8).contains(&p) {
+    if p > 7 {
         return Vec::new();
     }
     let net = crate::guest_call(c, NET_INSTANCE, &[]);
@@ -903,6 +903,40 @@ static IN_KILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 pub fn kills(by: u32, of: u32) -> u32 {
     KILLS.lock().unwrap().get(by as usize).and_then(|k| k.get(of as usize)).copied().unwrap_or(0)
 }
+/// Players 0-3's event handlers, as the game clears them (`EVE_CLEAR`).
+static HANDLER_AT: [std::sync::atomic::AtomicU32; 4] = [const { std::sync::atomic::AtomicU32::new(0) }; 4];
+
+/// How many of the match's `n` players `by` has killed so far, as this window
+/// counts it: right only for who is played here (kills.rs).
+pub fn kills_by(h: &Host, by: u32, n: u32) -> u32 {
+    let at = match HANDLER_AT.get(by as usize) {
+        Some(a) => a.load(std::sync::atomic::Ordering::Relaxed),
+        None if layout() => handler(by),
+        None => 0,
+    };
+    (0..n).filter(|&of| of != by).map(|of| if of > 3 { kills(by, of) } else if at != 0 { h.rd32(at + KILLS_AT + 4 * of) } else { 0 }).sum()
+}
+
+/// How brightly the score row of player `p` (Team: of team `team`) lights its
+/// menace gauge now, 0-1: +0x34 it is full (it blinks: +0x38 counts the
+/// frames, on for the last 7 of each 15), +0x3c points came in or it just
+/// filled up (`SetCaution`: a light for 20 frames, +0x40 counts them, going
+/// out over the last 5).
+pub fn gauge_light(h: &Host, p: u32, team: Option<u8>) -> f32 {
+    let list = SCORE_LIST.load(std::sync::atomic::Ordering::Relaxed);
+    if list == 0 || team.is_none() && p > 3 {
+        return 0.0;
+    }
+    let row = list + ROW_SIZE * team.map_or(p, |t| 4 + t.min(1) as u32);
+    if h.rd8(row + 0x34) != 0 && h.rd32(row + 0x38) % 15 > 7 {
+        return 1.0;
+    }
+    if h.rd8(row + 0x3c) != 0 {
+        return 0.5 * (20.0 - h.rd32(row + 0x40).min(20) as f32).min(5.0) / 5.0;
+    }
+    0.0
+}
+
 /// The score list being drawn, and whether the port is drawing extra rows.
 static SCORE_LIST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static EXTRA_ROWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1491,9 +1525,13 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
             true
         }
         EVE_CLEAR => {
+            if let Some(a) = HANDLER_AT.get(c.r[1] as usize) {
+                a.store(c.r[0], std::sync::atomic::Ordering::Relaxed);
+            }
             if let Some(k) = KILLS.lock().unwrap().get_mut(c.r[1] as usize) {
                 *k = [0; 8];
             }
+            crate::kills::clear();
             // Player 3's is the last the game clears: then players 4-7's.
             if others() > 3 && c.r[1] == 3 {
                 // Clear zeroes m_aMenace / m_aScore 0-3 (unrolled): 4-7 too,

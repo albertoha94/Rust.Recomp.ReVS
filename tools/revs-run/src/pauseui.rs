@@ -513,7 +513,9 @@ pub fn ui() -> Vec<Ui> {
             ui.push(pic(Sheet::Marks, [x, 50.5, w, 27.5], [240.0 - w * 0.875, 69.0, w * 1.75, 48.0], [1.0; 4]));
         }
     }
-    ui.into_iter().map(|u| u.faded(s.alpha)).collect()
+    // (Under the controls picture only the dimmed match: that one is see-through.)
+    let page = 1.0 - crate::controls::solid();
+    ui.into_iter().enumerate().map(|(i, u)| u.faded(if i == 0 { s.alpha } else { s.alpha * page })).collect()
 }
 
 /// The pause button's picture in play (the game shows its own alone only).

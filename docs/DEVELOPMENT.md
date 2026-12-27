@@ -448,6 +448,8 @@ shotgun in hand the box opens on it; Enter selects it and only Discard is on (th
 handgun, shotgun, grenades, spray; selecting the spray shows "Use" (off at full health), the box goes to Combine and
 the bar shows 3 Combine, 4 Discard. Esc closes the inventory (the game's back). The controller look is not tested.
 
+(The keys and the controller's page changed 2026-12-26: "The leaderboard and the new key map" below.)
+
 Stage 6 (2026-11-25), controls picture (`controls.rs`): in a match F1 / View turns on and off a panel (first 400 x 256 at
 40,26) showing the scheme in use (notice.rs): "Keyboard and mouse" (a few keys of a keyboard, the used ones lit, and
 a mouse with both buttons and the wheel lit) or "Controller" (a controller outline, its buttons lit), then two
@@ -484,7 +486,7 @@ forced by a temporary switch, removed); the mouse click on the icon is not scrip
 | selection box, jumps between the game's buttons | D-pad | arrows, W A S D | - |
 | pointer (a triangle; over a button it takes the selection box there) | left or right stick | - (mouse) | - |
 | press the selected button (no button on screen: touch at the pointer) | A | Enter, Space | its centre / pointer |
-| help ("?", `BtnHelp`), while held | Select (View) | F1 | its centre |
+| help ("?", `BtnHelp`), while held | Select (View) | F2 | its centre |
 | slide-to-confirm bar (focused) | A | Enter, Space | swipe across the bar |
 | back (hidden back button, else a dialog's Cancel) | B | Esc, Backspace | BtnBack / BtnNo centre |
 | OK / Cancel (bottom centre) | Start | (Enter on it) | `BtnOK` centre, else 240,300 |
@@ -543,7 +545,7 @@ Menu pointer and selection box, header (UI stage 1, 2026-11-24; `input.rs`, `not
   cursor is hidden there (since 0.4 in gameplay too). The mouse moves it (SDL motion events with no button held arrive
   as `Input::Hover`), and so do both sticks. When it moves over a selectable button the selection box goes there;
   A / Enter always press the selected button, so there is one target.
-- Help: Select (View) or F1 holds a finger on `BtnHelp` while down. The View hold that toggled the overlay is gone.
+- Help: Select (View) or F2 holds a finger on `BtnHelp` while down. The View hold that toggled the overlay is gone.
 - Control scheme (`notice.rs`): keyboard / mouse or controller, whichever sent the last input (sticks past the
   dead zone, triggers past half way); scripted keys count as the keyboard. A switch shows "Control scheme
   changed." top left and the scheme's icon top right, each on a see-through dark plate (50 %) with a teal
@@ -584,7 +586,7 @@ Game font and actions bar (UI stage 2, 2026-11-24; `font.rs`, `actions.rs`, `tex
   from the font's table). The controls picture (2026-12-24) and the messages (2026-12-25) are translated too.
 - Actions bar (`actions.rs`): bottom left in menus (not in a match or the inventory), on the header's plate.
   Select (A / Enter) when something is selectable, Back (B / Esc) when there is a back button or Cancel, Quit
-  instead on the main menu, Help (View / F1) when there is a "?" button, OK (Menu; controller only) when there is
+  instead on the main menu, Help (View / F2) when there is a "?" button, OK (Menu; controller only) when there is
   `BtnOK`. Controller prompts are teal rings (letters, the View and Menu symbols), keyboard prompts teal
   keycaps; it switches with the control scheme.
 - Buttons under the bar move up just above it (`lyt.rs` `clear_bar`, before every layout draw: the picture,
@@ -1167,7 +1169,7 @@ The game designer's six small items before 0.4 (`out/plans/design-review-2026-12
   `BioVS_UserData` +0xb (`SetAutoHelp` 0x9d044 from `BioVS_Hdl_Help::OnAction`; byte 28 of `savevs7.dat`: 1 on a new
   save, 0 after the button), so the old box on it made Enter switch off every later help window. A Help window the game
   opens by itself (none of ours or the mouse's presses on "?" in the last 2 s) now has no box: A / Enter press its
-  back button (the actions bar says "Close"), any direction puts the box on the button. One opened with F1 / View or "?"
+  back button (the actions bar says "Close"), any direction puts the box on the button. One opened with F2 / View or "?"
   works as before.
 - **Focus pause** (until 2026-12-24; now pause8.rs `focus_lost` alone too, below): the window losing the focus during play (gameplay or the
   inventory) in Single Player taps the back button (the inventory closes) and then the pause button, every 0.3 s for at
@@ -1414,7 +1416,7 @@ B / Esc / Backspace on the main menu ask "Quit game?" instead of closing the gam
   does nothing there (prints "B on the main menu: nothing (a split-screen child)"). Right click still does nothing on the
   main menu.
 - **While it is up** `covers()` is true, so `paused()` takes the keys: Up / Down, Enter / Space / A, Esc / Backspace / B /
-  right click cancel. For this question F1 / View and Start do nothing, and the main menu's box and screen signature are
+  right click cancel. For this question F2 / View and Start do nothing, and the main menu's box and screen signature are
   kept, so Cancel puts the box back where it was. Once the knob slides nothing but the window's X stops it. A new B while it
   fades out opens it again from where the fade is.
 - **The window's X / Alt+F4 / Cmd+Q** (SDL quit) close at once as before, also with the question up and in a match.
@@ -1491,14 +1493,14 @@ Local Match; else nothing is touched).
   sheet (`Sheet::Marks`), LOSE at (150, 74, 47, 29) of the labels' (`Sheet::Labels`), in every language. Player Kills has your
   partner too, as in the game.
 - **Buttons** (`fix`): `PortPage` and OK where they are drawn. The game's arrows and "?" stay in the list without a size (their
-  middle is still right, for F1 / View); a click on their old places does nothing (`press`).
+  middle is still right, for F2 / View); a click on their old places does nothing (`press`).
 - **Turning a page** is always a press on the game's own arrow: Q / E and LB / RB on their touch points as before; a press on the
   page number is moved there (`touch_at`: left arrow back, the rest on); the wheel and left / right tap it (`turn`,
   `input::tap`). While a page fades the game has no buttons, so nothing is counted twice.
 
 ## How to Play (2026-12-24)
 
-Options > How to Play is the port's own page (`howto.rs`): 13 topics on the left, the chosen one's page on the right, 35 pages.
+Options > How to Play is the port's own page (`howto.rs`): 13 topics on the left, the chosen one's page on the right, 36 pages.
 Spec `out/plans/how-to-play.md` (layout A), texts `out/plans/how-to-play-texts.md`, mocks `out/mocks/how-to-play/`.
 
 - **The game's part:** the list (`BioVS_Hdl_SelHowTo`: OnInit 0xc68d0, OnFrame 0xc62d0, OnAction 0xc6d64) stays the screen that is open.
@@ -1527,6 +1529,38 @@ Spec `out/plans/how-to-play.md` (layout A), texts `out/plans/how-to-play-texts.m
 - **Checked** on Windows, hidden: every page in five languages with keyboard and controller texts, all inputs, one sound each, back to Options with the box
   in place, scheme change while open; split-screen (Options can't be reached while it runs: going back closes it first); F1 / View in
   five languages; setup on a folder without the sheet. Read in the code only: +30 s, +3 s, Destruction Bonus, coins, the door.
+
+## The leaderboard and the new key map (2026-12-26)
+
+`leaderboard.rs`, `kills.rs`; approved mocks `out/mocks/0.6/leaderboard-profile`, `out/mocks/0.6/settings-controllers` (13a).
+
+- **Keys**: F1 / View held: the leaderboard, in a match only. F2: help everywhere (in a match the controls picture); View stays Help in
+  menus; a controller opens the picture with "Controls" on the pause menu. Coin Shoot has no leaderboard: F1 / View do nothing there
+  and it keeps the game's own score.
+- The game's score rows (gfx.rs `SCOREBOARD`) are **not drawn** (main.rs `lyt::DRAW` returns early for that
+  root, `hides`), but they stay in the scene: the port knows play by them.
+- **Your place** (`place_ui`): the game's own rank picture on the row's plate, a mark for 2 s when it changes, your menace gauge
+  under it; Team: the shield and 1st / 2nd by the teams' totals. None before anybody has points. Ties share a place, the next
+  place is skipped (`ranked`, also the results').
+- **The leaderboard**: places, faces, names, scores, kills, gauges; Team: a column each side, made for up to 4 a side. The
+  quick inventory and it are never up together: the one held first stays, the other needs a new press.
+- Some of the sheets it draws with aren't in memory in a match: textures.rs `want_board` loads the port's copies of those that
+  aren't there (and paints players 5-8's labels and places on them, `add_art`).
+- **Kills**: the game counts a kill only in the window where the killer is played (checked: three guests' windows counted none of
+  the computer players' kills). `kills.rs` sends them round: `Frame::Kills` = 15; a guest to the host: its player, its number (u16),
+  which count it is of (u32), 7 bytes; the host to all: 0xff and all 8 (u16), 17 bytes; on a change and once a second. A lost
+  person's place goes on with the computer player's kills (the host's own count) on top; a person who comes back with a new
+  count goes on top of both. While a window doesn't know them all, the column isn't there.
+- **Controls picture**: the keyboard's list has 9 rows of 17 points. The controller's page is data (`Device`: the drawing, the face
+  letters, groups of signs with their lines and dots); the drawing's shapes are `controls_art.rs`, made by
+  `tools/make-controls-art.py` from the RE4 port's. Another controller = another `Device` and another line in the script's
+  `PICTURES`. A test checks that no line, sign or name touches another group's, in every language.
+- How to Play: 7.3's last line, the new page 7.4 (its picture is the leaderboard itself, small: `sample`), Basic Controls.
+
+| Test switch | |
+|---|---|
+| `REVS_BOARDLOG=1` | every second: scores, menace, kills, which sheets are there; each change of place; the results' own kills page beside `kills::table` |
+| `REVS_BOARD_SCORES=F:S1,S2,..[;F:..]`, `REVS_BOARD_MENACE=` the same | from frame F the players' scores / gauges are these (this window's memory only) |
 
 ## Quick inventory (2026-12-23)
 
@@ -1729,7 +1763,7 @@ Matches with 4 players behave as before.
   the bumpers' touch points (`MENU`), where the page arrows are, as LB / RB do. The bar ends with "Q / E Page" /
   "LB RB Page" there (en Page, fr Page, es Página, zh 换页 / 換頁). On a selector Q / E change it ("Change").
   The results' bar is Select and Page only: with Help and OK as well it reached OK (x 160) in Spanish and Chinese,
-  and lyt.rs would have pushed OK into the page counter; F1 / View and Start still work there.
+  and lyt.rs would have pushed OK into the page counter; F2 / View and Start still work there.
 - **Results with 2-3 players**: were the game's rows moved to the frame's middle; since 2026-12-24 see "Results" above.
 - **Coin Shoot's player 2** (flow.rs `CLOSE_CONNECTION`, 2026-12-20): Match screen, Esc, then Coin Shoot started
   with a player 2. Opening the Match screen opens a Training session (`ConnectTraining`); Esc there is the port's
@@ -1751,10 +1785,10 @@ Matches with 4 players behave as before.
   onto the "1 / 3" (y 262-284). OK is centred at 252 like the Match screen's; the number is hidden and drawn by
   `stage_number` (76 x 15, y 65.5) between the stage's name and the records, which make room: the name and its plate up
   10 (plate 37-65, under the title bar), the records up 3 (81-250). The game's own 22-high counter does not fit
-  there. Its bar is the mock's: no Help (F1 / View still open it).
+  there. Its bar is the mock's: no Help (F2 / View still open it).
   `stage_page()` is noted after the `ImgChara` check: character select has the same page parts, and counting it as
   stage select took Help off its bar.
-- **Match screen help** (`help_ui`): the port's page on F1 / View; the game's own "?" is left out there.
+- **Match screen help** (`help_ui`): the port's page on F2 / View; the game's own "?" is left out there.
 - **Stage select's page number** (`stage_number`): the game has it on OK; hidden and drawn above it. It has the menus' grey strip behind it, as
   on character select (`selector::counter`, `out/plans/page-counter.md`, version C); the round arrows stay.
 - **COM names**: the game names its COMs `Get_Game(0x156 + i)` in `BioVS_Protocol::EntryAI`, and has no text past

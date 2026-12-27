@@ -9,7 +9,7 @@
 //!   on the HUD; aim, fire, interact, reload and the D-pad / Shift+WASD
 //!   gestures (turn, dodge, dash) are the game's own input bits
 //!   (`gameplay_actions`, player.rs), and the left mouse button fires; Q / X
-//!   quick-heal; F1 / View show the controls picture (controls.rs); RB / Space
+//!   quick-heal; F1 / View held show the leaderboard, F2 the controls picture; RB / Space
 //!   held: the quick inventory (`quick_inventory`, quick.rs);
 //! - inventory (in a match, the inventory layout `Sub_lytAC` on screen):
 //!   D-pad / arrows / W A S D move a focus rectangle over its buttons, A /
@@ -56,7 +56,7 @@ use std::sync::Mutex;
 const STICK: usize = 2;
 /// Fingers of the buttons: FIRST + index in the layout's table.
 pub(crate) const FIRST: usize = 3;
-/// Finger of the help button (Select / F1), after the menu table's.
+/// Finger of the help button (Select / F2), after the menu table's.
 const HELP: usize = FIRST + 2 + 6;
 
 /// Virtual stick: centre and radius (touchHLE `--stick-to-touch=23,197,100,100`).
@@ -192,8 +192,9 @@ struct State {
     reload_held: bool,
     /// The match has a pause button (the "?" icon's place and key labels).
     pause_shown: bool,
-    /// F1 / View down last pass in gameplay (the controls picture).
+    /// F2 down last pass in gameplay (the controls picture).
     controls_held: bool,
+    board_held: bool,
     /// Menu / Esc down last pass, split-screen: the pause for everyone.
     pause_held: bool,
     /// The pause for everyone was up last pass; fire held since then shoots
@@ -468,6 +469,31 @@ fn held_over(s: &mut State) {
     s.fire_stale = fire_down(s);
 }
 
+/// F1 / View held: the leaderboard (leaderboard.rs). It takes no other input,
+/// but the quick inventory and it aren't up together: the one held first
+/// stays, the other needs a fresh press after it. The controls picture goes
+/// for it; Esc or B closes that one (and does nothing else).
+fn leaderboard_key(h: &Host, s: &mut State, now: f64, focused: bool) {
+    let key = |s: &State, k: K| s.keys.contains(&k) && !s.stale_keys.contains(&k);
+    let button = |s: &State, b: Button| s.pad.contains(&b) && !s.stale_pad.contains(&b);
+    if crate::controls::shown() && (key(s, K::Escape) || button(s, Button::B)) {
+        crate::controls::hide();
+        s.stale_keys.extend(s.keys.iter().filter(|&&k| k == K::Escape));
+        s.stale_pad.extend(s.pad.iter().filter(|&&b| b == Button::B));
+    }
+    let here = crate::leaderboard::here(h);
+    let down = here && (key(s, K::F1) || button(s, Button::Back));
+    if down && !std::mem::replace(&mut s.board_held, down) {
+        crate::controls::hide();
+    }
+    s.board_held = down;
+    crate::leaderboard::key(down, here && focused && !crate::quick::is_open() && !crate::controls::shown(), now);
+    if crate::leaderboard::is_open() {
+        s.stale_keys.extend(s.keys.iter().filter(|&&k| k == K::Space));
+        s.stale_pad.extend(s.pad.iter().filter(|&&b| b == Button::RightShoulder));
+    }
+}
+
 /// The quick inventory (quick.rs): RB or Space held shows it, the right stick
 /// (the mouse, the wheel) moves its box, letting go (or a left click) uses the
 /// item under it; B, Esc or a right click closes it. True while it has the
@@ -547,7 +573,7 @@ fn hush(s: &mut State) {
     (s.aim_held, s.lt_held) = (s.right_mouse, s.lt > 0.5);
     s.fire_stale = fire_down(s);
     s.fire_held = false;
-    s.controls_held = s.pad.contains(&Button::Back) || s.keys.contains(&K::F1);
+    s.controls_held = s.keys.contains(&K::F2);
     crate::aim::clear();
     crate::player::hold(0);
 }
@@ -763,7 +789,7 @@ fn pause_everyone() {
 /// hints. The screen's change made every key and button held then stale.
 ///
 /// "Quit game?" on the main menu (pauseui.rs `ask_quit`) too: there the main
-/// menu's box stays where it was (it is back on it after Cancel), and F1 /
+/// menu's box stays where it was (it is back on it after Cancel), and F2 /
 /// View and Start do nothing.
 fn paused(s: &mut State, now: f64, dt: f32) -> Vec<crate::actions::Act> {
     use crate::pauseui;
@@ -782,7 +808,7 @@ fn paused(s: &mut State, now: f64, dt: f32) -> Vec<crate::actions::Act> {
     let fresh = |s: &State, p: &[Button], k: &[K]| {
         p.iter().any(|b| s.pad.contains(b) && !s.stale_pad.contains(b)) || k.iter().any(|k| s.keys.contains(k) && !s.stale_keys.contains(k))
     };
-    let picture = fresh(s, &[Button::Back], &[K::F1]) && !quit;
+    let picture = fresh(s, &[], &[K::F2]) && !quit;
     let a = fresh(s, &[Button::A], &[K::Return, K::KpEnter, K::Space]);
     let backs: &[Button] = if quit { &[Button::B] } else { &[Button::B, Button::Start] };
     let b = fresh(s, backs, &[K::Escape, K::Backspace]) || s.right_mouse && !s.right_stale;
@@ -1541,6 +1567,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         crate::quick::drop_all();
         s.tapped_keys.clear();
         s.tapped_pad.clear();
+        crate::leaderboard::drop_all();
     }
     let mut badges = Vec::new();
     let mut focus_rect = None;
@@ -1549,6 +1576,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let mut acts = Vec::new();
     if screen == Screen::Gameplay {
         s.match_bar = MatchBar::default();
+        leaderboard_key(h, s, now, focused);
         let quick = quick_inventory(s, now, focused);
         let (dx, dy) = direction(s, [K::W, K::A, K::S, K::D], crate::player::aiming());
         if dx == 0.0 && dy == 0.0 {
@@ -1572,8 +1600,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             }
             hold(h, c, FIRST + i, down, bd.at);
         }
-        // No badges on the HUD's touch buttons: the controls picture (F1 /
-        // View) and the prompts under the help and pause icons show the
+        // No badges on the HUD's touch buttons: the controls picture (F2)
+        // and the prompts under the leaderboard and pause icons show the
         // buttons instead.
         if !quick {
             gameplay_actions(h, s);
@@ -1583,8 +1611,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 crate::player::trigger(bits);
             }
         }
-        // F1 / View: the controls picture on / off (controls.rs).
-        if pressed(&mut s.controls_held, s.pad.contains(&Button::Back) || s.keys.contains(&K::F1)) {
+        // F2: the controls picture on / off (controls.rs).
+        if pressed(&mut s.controls_held, s.keys.contains(&K::F2)) {
             crate::controls::toggle();
         }
         s.played = true;
@@ -1905,8 +1933,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             badges.push(badge_left(b, "B"));
         }
 
-        // Select (View) / F1: the help button, while held.
-        let help = s.pad.contains(&Button::Back) || s.keys.contains(&K::F1);
+        // Select (View) / F2: the help button, while held.
+        let help = s.pad.contains(&Button::Back) || s.keys.contains(&K::F2);
         let help_at = btns.iter().find(|b| b.name == "BtnHelp" && b.enabled).map(|b| b.centre());
         // (On the Match screen the port's page, not the game's.)
         let port_help = help && !s.help_held && crate::matchscr::help_key(now);
@@ -1942,7 +1970,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 acts.push(if b.name.starts_with("BtnCncl") { Act::Cancel } else { Act::Back });
             }
             // (Stage select: no Help in the bar, as in the approved mock;
-            // F1 / View still open Coin Shoot's.)
+            // F2 / View still open Coin Shoot's.)
             if (help_at.is_some() || crate::matchscr::has_help()) && !crate::matchscr::stage_page() {
                 acts.push(Act::Help);
             }
@@ -1955,7 +1983,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 acts.insert(1, Act::Colour);
             } else if results {
                 // The results: Select and Page only (with Help and OK too
-                // the bar reached OK; F1 / View and Start still work).
+                // the bar reached OK; F2 / View and Start still work).
                 acts.retain(|a| matches!(a, Act::Select | Act::Close));
                 acts.push(Act::Page);
             } else if page_screen {
@@ -2038,23 +2066,27 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     port_ui.extend(notice::frame(now, pads));
     let notice = notice_at..port_ui.len();
     let scheme = notice::scheme(pads);
-    // Gameplay's "?" icon; made for the inventory too, ready for the picture
-    // it is gone from (gfx.rs `Overlay`).
+    // Your place and gameplay's icons; made for the inventory too, ready for
+    // the picture it is gone from (gfx.rs `Overlay`).
     if play {
         s.pause_shown = btns.iter().any(|b| b.name == "BtnPause" && b.enabled);
     }
     let icon_at = port_ui.len();
     let split = crate::pause8::me().is_some() && !crate::pause8::alone();
-    if play || screen == Screen::Inventory || covers && !crate::pause8::leaving() {
+    let icons = play || screen == Screen::Inventory || covers && !crate::pause8::leaving();
+    let (place, board) = if icons || screen == Screen::Over { crate::leaderboard::ui(h, c, now, play) } else { Default::default() };
+    port_ui.extend(place);
+    if icons {
         if split {
             port_ui.push(crate::pauseui::disc());
         }
-        port_ui.extend(crate::controls::help_icon(scheme, s.pause_shown || split));
+        port_ui.extend(crate::controls::icons(scheme, s.pause_shown || split, crate::leaderboard::here(h)));
         // The quick inventory, or its key: with those.
         let part = crate::split::child_size().map(|(w, h)| crate::window::fit(w, h).3);
         let height = part.or_else(|| h.gfx.as_ref().map(|g| g.window.picture().3)).unwrap_or(320.0);
         port_ui.extend(crate::quick::ui(now, scheme, height / 320.0));
     }
+    port_ui.extend(board);
     let play_parts = icon_at..port_ui.len();
     port_ui.extend(crate::pauseui::ui());
     port_ui.extend(crate::controls::frame(now, scheme));
@@ -2080,8 +2112,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         clear.push(crate::actions::Act::Colour);
     }
     lyt::keep_clear(crate::actions::rect(scheme, &clear));
-    // Interact: E / A next to the game's event icon under the message window (not over the controls picture).
-    if let Some(r) = lyt::event_icon().filter(|_| play && !crate::controls::visible()) {
+    // Interact: E / A next to the game's event icon under the message window (not over the controls picture or the leaderboard).
+    if let Some(r) = lyt::event_icon().filter(|_| play && !crate::controls::visible() && !crate::leaderboard::is_open()) {
         let c = (r[0] + r[2] + lyt::ICON_KEY_GAP + lyt::ICON_KEY / 2.0, r[1] + r[3] / 2.0);
         let at = port_ui.len();
         port_ui.extend(crate::actions::prompt(scheme, "E", "A", c, lyt::ICON_KEY));

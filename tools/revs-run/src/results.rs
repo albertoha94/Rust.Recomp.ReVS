@@ -12,7 +12,7 @@
 //!   sound, its fade): Q / E and LB / RB have a finger there, a press on the
 //!   page number goes to it (`touch_at`), the wheel and left / right tap it.
 //! - The button list has the page number (`PAGE`) and OK as drawn. The game's
-//!   arrows and "?" stay in it without a size: F1 / View press the "?" there.
+//!   arrows and "?" stay in it without a size: F2 / View press the "?" there.
 //! - Page 1: the rank, "P1", name and score of each player (the scores of
 //!   players 5-8 from the moved array, revs-analyze eight.rs SCORE); Team: a
 //!   column per team, A on the left, the higher score first, the game's WIN /
@@ -20,6 +20,7 @@
 
 use crate::gfx::{label_width, Ui};
 use crate::gles::gl21compat_raw as gl21;
+use crate::leaderboard::ranked;
 use crate::lyt::{self, Btn, Kind};
 use crate::matchscr::{self, Look, COLUMNS, ROW_W, TEAM_H, TEAM_STEP, TEAM_TOP};
 use crate::rows8::{COMMON, INFO, INFO_SIZE, MY_IDX};
@@ -145,6 +146,23 @@ fn record(h: &Host, p: u32) -> Option<u32> {
     (0..4).map(|i| COMMON + INFO + INFO_SIZE * i).find(|&a| h.rd8(a + 0x14) as u32 == p)
 }
 
+/// Player `p` in the middle of a match (leaderboard.rs): the results' records
+/// aren't there yet, so names come from the match's own.
+pub(crate) fn look_in_match(h: &Host, c: &mut Cpu, p: u32, me: u32, team: Option<u8>) -> Look {
+    let name = crate::eight::bot_name(h, c, p);
+    let (ch, colour) = if p < 4 {
+        let ch = crate::eight::player_chars(me)[p as usize].and_then(crate::recolor::of_game);
+        (ch, ch.map(|ch| crate::recolor::colour_of(p as usize, ch)))
+    } else {
+        let like = crate::eight::drawn_like(p, me).unwrap_or(1 + (p - 4) % 3);
+        let theirs = || crate::eight::player_chars(me).get(like as usize).copied().flatten().and_then(crate::recolor::of_game);
+        let ch = crate::eight::bot_char(p).map(|ch| ch as usize).or_else(theirs);
+        (ch, ch.map(|ch| crate::twins::colour_of(p, ch, like)))
+    };
+    let own = p == me;
+    Look::on_results(String::from_utf16_lossy(&name), ch.filter(|&ch| ch < 3), own, !own && matchscr::is_com(p), colour.map(crate::recolor::swatch), team)
+}
+
 /// Player `p` as a row shows them.
 fn look(h: &Host, c: &mut Cpu, p: u32, team: Option<u8>) -> Look {
     let me = me(h);
@@ -162,15 +180,6 @@ fn look(h: &Host, c: &mut Cpu, p: u32, team: Option<u8>) -> Look {
     };
     let own = p == me;
     Look::on_results(String::from_utf16_lossy(&name), ch.filter(|&ch| ch < 3), own, !own && matchscr::is_com(p), colour.map(crate::recolor::swatch), team)
-}
-
-/// The players by score (a tie: by number), each with their place: the same
-/// one for the same score, the next ones skipped.
-fn ranked(scores: &[i32]) -> Vec<(u32, u32)> {
-    let mut order: Vec<u32> = (0..scores.len() as u32).collect();
-    order.sort_by_key(|&p| (-(scores[p as usize] as i64), p));
-    let rank = |p: u32| 1 + scores.iter().filter(|&&s| s > scores[p as usize]).count() as u32;
-    order.into_iter().map(|p| (p, rank(p))).collect()
 }
 
 /// A team match's rows for `players` in the order given: A's on the left.
@@ -240,7 +249,15 @@ fn kills(h: &Host, c: &mut Cpu) -> Vec<Ui> {
     crate::rows8::note_screen(h, 3);
     let me = me(h);
     let others: Vec<u32> = (0..crate::eight::players()).filter(|&p| p != me).collect();
-    let text = |p: u32| format!("x {}", if p < 4 { h.rd32(COMMON + SCORE_RESULT + KILLS_AT + 4 * p) } else { crate::eight::kills(me, p) });
+    let count = |p: u32| if p < 4 { h.rd32(COMMON + SCORE_RESULT + KILLS_AT + 4 * p) } else { crate::eight::kills(me, p) };
+    if crate::leaderboard::logging() {
+        static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+        let sum = others.iter().map(|&p| count(p)).sum();
+        if LAST.swap(sum, std::sync::atomic::Ordering::Relaxed) != sum {
+            println!("board: the results' own kills page: {me} has {sum}; everyone's {:?}", crate::kills::table(crate::pause8::now()));
+        }
+    }
+    let text = |p: u32| format!("x {}", count(p));
     let mut ui = Vec::new();
     if let Some(teams) = matchscr::teams(h) {
         ui.extend(matchscr::headings_at(TEAM_TOP - UP - 26.0, None));
