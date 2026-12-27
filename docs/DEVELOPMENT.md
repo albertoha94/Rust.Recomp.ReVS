@@ -1988,6 +1988,16 @@ Rust panic and, on Windows, a fault nobody handled print the same events. All of
 - A lost controller (`split::lost_pads`) and the window's focus are noticed in player 1's part.
 - Test: `pause: the match stands / goes on` in every part's log.
 
+### A computer partner's score (2026-12-27)
+
+In a Team match with a computer player as your partner, its score could jump to yours, up or down, for good and in every
+window (4600 -> 240). The original game does it: the partner's hits, kills and death also count for your combo
+(`Get_PartnerEveHandler` 0x15071c), and when that pays, `_AddScore` 0x12aa7c adds to your score but `BioVS_PrtScore::Send`
+0x7c804 sends your total as that of the player acting, the partner. A person as partner isn't affected (`IsConnected`).
+Fixed in `eight.rs` (`ADD_SCORE`): your points are sent as yours. Checked in a split-screen match: without it the table
+had 19200 of 31800 points earned (and the wrong team won), with it 14200 of 14200.
+Test: `REVS_EIGHT_SCORES=1` prints every `_AddScore`; their sum per player must be the table.
+
 ### Limits and open items
 
 - Players 5-8 left out by the game's code, read and not changed: `_RecoverPlayer` 0x187024 heals players 1-4 only, `GetDropItemID` looks at 3

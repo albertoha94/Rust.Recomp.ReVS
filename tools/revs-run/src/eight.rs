@@ -1834,6 +1834,22 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
             if layout() && (4..8).contains(&p) && crate::msg8::reading_guest_damage(c.r[13]) {
                 return true;
             }
+            // The game's own fault, with a computer player as your partner: its
+            // hits, kills and death count for (or end) your combo too
+            // (`Get_PartnerEveHandler`), and the combo's points go to you, but
+            // `BioVS_PrtScore::Send` sends your whole score as that of the
+            // player acting, the partner: its own score was lost, in every
+            // window. Your points are sent as yours.
+            let net = crate::guest_call(c, NET_INSTANCE, &[]);
+            if net != 0 {
+                let (acting, own) = (h.rd32(net + ACTING_PEER), h.rd32(net + ACTING_PEER_ELSE));
+                if p == own && acting != own && acting != u32::MAX {
+                    h.wr32(net + ACTING_PEER, u32::MAX);
+                    crate::guest_call(c, ADD_SCORE, &[c.r[0], c.r[1]]);
+                    h.wr32(net + ACTING_PEER, acting);
+                    return true;
+                }
+            }
             false
         }
         KILL_PLAYER => {
