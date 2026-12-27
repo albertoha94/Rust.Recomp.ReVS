@@ -240,11 +240,26 @@ fn presses(id: usize) -> bool {
 fn claimed(h: &Host, id: usize, phase: u32, at: (f32, f32)) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     let Some(flag) = CLAIMED.get(id) else { return false };
+    // (The Recomp settings page, over Options or over the pause's menu: before
+    // that menu, which is hidden under it.)
+    let down = phase == 0 && !is_down(h, id);
+    if crate::settingspage::up() && (down || flag.load(Relaxed)) {
+        if id == MOUSE {
+            crate::settingspage::mouse(phase, at);
+        }
+        flag.store(phase != 3, Relaxed);
+        return true;
+    }
     // (The pause for everyone: the mouse is its own. After "End match" the
     // results' OK is pressed behind it: autonav.rs.)
     if crate::pauseui::covers() && !crate::pause8::leaving() && (phase == 0 && !is_down(h, id) || flag.load(Relaxed)) {
         crate::pauseui::mouse(phase, at);
         flag.store(phase != 3, Relaxed);
+        return true;
+    }
+    // (Options' entry for the page.)
+    if down && id == MOUSE && !crate::pauseui::covers() && crate::settingspage::press(at) {
+        flag.store(true, Relaxed);
         return true;
     }
     // (How to Play is the port's; only its hidden back button is the game's.)

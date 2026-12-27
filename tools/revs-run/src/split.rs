@@ -278,7 +278,7 @@ static PARENT: Mutex<Option<Parent>> = Mutex::new(None);
 struct Setup {
     build: PathBuf,
     home: PathBuf,
-    /// Options passed on as they are (--fps, --upscale, ...).
+    /// Options passed on as they are (--upscale, --mute, ...).
     pass: Vec<String>,
 }
 static SETUP: OnceLock<Setup> = OnceLock::new();
@@ -447,6 +447,17 @@ pub fn forward(p: u32, e: &Input) {
     FORWARD.lock().unwrap().push((p, line));
 }
 
+/// Sends a line to every other player's copy, if there are any.
+pub fn tell_all(line: &str) {
+    if child().is_none() {
+        FORWARD.lock().unwrap().extend((2..=players()).map(|p| (p, line.to_string())));
+    }
+}
+
+/// A child: player 1's settings (settings.rs `apply`), put to use between two
+/// steps (`pump`).
+static TOLD: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
 /// Split-screens started in this run: each one's shared memory has its own
 /// names (the last one's may still be open while its children close).
 static GEN: AtomicU32 = AtomicU32::new(0);
@@ -513,6 +524,9 @@ fn start(w: u32, h: u32) -> Parent {
             .arg("--sfx-only")
             .arg("--gk-auto=join")
             .args(&setup.pass)
+            // (Player 1's settings as they are now; later changes: `tell_all`.)
+            .arg(format!("--fps={}", crate::settings::value(crate::settings::Key::FrameRate)))
+            .arg(format!("--volume={}", crate::settings::value(crate::settings::Key::Volume)))
             // The number as it is now: it can change between sessions.
             .arg(format!("--players={}", crate::eight::chosen().max(n)))
             // Every part in player 1's language (their saves keep their own).
@@ -542,6 +556,9 @@ fn start(w: u32, h: u32) -> Parent {
 /// open, sends them their input and notices those that quit.
 pub fn pump(h: &mut crate::Host) {
     FRAME.store(h.gfx.as_ref().map_or(0, |g| g.frames), Ordering::Relaxed);
+    for (key, value) in std::mem::take(&mut *TOLD.lock().unwrap()) {
+        crate::settings::told(&key, &value);
+    }
     reap();
     if players() <= 1 || child().is_some() {
         return;
@@ -787,6 +804,10 @@ pub fn set_child(player: u32, frame: &str) -> Result<(), String> {
                 }
                 (Some("lost"), ..) => Some(Input::PadLost),
                 (Some("back"), ..) => Some(Input::PadBack),
+                (Some(key @ ("fps" | "volume")), Some(v), None) => {
+                    TOLD.lock().unwrap().push((key.into(), v.into()));
+                    None
+                }
                 _ => None,
             };
             if let Some(e) = e {

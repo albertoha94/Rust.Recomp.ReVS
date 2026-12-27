@@ -158,8 +158,14 @@ fn steam_language() -> Option<String> {
         .find_map(|f| steam_language_in(&String::from_utf8_lossy(&std::fs::read(home.join(f)).ok()?)))
 }
 
+/// The game runs in Steam's Gaming Mode, which always fills the screen.
+/// REVS_GAMING_MODE=1 says so (tests).
+pub fn gaming_mode() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("REVS_GAMING_MODE").is_ok_and(|v| v == "1") || cfg!(target_os = "linux") && game_mode(|n| std::env::var(n).ok()))
+}
+
 /// Steam's full-screen session: its desktop is gamescope, or Steam says so.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn game_mode(var: impl Fn(&str) -> Option<String>) -> bool {
     var("XDG_CURRENT_DESKTOP").is_some_and(|d| d.eq_ignore_ascii_case("gamescope")) || var("SteamGamepadUI").is_some_and(|v| v == "1")
 }

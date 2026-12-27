@@ -83,7 +83,8 @@ const SLOTS: u32 = 4096;
 type Mtx = [f32; 16];
 
 struct State {
-    /// 0 off, 1 delay, 2 predict.
+    /// 1 delay, 2 predict; 0: at 20 frames a second, only what each step draws
+    /// is noted (so 40 and 60 can be switched on in the middle of a match).
     mode: u8,
     /// The view matrix of the step before the current one, and of the current one.
     prev: Option<Mtx>,
@@ -148,13 +149,13 @@ pub fn unseen() -> f32 {
     STATE.lock().unwrap().as_ref().map_or(0.0, |s| s.turn_left)
 }
 
-/// Turns blending on (crate::interp_mode). Returns the addresses rc_trace
-/// must hook (none if off).
+/// Gets blending ready (crate::interp_mode, looked at before every step).
+/// Returns the addresses rc_trace must hook (none if REVS_INTERP=0).
 pub fn setup(h: &mut Host) -> Vec<u32> {
-    let mode = crate::interp_mode();
-    if mode == 0 {
+    if crate::interp_forced() == Some(0) {
         return Vec::new();
     }
+    let mode = crate::interp_mode();
     let scratch = crate::os::alloc_zeroed(h, 64 * (SLOTS + 1));
     *STATE.lock().unwrap() = Some(State {
         mode: mode.min(2),
@@ -179,7 +180,7 @@ pub fn setup(h: &mut Host) -> Vec<u32> {
         anims: 0,
         caller: 0,
     });
-    h.ui.log.push(format!("interp: blending on ({})", if mode == 1 { "delay" } else { "predict" }));
+    h.ui.log.push(format!("interp: blending {} at the start", ["off", "on (delay)", "on (predict)"][mode.min(2) as usize]));
     vec![SET_G3D, SET_CAMERA, DRAW_FIGURE, SET_FRAME, SET_FRAME_ALL, MODEL_DIRECT_DRAW, MODEL_DRAW]
 }
 
@@ -208,8 +209,8 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) {
                 return;
             }
             let (Some(prev), Some(cur)) = (s.prev, s.cur) else { return };
-            if m != cur {
-                return; // not the camera this module follows
+            if m != cur || s.mode == 0 {
+                return; // (not the camera this module follows)
             }
             write(h, s.scratch, &blend_turned(&prev, &cur, s.alpha, camera_turn(&prev, &cur, s.turn)));
             c.r[2] = s.scratch;
@@ -219,6 +220,9 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) {
             let (fig, m) = (c.r[1], read(h, c.r[2]));
             if s.step_frame {
                 s.figs_cur.entry(fig).or_default().push(m);
+            }
+            if s.mode == 0 {
+                return;
             }
             // The same figure can be drawn several times (enemies share one),
             // and draws come and go with culling: pair with the nearest draw
@@ -278,7 +282,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) {
             if s.step_frame {
                 s.anim_cur.insert(key, f);
             }
-            if let Some(&p) = s.anim_prev.get(&key) {
+            if let Some(&p) = s.anim_prev.get(&key).filter(|_| s.mode != 0) {
                 if f > p && f - p <= MAX_FRAME_STEP {
                     c.r[1] = (p + (f - p) * s.alpha).to_bits();
                     s.anims += 1;
@@ -294,6 +298,8 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) {
 pub fn begin_step() {
     let mut g = STATE.lock().unwrap();
     let Some(s) = g.as_mut() else { return };
+    // The frame rate can have changed (Recomp settings).
+    s.mode = crate::interp_mode().min(2);
     s.prev = s.cur;
     s.turn_left = if s.turn.take().is_some() { 1.0 - s.turn_shown.unwrap_or(1.0) } else { 0.0 };
     s.turn_shown = None;

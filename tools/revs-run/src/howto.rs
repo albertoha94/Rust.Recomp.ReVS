@@ -570,8 +570,8 @@ fn cell(ui: &mut Vec<Ui>, (col, row): (usize, usize), [x, y, w, h]: R, at: R, cu
     part(l, w - r, 1.0);
 }
 
-/// The pause menu's window is 158 high, from y 66 on.
-const PAUSE_K: f32 = PICTURE[3] / 158.0;
+/// The pause menu's window starts at y 66.
+const PAUSE_K: f32 = PICTURE[3] / crate::pauseui::HEIGHT;
 
 fn picture(p: Pic) -> Vec<Ui> {
     let mut ui = Vec::new();

@@ -105,9 +105,7 @@ pub fn ui(s: &Selector) -> Vec<Ui> {
         strip(&mut ui, [x + ARROW - UNDER, y, w - 2.0 * (ARROW - UNDER), h], solid);
         let lit = lit(s.id);
         for (i, live) in [s.left, s.right].into_iter().enumerate() {
-            let r = [x + i as f32 * (w - ARROW), y, ARROW, h];
-            let pressed = live && lit == Some([-1, 1][i]);
-            ui.push(button(if pressed { PRESSED[i] } else { ARROWS[i] }, r, if live { [1.0; 4] } else { END_TINT }));
+            ui.push(arrow(i, [x + i as f32 * (w - ARROW), y, ARROW, h], live, lit == Some([-1, 1][i])));
         }
     } else {
         strip(&mut ui, [x + INSET, y, w - 2.0 * INSET, h], solid);
@@ -130,6 +128,11 @@ pub fn ui(s: &Selector) -> Vec<Ui> {
     ui
 }
 
+/// An arrow button (0 left, 1 right) in `r`; `live`: it leads somewhere.
+pub(crate) fn arrow(i: usize, r: R, live: bool, pressed: bool) -> Ui {
+    button(if live && pressed { PRESSED[i] } else { ARROWS[i] }, r, if live { [1.0; 4] } else { END_TINT })
+}
+
 /// The sheet's picture `src` so that its solid part fills `r`.
 fn button(src: R, r: R, colour: [f32; 4]) -> Ui {
     let (kx, ky) = (r[2] / (src[2] - 2.0 * EDGE), r[3] / (src[3] - 2.0 * EDGE));
@@ -138,7 +141,7 @@ fn button(src: R, r: R, colour: [f32; 4]) -> Ui {
 
 /// The grey strip in `r`. Near its own length it is one picture; else its
 /// ends keep their shape.
-fn strip(ui: &mut Vec<Ui>, r: R, solid: f32) {
+pub(crate) fn strip(ui: &mut Vec<Ui>, r: R, solid: f32) {
     let [x, y, w, h] = r;
     let [sx, sy, sw, sh] = STRIP;
     let k = h / sh;
@@ -165,7 +168,7 @@ pub fn counter(at: R, text: &str, size: f32) -> Vec<Ui> {
 }
 
 /// The size, `size` at most, at which `text` is no wider than `w`.
-fn fitting(text: &str, mut size: f32, w: f32) -> f32 {
+pub(crate) fn fitting(text: &str, mut size: f32, w: f32) -> f32 {
     while label_width(text, size) > w && size > 8.0 {
         size -= 0.5;
     }
@@ -226,6 +229,10 @@ pub fn lit(id: &str) -> Option<i32> {
     LIT.lock().unwrap().as_ref().filter(|l| l.id == id && (l.held || l.since.elapsed() < SHORTEST)).map(|l| l.d)
 }
 
+/// Tests that press arrows take turns (`LIT` is one for all).
+#[cfg(test)]
+pub static ONE_BY_ONE: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +258,7 @@ mod tests {
 
     #[test]
     fn its_looks() {
+        let _one = ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner());
         let s = |left, right, live| Selector { at: AT, id: "looks", name: Some("Players"), value: "8", icon: Icon::None, left, right, live };
         let arrows = |s: &Selector| pics(s).into_iter().filter(|p| p.0 == Sheet::Plates).collect::<Vec<_>>();
         let a = arrows(&s(true, false, true));
