@@ -22,7 +22,7 @@ use crate::gfx::{label_width, Ui};
 use crate::gles::gl21compat_raw as gl21;
 use crate::leaderboard::ranked;
 use crate::lyt::{self, Btn, Kind};
-use crate::matchscr::{self, Look, COLUMNS, ROW_W, TEAM_H, TEAM_STEP, TEAM_TOP};
+use crate::matchscr::{self, Look, COLUMNS, ROW_H, ROW_STEP, ROW_W, TEAM_H, TEAM_STEP, TEAM_TOP};
 use crate::rows8::{COMMON, INFO, INFO_SIZE, MY_IDX};
 use crate::selector::{self, By, Icon, Selector};
 use crate::textures::Sheet;
@@ -183,15 +183,17 @@ fn look(h: &Host, c: &mut Cpu, p: u32, team: Option<u8>) -> Look {
 }
 
 /// A team match's rows for `players` in the order given: A's on the left.
-fn team_rows(players: &[u32], teams: [u8; 4]) -> Vec<(u32, R)> {
+/// `big`: 3 or 4 in a team.
+fn team_rows(players: &[u32], teams: [u8; 8], big: bool) -> Vec<(u32, R)> {
     let mut lines = [0.0; 2];
+    let (step, high) = if big { (ROW_STEP, ROW_H) } else { (TEAM_STEP, TEAM_H) };
     players
         .iter()
         .map(|&p| {
             let t = teams[p as usize].min(1) as usize;
             let line: f32 = lines[t];
             lines[t] += 1.0;
-            (p, [COLUMNS[t], TEAM_TOP - UP + line * TEAM_STEP, ROW_W, TEAM_H])
+            (p, [COLUMNS[t], TEAM_TOP - UP + line * step, ROW_W, high])
         })
         .collect()
 }
@@ -230,12 +232,10 @@ fn total(h: &Host, c: &mut Cpu) -> Vec<Ui> {
     let text = |p: u32| scores[p as usize].max(0).to_string();
     let mut ui = Vec::new();
     if let Some(teams) = matchscr::teams(h) {
-        // (Who won is the game's to say: the winners are its first row.)
-        ui.extend(matchscr::headings_at(TEAM_TOP - UP - 26.0, winners(h, c.r[0])));
+        ui.extend(matchscr::headings_at(TEAM_TOP - UP - 26.0, winners(&scores, &teams)));
         let players: Vec<u32> = order.iter().map(|o| o.0).collect();
-        for (p, r) in team_rows(&players, teams) {
-            ui.extend(matchscr::row_ui(r, p, &look(h, c, p, Some(teams[p as usize]))));
-            ui.push(right(&text(p), r, r[1] + 37.0));
+        for (p, r) in team_rows(&players, teams, n > 4) {
+            team_row(&mut ui, r, p, &look(h, c, p, Some(teams[p as usize])), &text(p));
         }
         return ui;
     }
@@ -252,11 +252,23 @@ fn total(h: &Host, c: &mut Cpu) -> Vec<Ui> {
     ui
 }
 
-/// The team the game shows as the winners (its rows come winners first).
-fn winners(h: &Host, root: u32) -> Option<u8> {
-    let info = lyt::find(h, root, "TeamInfo", 0).filter(|&o| h.rd8(o + 0x51) != 0)?;
-    let mark = lyt::find(h, info, "ImgIconTeam1P", 0)?;
-    Some((h.rd32(mark + 0x98) != 0) as u8)
+/// The team with more points (0 A, 1 B); a draw: neither. (The game adds up
+/// players 1-4 only, and has team A win a draw.)
+fn winners(scores: &[i32], teams: &[u8; 8]) -> Option<u8> {
+    let t = crate::leaderboard::totals(scores, teams);
+    (t[0] != t[1]).then_some((t[1] > t[0]) as u8)
+}
+
+/// A row in a team's column, with its number.
+fn team_row(ui: &mut Vec<Ui>, r: R, p: u32, l: &Look, number: &str) {
+    if r[3] < TEAM_H {
+        ui.extend(matchscr::person_ui(r, l));
+        ui.push(matchscr::label_ui(p, (r[0] + 17.0, r[1] + r[3] / 2.0), 1.0, l));
+        name_and_number(ui, r, l, number);
+    } else {
+        ui.extend(matchscr::row_ui(r, p, l));
+        ui.push(right(number, r, r[1] + 37.0));
+    }
 }
 
 /// Page 3: the others.
@@ -276,9 +288,8 @@ fn kills(h: &Host, c: &mut Cpu) -> Vec<Ui> {
     let mut ui = Vec::new();
     if let Some(teams) = matchscr::teams(h) {
         ui.extend(matchscr::headings_at(TEAM_TOP - UP - 26.0, None));
-        for (p, r) in team_rows(&others, teams) {
-            ui.extend(matchscr::row_ui(r, p, &look(h, c, p, Some(teams[p as usize]))));
-            ui.push(right(&text(p), r, r[1] + 37.0));
+        for (p, r) in team_rows(&others, teams, others.len() > 3) {
+            team_row(&mut ui, r, p, &look(h, c, p, Some(teams[p as usize])), &text(p));
         }
         return ui;
     }
@@ -427,10 +438,24 @@ mod tests {
         // (Player Kills with 2 players.)
         assert_eq!(at(1), [(141.0, 131.5)]);
         // Team: A on the left whoever won, the better one first.
-        let r = team_rows(&[3, 2, 0, 1], [0, 0, 1, 1]);
+        let r = team_rows(&[3, 2, 0, 1], [0, 0, 1, 1, 1, 1, 1, 1], false);
         assert_eq!(r.iter().map(|(p, r)| (*p, r[0], r[1])).collect::<Vec<_>>(), [(3, 247.0, 98.0), (2, 247.0, 158.0), (0, 35.0, 98.0), (1, 35.0, 158.0)]);
+        let r = team_rows(&[7, 0, 1, 2, 3, 4, 5, 6], [0, 0, 0, 0, 1, 1, 1, 1], true);
+        assert_eq!((r[0].1, r[4].1), ([247.0, 98.0, 198.0, 35.0], [35.0, 221.0, 198.0, 35.0]));
+        assert!(r.iter().all(|r| r.1[1] + r.1[3] < PAGE_AT[1]));
         // All end above the page number.
         assert!(at(8).iter().all(|r| r.1 + 35.0 < PAGE_AT[1]) && 158.0 + TEAM_H < PAGE_AT[1]);
+    }
+
+    #[test]
+    fn the_team_with_more_points_wins() {
+        let two = [0, 0, 1, 1, 1, 1, 1, 1];
+        assert_eq!(winners(&[100, 0, 50, 0], &two), Some(0));
+        assert_eq!(winners(&[100, 0, 50, 60], &two), Some(1));
+        assert_eq!(winners(&[14200, 9800, 16500, 7500], &two), None);
+        // Players 5-8 count too.
+        assert_eq!(winners(&[100, 0, 0, 0, 0, 0, 0, 150], &[0, 0, 0, 0, 1, 1, 1, 1]), Some(1));
+        assert_eq!(winners(&[100, 0, 0, 0, 50, 0], &[0, 1, 1, 0, 0, 1, 1, 1]), Some(0));
     }
 
     #[test]

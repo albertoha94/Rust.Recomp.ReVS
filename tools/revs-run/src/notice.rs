@@ -267,7 +267,11 @@ fn rim(u: Ui, kind: Kind, more: f32) -> Ui {
 
 /// The icon at the size of the Match screen's rows.
 pub fn small_icon(s: Scheme, c: (f32, f32)) -> Vec<Ui> {
-    icon(s, (0.0, 0.0), 1.0).into_iter().map(|u| if s == Scheme::Controller(Kind::Deck) { rim(u, Kind::Deck, 0.53) } else { u }.scaled(0.62, c)).collect()
+    row_icon(s, c, 0.62)
+}
+/// ... `k` times its size.
+pub fn row_icon(s: Scheme, c: (f32, f32), k: f32) -> Vec<Ui> {
+    icon(s, (0.0, 0.0), 1.0).into_iter().map(|u| if s == Scheme::Controller(Kind::Deck) { rim(u, Kind::Deck, 0.53) } else { u }.scaled(k, c)).collect()
 }
 
 /// The scheme's icon, centred at `c` (about 32 x 23 points), after the usual

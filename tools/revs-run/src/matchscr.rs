@@ -21,15 +21,18 @@
 //!   (`initDelegate`, `updateState`). Kept in `<home>/port_players.txt` (4 at first; Data
 //!   Reset: 4 again); `--players=N` counts for that run and isn't kept.
 //!
-//! - Match Type: Free For All or Team, as the number. Team is always 4, a
-//!   column per team; pressing the A / B marks of two players swaps them.
+//! - Match Type: Free For All or Team, as the number. In Team the Players
+//!   control has "2 / 3 / 4 against .." (teams.rs `size`; the file's second
+//!   line), a column per team; pressing the A / B marks of two players swaps
+//!   them. With 3 or 4 a side the rows are lower (`BIG_ROW`; the approved
+//!   pictures are out/mocks/0.6/leaderboard-profile/teams.png).
 //! - People join here (split.rs): their rows, "(B) Leave", the hint at the
 //!   bottom right. OK with people joined splits the screen.
 //! - F2 / View: the port's help page.
 //!
 //! The lobby: names, characters and ready marks of P1-P4 are the game's. It
 //! tells its guests nothing of P5-P8, nor the number: player 1's window sends
-//! them, with who is a COM and each person's device (`lobby_message`,
+//! them, with their teams, who is a COM and each person's device (`lobby_message`,
 //! gamekit.rs `Frame::Lobby`; guests send their device). The number is read
 //! only there. Each person changes only their own row (player 1 the stage
 //! too); the selection box skips the rest. At the foot: player 1's OK, or who
@@ -64,8 +67,9 @@ const CANCEL_PIC: R = [365.5, 257.0, 89.0, 34.0];
 /// Rows: size, the space under one, the first one's top, the two columns and
 /// the single one.
 pub(crate) const ROW_W: f32 = 198.0;
-const ROW_H: f32 = 35.0;
+pub(crate) const ROW_H: f32 = 35.0;
 const ROW_GAP: f32 = 6.0;
+pub(crate) const ROW_STEP: f32 = ROW_H + ROW_GAP;
 const ROW_TOP: f32 = 97.0;
 pub(crate) const COLUMNS: [f32; 2] = [35.0, 247.0];
 const ONE_COLUMN: f32 = 141.0;
@@ -104,71 +108,84 @@ pub fn places(n: u32) -> Vec<R> {
 pub(crate) const TEAM_H: f32 = 52.0;
 pub(crate) const TEAM_TOP: f32 = 125.0;
 pub(crate) const TEAM_STEP: f32 = 60.0;
+/// With 3 or 4 a side: the first row's top, their height (the results: as
+/// Free For All's), from one to the next.
+const BIG_TOP: f32 = 111.0;
+const BIG_ROW: f32 = 34.0;
+const BIG_STEP: f32 = 37.0;
+/// A team row is one of those (also on its way between the two sizes).
+fn low(r: R) -> bool {
+    r[3] < (TEAM_H + BIG_ROW) / 2.0
+}
 
 /// The rows as they stand: free for all, or each player's team (0 A, 1 B).
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Grid {
     n: u32,
-    teams: Option<[u8; 4]>,
+    teams: Option<[u8; 8]>,
 }
 
 impl Grid {
     fn places(self) -> Vec<R> {
         let Some(t) = self.teams else { return places(self.n) };
-        (0..4)
+        let (top, step, high) = if self.n > 4 { (BIG_TOP, BIG_STEP, BIG_ROW) } else { (TEAM_TOP, TEAM_STEP, TEAM_H) };
+        (0..self.n)
             .map(|p| {
                 let (col, line) = spot(t, p);
-                [COLUMNS[col as usize], TEAM_TOP + line as f32 * TEAM_STEP, ROW_W, TEAM_H]
+                [COLUMNS[col as usize], top + line as f32 * step, ROW_W, high]
             })
             .collect()
     }
     fn neighbour(self, from: Place, dir: (i32, i32)) -> Option<Place> {
         match self.teams {
             None => neighbour(self.n, from, dir),
-            Some(t) => team_neighbour(t, from, dir),
+            Some(t) => team_neighbour(self.n, t, from, dir),
         }
     }
 }
 
 /// Player `p`'s column (team) and line in it.
-fn spot(t: [u8; 4], p: u32) -> (u32, u32) {
+fn spot(t: [u8; 8], p: u32) -> (u32, u32) {
     let col = t[p as usize];
     (col as u32, (0..p).filter(|&q| t[q as usize] == col).count() as u32)
 }
 
 /// Who is at a column and line.
-fn at_spot(t: [u8; 4], col: u32, line: u32) -> Option<u32> {
-    (0..4).find(|&p| spot(t, p) == (col, line))
+fn at_spot(n: u32, t: [u8; 8], col: u32, line: u32) -> Option<u32> {
+    (0..n).find(|&p| spot(t, p) == (col, line))
 }
 
 /// The neighbours with teams: a row, its A / B mark, the other team's row.
-fn team_neighbour(t: [u8; 4], from: Place, dir: (i32, i32)) -> Option<Place> {
-    let row = |col, line| at_spot(t, col, line).map(Place::Row);
+fn team_neighbour(n: u32, t: [u8; 8], from: Place, dir: (i32, i32)) -> Option<Place> {
+    let row = |col, line| at_spot(n, t, col, line).map(Place::Row);
     match (from, dir) {
         (Place::Type, (1, 0)) => Some(Place::Stage),
         (Place::Stage, (-1, 0)) => Some(Place::Type),
+        (Place::Stage, (1, 0)) => Some(Place::Players),
+        (Place::Players, (-1, 0)) => Some(Place::Stage),
         (Place::Type | Place::Stage, (0, 1)) => row(0, 0),
-        (Place::Ok, (0, -1)) => row(0, 1),
+        (Place::Players, (0, 1)) => row(1, 0),
+        (Place::Ok, (0, -1)) => row(0, n / 2 - 1),
         (Place::Row(p) | Place::Mark(p), (0, d)) => {
             let (col, line) = spot(t, p);
             let same = |q| if matches!(from, Place::Mark(_)) { Place::Mark(q) } else { Place::Row(q) };
             match (line, d) {
-                (0, -1) => Some(Place::Stage),
-                (_, -1) => at_spot(t, col, line - 1).map(same),
-                _ => Some(at_spot(t, col, line + 1).map_or(Place::Ok, same)),
+                (0, -1) => Some(if col == 0 { Place::Stage } else { Place::Players }),
+                (_, -1) => at_spot(n, t, col, line - 1).map(same),
+                _ => Some(at_spot(n, t, col, line + 1).map_or(Place::Ok, same)),
             }
         }
         (Place::Row(p), (1, 0)) => Some(Place::Mark(p)),
         (Place::Mark(p), (-1, 0)) => Some(Place::Row(p)),
         (Place::Mark(p), (1, 0)) if t[p as usize] == 0 => row(1, spot(t, p).1),
-        (Place::Row(p), (-1, 0)) if t[p as usize] == 1 => at_spot(t, 0, spot(t, p).1).map(Place::Mark),
+        (Place::Row(p), (-1, 0)) if t[p as usize] == 1 => at_spot(n, t, 0, spot(t, p).1).map(Place::Mark),
         _ => None,
     }
 }
 
 /// A row's A / B mark.
 fn mark_of(r: R) -> R {
-    [r[0] + 102.0, r[1] + 26.0, 28.0, 22.0]
+    if low(r) { [r[0] + 166.0, r[1] + r[3] / 2.0 - 11.0, 28.0, 22.0] } else { [r[0] + 102.0, r[1] + 26.0, 28.0, 22.0] }
 }
 
 /// A place the selection box can be at.
@@ -265,8 +282,14 @@ fn step_over(g: Grid, from: Place, dir: (i32, i32), live: &[Place]) -> Option<Pl
 // ---- The type ----
 
 /// Each row's team (0 A, 1 B).
-static TEAMS: Mutex<[u8; 4]> = Mutex::new(TEAMS_FIRST);
-const TEAMS_FIRST: [u8; 4] = [0, 0, 1, 1];
+static TEAMS: std::sync::LazyLock<Mutex<[u8; 8]>> = std::sync::LazyLock::new(|| Mutex::new(teams_first()));
+fn teams_first() -> [u8; 8] {
+    crate::teams::first(crate::teams::size())
+}
+/// Everyone's team as chosen on this screen.
+pub(crate) fn chosen_teams() -> [u8; 8] {
+    *TEAMS.lock().unwrap()
+}
 /// The mark pressed first (player + 1): the next one, of the other team,
 /// changes places with it.
 static PICKED: AtomicU32 = AtomicU32::new(0);
@@ -299,7 +322,7 @@ fn press_mark(p: u32) {
 }
 
 /// The mark picked after a press on `p`'s, with `before` picked.
-fn marked(t: &mut [u8; 4], before: u32, p: u32) -> u32 {
+fn marked(t: &mut [u8; 8], before: u32, p: u32) -> u32 {
     let Some(q) = before.checked_sub(1) else { return p + 1 };
     if q == p {
         0
@@ -319,23 +342,60 @@ static KEPT: AtomicU32 = AtomicU32::new(4);
 /// The number changed: the setup's COMs are to be entered again.
 static CHANGED: AtomicBool = AtomicBool::new(false);
 
-/// Reads the number kept (`<home>/port_players.txt`). `given`: `--players`
-/// set it for this run; nothing is read or kept then.
+/// Reads what is kept (`<home>/port_players.txt`): Free For All's number and,
+/// on the second line, how many are in a team. `given`: `--players` set the
+/// number for this run (4, 6 and 8: Team too); nothing is read or kept then.
 pub fn init(home: &std::path::Path, given: bool) {
     KEPT.store(crate::eight::chosen(), Relaxed);
     if given {
+        set_both(crate::eight::chosen());
         return;
     }
     let file = home.join("port_players.txt");
-    if let Some(n) = std::fs::read_to_string(&file).ok().and_then(|t| parse(&t)) {
+    let (n, size) = parse(&std::fs::read_to_string(&file).unwrap_or_default());
+    if let Some(n) = n {
         crate::eight::set_players(n);
         KEPT.store(n, Relaxed);
+    }
+    if let Some(size) = size {
+        set_size(size, 1);
     }
     *FILE.lock().unwrap() = Some(file);
 }
 
-fn parse(text: &str) -> Option<u32> {
-    text.trim().parse().ok().filter(|n| (MIN..=MAX).contains(n))
+/// (Before 0.6 the file had the number only.)
+fn parse(text: &str) -> (Option<u32>, Option<u32>) {
+    let mut lines = text.lines().map(|l| l.trim().parse::<u32>().ok());
+    let mut next = || lines.next().flatten();
+    (next().filter(|n| (MIN..=MAX).contains(n)), next().filter(|n| SIZES.contains(n)))
+}
+
+fn keep() {
+    if let Some(f) = FILE.lock().unwrap().as_ref() {
+        if let Err(e) = std::fs::write(f, format!("{}\n{}\n", KEPT.load(Relaxed), crate::teams::size())) {
+            println!("match screen: can't save {}: {e}", f.display());
+        }
+    }
+}
+
+/// The number, whichever type is played: the players of a Team match are
+/// twice a team (a guest: from player 1's window).
+fn set_both(n: u32) {
+    crate::eight::set_players(n);
+    if n % 2 == 0 && SIZES.contains(&(n / 2)) {
+        crate::teams::set_size(n / 2);
+    }
+}
+
+/// How many there can be in a team.
+const SIZES: std::ops::RangeInclusive<u32> = 2..=4;
+
+/// Another size of the teams, with `people` on this PC.
+fn set_size(size: u32, people: u32) {
+    crate::teams::set_size(size);
+    let mut t = TEAMS.lock().unwrap();
+    *t = crate::teams::resized(*t, people, size);
+    PICKED.store(0, Relaxed);
 }
 
 /// `people` joined: never fewer players than them (not kept: with fewer
@@ -353,29 +413,26 @@ fn set_number(n: u32) {
     KEPT.store(n, Relaxed);
     crate::eight::set_players(n);
     CHANGED.store(true, Relaxed);
-    if let Some(f) = FILE.lock().unwrap().as_ref() {
-        if let Err(e) = std::fs::write(f, format!("{n}\n")) {
-            println!("match screen: can't save {}: {e}", f.display());
-        }
-    }
+    keep();
     println!("match screen: {n} players");
 }
 
-/// Data Reset: 4 again.
+/// Data Reset: 4 again, and 2 in a team.
 pub fn reset() {
+    crate::teams::set_size(2);
     set_number(4);
     CHANGED.store(false, Relaxed);
-    *TEAMS.lock().unwrap() = TEAMS_FIRST;
+    *TEAMS.lock().unwrap() = teams_first();
 }
 
-/// The next number up (1) or down (-1), from `min` on; `wrap`: from the last
-/// to the first.
-fn stepped(n: u32, d: i32, wrap: bool, min: u32) -> u32 {
+/// The next number up (1) or down (-1), from `min` to `max`; `wrap`: from the
+/// last to the first.
+fn stepped(n: u32, d: i32, wrap: bool, min: u32, max: u32) -> u32 {
     let to = n as i32 + d;
-    if wrap && to > MAX as i32 {
+    if wrap && to > max as i32 {
         min
     } else {
-        to.clamp(min as i32, MAX as i32) as u32
+        to.clamp(min as i32, max as i32) as u32
     }
 }
 
@@ -412,19 +469,28 @@ fn start_seen(ok_live: Option<bool>) {
     }
 }
 
-/// Changes the number; false at its end.
+/// Changes the number (Team: the size of both teams); false at its end.
 fn step_players(d: i32, wrap: bool) -> bool {
-    if crate::eight::team() || starting() {
+    if starting() {
         return false;
     }
-    let n = crate::eight::chosen();
     // (In the lobby: also those started with --split, who never joined here.)
     let people = if lobby() { crate::split::players() } else { 1 }.max(crate::split::people());
-    let to = stepped(n, d, wrap, MIN.max(people));
+    let team = crate::eight::team();
+    // (Team: also the smallest has room for everybody.)
+    let (n, min, max) = if team { (crate::teams::size(), *SIZES.start(), *SIZES.end()) } else { (crate::eight::chosen(), MIN.max(people), MAX) };
+    let to = stepped(n, d, wrap, min, max);
     if to == n || !up() || guest() {
         return false;
     }
-    set_number(to);
+    if team {
+        set_size(to, people);
+        CHANGED.store(true, Relaxed);
+        keep();
+        println!("match screen: {to} against {to}, teams {:?}", chosen_teams());
+    } else {
+        set_number(to);
+    }
     SOUND.store(true, Relaxed);
     true
 }
@@ -485,7 +551,7 @@ struct View {
     frame: u64,
     on: On,
     n: u32,
-    teams: Option<[u8; 4]>,
+    teams: Option<[u8; 8]>,
     /// Your player.
     me: u32,
     /// OK can be pressed; a guest is ready (CANCEL shows).
@@ -525,15 +591,17 @@ pub(crate) struct Look {
     ball: Option<[f32; 3]>,
     /// Team: theirs, whether you can change it, and whether it is picked.
     team: Option<(u8, bool, bool)>,
+    /// Nothing can be pressed any more (`leaving`).
+    left: bool,
 }
 
 impl Look {
     fn own(name: String, ch: Option<usize>, device: Scheme) -> Look {
-        Look { name, ch, own: true, com: false, joined: false, gone: false, live: true, ready: false, device: Some(device), ball: None, team: None }
+        Look { name, ch, own: true, com: false, joined: false, gone: false, live: true, ready: false, device: Some(device), ball: None, team: None, left: false }
     }
     /// Once nothing can be pressed: no teal frame, OK mark or A / B button.
     fn leaving(&self) -> Look {
-        Look { joined: false, live: false, ready: false, team: self.team.map(|(t, ..)| (t, false, false)), ..self.clone() }
+        Look { joined: false, live: false, ready: false, team: self.team.map(|(t, ..)| (t, false, false)), left: true, ..self.clone() }
     }
     /// On the results (results.rs): nothing to change.
     pub(crate) fn on_results(name: String, ch: Option<usize>, own: bool, com: bool, ball: Option<[f32; 3]>, team: Option<u8>) -> Look {
@@ -562,7 +630,7 @@ impl Look {
         ui
     }
     fn com(name: String, ch: Option<usize>, live: bool) -> Look {
-        Look { name, ch, own: false, com: true, joined: false, gone: false, live, ready: false, device: None, ball: None, team: None }
+        Look { name, ch, own: false, com: true, joined: false, gone: false, live, ready: false, device: None, ball: None, team: None, left: false }
     }
 }
 
@@ -582,7 +650,7 @@ pub(crate) fn is_com(p: u32) -> bool {
 }
 
 /// Each player's team (0 A, 1 B), if this is or was a team match.
-pub(crate) fn teams(h: &Host) -> Option<[u8; 4]> {
+pub(crate) fn teams(h: &Host) -> Option<[u8; 8]> {
     crate::eight::team().then(|| if h.rd8(VS_MODE) == TRAINING { *TEAMS.lock().unwrap() } else { crate::eight::session_teams(h) })
 }
 /// The place the selection box left the screen at.
@@ -689,16 +757,13 @@ fn live(v: &View) -> Vec<Place> {
     }
     match v.on {
         On::Training => {
-            l.push(Place::Type);
-            if v.teams.is_none() {
-                l.push(Place::Players);
-            }
+            l.extend([Place::Type, Place::Players]);
             l.extend((0..v.n).filter(|&p| v.looks[p as usize].live).map(Place::Row));
         }
         _ if v.ready => l.push(Place::Cancel(v.me)),
         // (Player 1 picks the COMs' characters too.)
         On::Host => {
-            if v.teams.is_none() && !starting() {
+            if !starting() {
                 l.push(Place::Players);
             }
             l.extend((0..v.n).filter(|&p| v.looks[p as usize].live).map(Place::Row));
@@ -706,7 +771,7 @@ fn live(v: &View) -> Vec<Place> {
         On::Guest => l.push(Place::Row(v.me)),
     }
     if v.teams.is_some() && v.on != On::Guest {
-        l.extend((0..4).map(Place::Mark));
+        l.extend((0..v.n).map(Place::Mark));
     }
     if v.ok {
         l.push(Place::Ok);
@@ -1016,7 +1081,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
     if CHANGED.swap(false, Relaxed) {
         let this = SETUP.load(Relaxed);
         if lobby() {
-            if view(|v| v.on == On::Host && v.teams.is_none()).unwrap_or(false) {
+            if host() {
                 number_in_lobby(h, c);
             }
         } else if this != 0 && up() {
@@ -1184,7 +1249,7 @@ pub fn draw(h: &Host, c: &mut Cpu) -> bool {
         };
         now_up.teams = Some(t);
         let picked = PICKED.load(Relaxed);
-        for (p, l) in now_up.looks.iter_mut().enumerate().take(4) {
+        for (p, l) in now_up.looks.iter_mut().enumerate().take(8) {
             l.team = Some((t[p], on != On::Guest, on != On::Guest && picked == p as u32 + 1));
         }
     } else {
@@ -1224,7 +1289,7 @@ pub fn draw(h: &Host, c: &mut Cpu) -> bool {
         let t = ((now - v.changed_at) / MOVE_TIME).clamp(0.0, 1.0) as f32;
         let mut ui = rows_ui(&grid.places(), &v.looks, &v.from, t);
         if grid.teams.is_some() {
-            ui.extend(headings_ui().into_iter().map(|u| u.faded(if v.from.is_empty() || v.from[0].1.team.is_some() { 1.0 } else { t })));
+            ui.extend(headings_ui(n).into_iter().map(|u| u.faded(if v.from.is_empty() || v.from[0].1.team.is_some() { 1.0 } else { t })));
         }
         ui.extend(type_ui(grid.teams.is_some(), on == On::Training));
         ui.extend(players_ui(n, on == On::Training || on == On::Host && !starting(), people(&v.looks), grid.teams.is_some()));
@@ -1757,7 +1822,7 @@ fn in_lobby(h: &Host, c: &mut Cpu, info: u32, on: On) -> Option<View> {
             _ => devices[p as usize].filter(|_| here),
         };
         let ball = ch.map(|ch| crate::recolor::swatch(crate::recolor::colour_of(p as usize, ch)));
-        let look = Look { name, ch, own, com, joined: false, gone: false, live: own || host && com, ready, device, ball, team: None };
+        let look = Look { name, ch, own, com, joined: false, gone: false, live: own || host && com, ready, device, ball, team: None, left: false };
         let gone = host && !own && !com && crate::split::lost(p + 1);
         looks.push(if gone { Look { ch: None, gone, ready: false, device: None, ball: None, ..look } } else { look });
     }
@@ -1770,7 +1835,7 @@ fn in_lobby(h: &Host, c: &mut Cpu, info: u32, on: On) -> Option<View> {
     };
     let colours = crate::recolor::lobby_more(&more.iter().map(|m| m.0).collect::<Vec<_>>());
     if host {
-        tell(lobby_message(n, coms, devices, &more));
+        tell(lobby_message(n, coms, crate::teams::bits(chosen_teams()), devices, &more));
     } else {
         tell(vec![FROM_GUEST, me as u8, scheme_byte(Some(own_device))]);
     }
@@ -1802,6 +1867,8 @@ struct Shared {
     n: u32,
     /// Which of P1-P4 are COMs (bits).
     coms: u8,
+    /// Everyone's team (teams.rs `bits`).
+    teams: u8,
     devices: [Option<Scheme>; 4],
     /// P5..: character, name.
     more: Vec<(Option<usize>, String)>,
@@ -1833,10 +1900,10 @@ fn scheme_of(b: u8) -> Option<Scheme> {
     }
 }
 
-/// `FROM_HOST`, the number, the COMs' bits, 4 devices, then for P5 on the
+/// `FROM_HOST`, the number, the COMs' bits, the teams' bits, 4 devices, then for P5 on the
 /// character (255: not known), the name's length and the name.
-fn lobby_message(n: u32, coms: u8, devices: [Option<Scheme>; 4], more: &[(Option<usize>, String)]) -> Vec<u8> {
-    let mut v = vec![FROM_HOST, n as u8, coms];
+fn lobby_message(n: u32, coms: u8, teams: u8, devices: [Option<Scheme>; 4], more: &[(Option<usize>, String)]) -> Vec<u8> {
+    let mut v = vec![FROM_HOST, n as u8, coms, teams];
     v.extend(devices.map(scheme_byte));
     for (ch, name) in more {
         let name: String = name.chars().take(20).collect();
@@ -1847,7 +1914,7 @@ fn lobby_message(n: u32, coms: u8, devices: [Option<Scheme>; 4], more: &[(Option
 }
 
 fn read_message(m: &[u8]) -> Option<Shared> {
-    let (&[kind, n, coms, d0, d1, d2, d3], mut rest) = m.split_first_chunk::<7>()?;
+    let (&[kind, n, coms, teams, d0, d1, d2, d3], mut rest) = m.split_first_chunk::<8>()?;
     if kind != FROM_HOST || !(MIN..=MAX).contains(&(n as u32)) {
         return None;
     }
@@ -1857,7 +1924,7 @@ fn read_message(m: &[u8]) -> Option<Shared> {
         more.push((Some(*ch as usize).filter(|&c| c < 3), String::from_utf8_lossy(name).into_owned()));
         rest = &tail[*len as usize..];
     }
-    (more.len() == (n as usize).saturating_sub(4)).then_some(Shared { n: n as u32, coms, devices: [d0, d1, d2, d3].map(scheme_of), more })
+    (more.len() == (n as usize).saturating_sub(4)).then_some(Shared { n: n as u32, coms, teams, devices: [d0, d1, d2, d3].map(scheme_of), more })
 }
 
 fn tell(m: Vec<u8>) {
@@ -1878,10 +1945,11 @@ pub fn message() -> (Vec<u8>, bool) {
 pub fn on_message(m: &[u8], guest: bool) {
     if guest {
         let Some(s) = read_message(m) else { return };
+        crate::teams::told(s.teams);
         let mut g = SHARED.lock().unwrap();
         if g.as_ref() != Some(&s) {
-            println!("match screen: player 1 says {} players, {:?}", s.n, s.more);
-            crate::eight::set_players(s.n);
+            println!("match screen: player 1 says {} players, teams {:08b}, {:?}", s.n, s.teams, s.more);
+            set_both(s.n);
             *g = Some(s);
         }
     } else if let [FROM_GUEST, p @ 1..=3, d] = *m {
@@ -1956,10 +2024,13 @@ const FACES: [(f32, f32); 3] = [(50.0, 34.0), (211.0, 39.0), (374.0, 40.0)];
 
 pub(crate) fn row_ui(r: R, p: u32, look: &Look) -> Vec<Ui> {
     let mut ui = person_ui(r, look);
-    ui.push(label_ui(p, (r[0] + 17.0, r[1] + r[3] / 2.0), 1.0, look));
+    let low = look.team.is_some() && low(r);
+    // (On the Match screen their device is under it.)
+    let (y, k) = if low && look.device.is_some() && !look.left { (12.0, 0.85) } else { (r[3] / 2.0, 1.0) };
+    ui.push(label_ui(p, (r[0] + 17.0, r[1] + y), k, look));
     let (name, colour) = look.name();
-    let size = fitting(name, 25.0, 80.0);
-    let at = if look.team.is_some() { (r[0] + 104.0, r[1] + 14.8) } else { (r[0] + 85.0, r[1] + r[3] / 2.0 - 0.5) };
+    let size = fitting(name, 25.0, if !low || look.left { 80.0 } else if look.ready && look.team.is_some_and(|t| t.1) { 46.0 } else { 78.0 });
+    let at = if look.team.is_some() && !low { (r[0] + 104.0, r[1] + 14.8) } else { (r[0] + 85.0, r[1] + r[3] / 2.0 - 0.5) };
     ui.push(Ui::Label(at, name.into(), size, colour));
     ui
 }
@@ -1981,7 +2052,9 @@ pub(crate) fn person_ui([x, y, w, rh]: R, look: &Look) -> Vec<Ui> {
         back(x - 9.0, y, w + 18.0, rh, [1.0, 1.0, 1.0, if com { 0.80 } else { 0.95 }], [0.0; 3])
     };
     let team = look.team;
-    let face = if team.is_some() { [x + 33.0, y + 6.0, 60.0, 40.0] } else { [x + 33.0, y + 3.5, 42.0, 28.0] };
+    let high = team.is_some() && !low([x, y, w, rh]);
+    let tall = if rh < ROW_H { 27.0 } else { 28.0 };
+    let face = if high { [x + 33.0, y + 6.0, 60.0, 40.0] } else { [x + 33.0, mid - tall / 2.0, 1.5 * tall, tall] };
     let corners = vec![(face[0], face[1]), (face[0] + face[2], face[1]), (face[0] + face[2], face[1] + face[3]), (face[0], face[1] + face[3])];
     if let Some(ch) = look.ch {
         ui.push(Ui::Poly(corners, [0.10, 0.13, 0.15, 1.0], [0.03, 0.04, 0.05, 1.0]));
@@ -2006,7 +2079,7 @@ pub(crate) fn person_ui([x, y, w, rh]: R, look: &Look) -> Vec<Ui> {
     }
     ui.extend(outline(face, if look.live { TEAL } else { DIM_FRAME }, 1.0));
     if let Some(rgb) = look.ball {
-        let c = if team.is_some() { (x + 92.5, y + 41.0) } else { (x + 74.5, y + 26.5) };
+        let c = (face[0] + face[2] - 0.5, face[1] + face[3] - 5.0);
         ui.extend(crate::colorui::ball(c, 5.5, rgb));
     }
     if let Some((t, live, picked)) = team {
@@ -2018,8 +2091,19 @@ pub(crate) fn person_ui([x, y, w, rh]: R, look: &Look) -> Vec<Ui> {
                 ui.push(Ui::Rect(m, [0.66, 0.97, 0.88, 0.25]));
                 ui.extend(outline([m[0] - 1.0, m[1] - 1.0, m[2] + 2.0, m[3] + 2.0], [0.66, 0.97, 0.88], 1.2));
             }
-        } else {
+        } else if high {
             ui.push(shield(t, [x + 107.0, y + 28.0, 14.0, 17.0]));
+        }
+        if !high {
+            // (No room at the right: the device is under the number.)
+            if let Some(d) = look.device {
+                let (c, k) = if look.left { ((x + 181.0, mid), 0.62) } else { ((x + 17.0, y + 26.5), 0.5) };
+                ui.extend(crate::notice::row_icon(d, c, k));
+            }
+            if look.ready {
+                ui.push(pic(Sheet::Marks, [415.0, 20.0, 46.0, 30.0], [x + if live { 133.0 } else { 165.0 }, mid - 9.8, 30.0, 19.6], [1.0; 4]));
+            }
+            return ui;
         }
         if let Some(d) = look.device {
             ui.extend(crate::notice::small_icon(d, (x + 147.0, y + 37.0)));
@@ -2044,9 +2128,9 @@ pub(crate) fn shield(t: u8, at: R) -> Ui {
     pic(Sheet::Labels, [if t == 0 { 2.0 } else { 19.0 }, 15.0, 14.0, 17.0], at, [1.0; 4])
 }
 
-/// The team columns' headings.
-fn headings_ui() -> Vec<Ui> {
-    headings_at(99.0, None)
+/// The team columns' headings, `n` players.
+fn headings_ui(n: u32) -> Vec<Ui> {
+    if n > 4 { headings(99.0, 0.84, None) } else { headings_at(99.0, None) }
 }
 
 /// The game's WIN and LOSE pictures: their glow fills them, in every language.
@@ -2054,14 +2138,20 @@ const WON: [(Sheet, R); 2] = [(Sheet::Labels, [150.0, 74.0, 47.0, 29.0]), (Sheet
 
 /// The same with their top at `y`; `won`: who won (the results), if known.
 pub(crate) fn headings_at(y: f32, won: Option<u8>) -> Vec<Ui> {
+    headings(y + 11.0, 1.0, won)
+}
+
+/// Their middle at `mid`, the shield `k` times its size.
+fn headings(mid: f32, k: f32, won: Option<u8>) -> Vec<Ui> {
+    let (y, side) = (mid - 11.0, 18.0 * k);
     let word = pick(&TEAM);
     let mut ui = Vec::new();
     for (t, x) in COLUMNS.into_iter().enumerate() {
-        let words = 23.0 + label_width(word, 18.0);
+        let words = side + 5.0 + label_width(word, 18.0);
         let w = words + if won.is_some() { 52.0 } else { 0.0 };
         let l = x + (ROW_W - w) / 2.0;
-        ui.push(shield(t as u8, [l, y, 18.0, 21.9]));
-        ui.push(Ui::Label((l + 23.0, y + 10.8), word.into(), 18.0, WHITE));
+        ui.push(shield(t as u8, [l, mid - 11.0 * k, side, 21.9 * k]));
+        ui.push(Ui::Label((l + side + 5.0, y + 10.8), word.into(), 18.0, WHITE));
         if let Some(won) = won {
             let (sheet, src) = WON[(won as usize == t) as usize];
             ui.push(pic(sheet, src, [l + words + 3.0, y - 3.5, src[2], src[3]], [1.0; 4]));
@@ -2169,7 +2259,7 @@ pub fn leaving_rows() -> Option<Vec<Ui>> {
         let looks: Vec<Look> = v.looks.iter().map(|l| l.leaving()).collect();
         let mut ui = rows_ui(&grid.places(), &looks, &[], 1.0);
         if grid.teams.is_some() {
-            ui.extend(headings_ui());
+            ui.extend(headings_ui(grid.n));
         }
         ui
     })
@@ -2230,7 +2320,8 @@ const TYPE_WORD: Word = ["Match Type", "Type", "Tipo", "类型", "類型"];
 /// The game's own words (texts 241 and 242; the French one shortened).
 const FREE: Word = ["Free For All", "Match \u{e0} mort", "Solo", "单人", "單人"];
 pub(crate) const TEAM: Word = ["Team", "\u{c9}quipe", "Equipo", "团队", "團隊"];
-const TWO_TWO: Word = ["2 against 2", "2 contre 2", "2 contra 2", "2 对 2", "2 對 2"];
+/// "3 against 3".
+const AGAINST: Word = [" against ", " contre ", " contra ", " 对 ", " 對 "];
 
 /// Match Type and its first value (howto.rs).
 pub fn type_words() -> (&'static str, &'static str) {
@@ -2244,13 +2335,13 @@ fn type_ui(team: bool, live: bool) -> Vec<Ui> {
 }
 
 /// The Players selector, and under it who plays. `live`: it can be changed (by
-/// player 1); `team`: always 4.
+/// player 1); `team`: the value is "3 against 3".
 fn players_ui(n: u32, live: bool, people: u32, team: bool) -> Vec<Ui> {
-    let live = live && !team;
-    let (left, right) = (n > MIN.max(people), n < MAX);
-    let mut ui = selector::ui(&Selector { at: PLAYERS_BAR, id: PLAYERS, name: Some(pick(&PLAYERS_WORD)), value: &n.to_string(), icon: Icon::None, left, right, live });
+    let side = n / 2;
+    let (left, right) = if team { (side > *SIZES.start(), side < *SIZES.end()) } else { (n > MIN.max(people), n < MAX) };
+    let value = if team { format!("{side}{}{side}", pick(&AGAINST)) } else { n.to_string() };
+    let mut ui = selector::ui(&Selector { at: PLAYERS_BAR, id: PLAYERS, name: Some(pick(&PLAYERS_WORD)), value: &value, icon: Icon::None, left, right, live });
     let line = match people {
-        _ if team => pick(&TWO_TWO).to_string(),
         1 => format!("{} + {} {}", pick(&YOU), n - 1, pick(&COM)),
         p if p >= n => format!("{p}{}", pick(&PEOPLE)),
         p => format!("{p}{} + {} {}", pick(&PEOPLE), n - p, pick(&COM)),
@@ -2375,56 +2466,79 @@ mod tests {
         assert_eq!((scheme_byte(None), scheme_of(0)), (0, None));
         // An older version's controller, a newer one's kind.
         assert_eq!([2, 99].map(scheme_of), [Some(Scheme::Controller(Kind::Xbox)); 2]);
-        let m = lobby_message(6, 0b1100, devices, &more);
-        assert_eq!(read_message(&m), Some(Shared { n: 6, coms: 0b1100, devices, more }));
-        assert_eq!(read_message(&lobby_message(4, 0, devices, &[])).unwrap().more, []);
+        let m = lobby_message(6, 0b1100, 0b10_1010, devices, &more);
+        assert_eq!(read_message(&m), Some(Shared { n: 6, coms: 0b1100, teams: 0b10_1010, devices, more }));
+        assert_eq!(read_message(&lobby_message(4, 0, 0, devices, &[])).unwrap().more, []);
         // Cut short, the wrong number of names, another kind.
         assert_eq!(read_message(&m[..m.len() - 1]), None);
-        assert_eq!(read_message(&lobby_message(8, 0, devices, &[])), None);
+        assert_eq!(read_message(&lobby_message(8, 0, 0, devices, &[])), None);
         assert_eq!(read_message(&[FROM_GUEST, 1, 2]), None);
     }
 
     #[test]
     fn the_number_stops_at_its_ends_or_goes_round() {
-        assert_eq!(stepped(2, -1, false, MIN), 2);
-        assert_eq!(stepped(8, 1, false, MIN), 8);
-        assert_eq!(stepped(8, 1, true, MIN), 2);
-        assert_eq!(stepped(4, 1, true, MIN), 5);
+        assert_eq!(stepped(2, -1, false, MIN, MAX), 2);
+        assert_eq!(stepped(8, 1, false, MIN, MAX), 8);
+        assert_eq!(stepped(8, 1, true, MIN, MAX), 2);
+        assert_eq!(stepped(4, 1, true, MIN, MAX), 5);
         // Three people.
-        assert_eq!(stepped(3, -1, false, 3), 3);
-        assert_eq!(stepped(8, 1, true, 3), 3);
-        assert_eq!(parse("7\n"), Some(7));
-        assert_eq!(parse("9"), None);
-        assert_eq!(parse("x"), None);
+        assert_eq!(stepped(3, -1, false, 3, MAX), 3);
+        assert_eq!(stepped(8, 1, true, 3, MAX), 3);
+        // The size of a team.
+        assert_eq!([(2, -1, false), (2, 1, false), (4, 1, false), (4, 1, true)].map(|(n, d, wrap)| stepped(n, d, wrap, 2, 4)), [2, 3, 4, 2]);
+    }
+
+    #[test]
+    fn the_file_has_the_number_and_the_size_of_a_team() {
+        assert_eq!(parse("8\n3\n"), (Some(8), Some(3)));
+        assert_eq!(parse("2\r\n4\r\n"), (Some(2), Some(4)));
+        // Before 0.6.
+        assert_eq!(parse("7\n"), (Some(7), None));
+        assert_eq!(parse(" 7 "), (Some(7), None));
+        // Damaged: only what is right counts.
+        assert_eq!(parse("9\n3"), (None, Some(3)));
+        assert_eq!(parse("x\n5"), (None, None));
+        assert_eq!(parse("6\n1"), (Some(6), None));
+        assert_eq!(parse(""), (None, None));
     }
 
     #[test]
     fn words() {
         HELP_TEXT.iter().filter(|w| !w[0].is_empty()).for_each(|w| crate::lang::tests::check(&w.map(|s| if s.contains(['|', '@']) { Box::leak(s.replace(['|', '@'], " ").into_boxed_str()) } else { s })));
-        [PLAYERS_WORD, YOU, COM, PEOPLE, WAIT_FOR, P_WORD, WAIT_FIRST, ALL, JOIN, LEAVE, STARTING, TOO_LATE, GONE, GONE_ROW, BACK_QUESTION, TYPE_WORD, FREE, TEAM, TWO_TWO].iter().for_each(crate::lang::tests::check);
+        [PLAYERS_WORD, YOU, COM, PEOPLE, WAIT_FOR, P_WORD, WAIT_FIRST, ALL, JOIN, LEAVE, STARTING, TOO_LATE, GONE, GONE_ROW, BACK_QUESTION, TYPE_WORD, FREE, TEAM, AGAINST].iter().for_each(crate::lang::tests::check);
         assert_eq!(GONE.map(first_sentence), ["P3 is gone.", "J3 est parti.", "J3 se fue.", "玩家 3 已离开", "玩家 3 已離開"]);
     }
 
     #[test]
     fn team_rows_and_marks() {
-        let t = [0, 1, 0, 1];
+        let t = [0, 1, 0, 1, 1, 1, 1, 1];
         let g = Grid { n: 4, teams: Some(t) };
         assert_eq!(g.places().iter().map(|r| (r[0], r[1])).collect::<Vec<_>>(), [(35.0, 125.0), (247.0, 125.0), (35.0, 185.0), (247.0, 185.0)]);
+        assert_eq!(mark_of(g.places()[1]), [349.0, 151.0, 28.0, 22.0]);
+        let four = Grid { n: 8, teams: Some([0, 0, 1, 0, 1, 1, 0, 1]) };
+        assert_eq!(four.places()[6], [35.0, 222.0, 198.0, 34.0]);
+        assert_eq!(mark_of(four.places()[7]), [413.0, 228.0, 28.0, 22.0]);
+        assert!(four.places().iter().all(|r| r[1] + r[3] <= OK_BOX[1]));
         // Every place reaches every other.
-        let all: Vec<Place> = [Place::Type, Place::Stage, Place::Ok].into_iter().chain((0..4).map(Place::Row)).chain((0..4).map(Place::Mark)).collect();
-        for &a in &all {
-            let mut seen = vec![a];
-            let mut i = 0;
-            while i < seen.len() {
-                for d in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
-                    if let Some(b) = step_over(g, seen[i], d, &all).filter(|b| !seen.contains(b)) {
-                        seen.push(b);
+        let three = Grid { n: 6, teams: Some([1, 0, 1, 0, 1, 0, 1, 1]) };
+        for g in [g, three, four] {
+            let all: Vec<Place> = [Place::Type, Place::Stage, Place::Players, Place::Ok].into_iter().chain((0..g.n).map(Place::Row)).chain((0..g.n).map(Place::Mark)).collect();
+            for &a in &all {
+                let mut seen = vec![a];
+                let mut i = 0;
+                while i < seen.len() {
+                    for d in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+                        if let Some(b) = step_over(g, seen[i], d, &all).filter(|b| !seen.contains(b)) {
+                            seen.push(b);
+                        }
                     }
+                    i += 1;
                 }
-                i += 1;
+                assert_eq!(seen.len(), all.len(), "{} players, from {a:?}", g.n);
             }
-            assert_eq!(seen.len(), all.len(), "from {a:?}");
         }
+        assert_eq!(four.neighbour(Place::Row(2), (0, -1)), Some(Place::Players));
+        assert_eq!(four.neighbour(Place::Players, (0, 1)), Some(Place::Row(2)));
         // Player 2 in team B: their row and OK.
         let guest = [Place::Row(1), Place::Ok];
         assert_eq!(step_over(g, Place::Row(1), (0, 1), &guest), Some(Place::Ok));
@@ -2433,14 +2547,14 @@ mod tests {
 
     #[test]
     fn two_marks_swap_teams() {
-        let mut t = TEAMS_FIRST;
+        let mut t = crate::teams::first(2);
         assert_eq!(marked(&mut t, 0, 1), 2);
         // Of the same team: that one instead. The same again: none.
         assert_eq!(marked(&mut t, 2, 0), 1);
         assert_eq!(marked(&mut t, 2, 1), 0);
-        assert_eq!(t, TEAMS_FIRST);
+        assert_eq!(t, crate::teams::first(2));
         assert_eq!(marked(&mut t, 2, 2), 0);
-        assert_eq!(t, [0, 1, 0, 1]);
+        assert_eq!(t, [0, 1, 0, 1, 1, 1, 1, 1]);
     }
 
     #[test]

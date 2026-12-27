@@ -1024,10 +1024,10 @@ pub fn set_type(h: &Host, c: &mut Cpu, team: bool) {
 }
 
 /// Who is in which team: kept in the game's place for the screen shown.
-pub fn give_teams(h: &mut Host, teams: [u8; 4], session: bool) {
+pub fn give_teams(h: &mut Host, teams: [u8; 8], session: bool) {
     let at = if session { LOCAL_CONNECT + LC_TEAMS } else { COMMON + TRA_TEAMS };
     let mut new = false;
-    for (p, t) in (0..).zip(teams) {
+    for (p, t) in (0..4).zip(teams) {
         if h.rd8(at + p) != t {
             h.wr8(at + p, t);
             new = true;
@@ -1039,8 +1039,9 @@ pub fn give_teams(h: &mut Host, teams: [u8; 4], session: bool) {
 }
 
 /// The session's teams.
-pub fn session_teams(h: &Host) -> [u8; 4] {
-    [0, 1, 2, 3].map(|p| h.rd8(LOCAL_CONNECT + LC_TEAMS + p).min(1))
+pub fn session_teams(h: &Host) -> [u8; 8] {
+    let bots = crate::teams::of_bots(crate::matchscr::chosen_teams());
+    [0, 1, 2, 3, 4, 5, 6, 7].map(|p: u32| if p < 4 { h.rd8(LOCAL_CONNECT + LC_TEAMS + p).min(1) } else { bots[p as usize - 4] })
 }
 
 /// Each frame: is the match being set up / played a team battle?
@@ -1053,7 +1054,7 @@ fn update_team(h: &Host) {
     IN_LOCAL.store(h.rd8(COMMON + VS_MODE) == 2, std::sync::atomic::Ordering::Relaxed);
     IN_TRAINING.store(h.rd8(COMMON + VS_MODE) == TRAINING_MODE, std::sync::atomic::Ordering::Relaxed);
     if TEAM_BATTLE.swap(team, std::sync::atomic::Ordering::Relaxed) != team && layout() && PLAYERS.load(std::sync::atomic::Ordering::Relaxed) > 4 {
-        println!("eight: {}", if team { "team battle: 4 players" } else { "no team battle" });
+        println!("eight: {}", if team { "team battle" } else { "no team battle" });
     }
 }
 
@@ -1062,7 +1063,7 @@ fn update_team(h: &Host) {
 /// Local Match: never fewer than the people in it (`set_people`; a guest has
 /// the number from player 1's window); players 5-8 are the host's computer
 /// players, and their messages carry them to the other windows (msg8.rs tags,
-/// `LOAD_SEND`). Team: always 4. Coin Shoot: the game's own 4 places (its
+/// `LOAD_SEND`). Team: twice a team's size (teams.rs). Coin Shoot: the game's own 4 places (its
 /// player and three empty ones), never the number of the Match screen: players
 /// 5-8 of the match before stood in it (user, 2026-12-24).
 pub fn players() -> u32 {
@@ -1071,7 +1072,7 @@ pub fn players() -> u32 {
     }
     let n = chosen();
     if TEAM_BATTLE.load(std::sync::atomic::Ordering::Relaxed) {
-        return 4;
+        return 2 * crate::teams::size();
     }
     if LOCAL_MATCH.load(std::sync::atomic::Ordering::Relaxed) || IN_LOCAL.load(std::sync::atomic::Ordering::Relaxed) {
         n.max(PEOPLE.load(std::sync::atomic::Ordering::Relaxed))
@@ -1228,6 +1229,11 @@ pub fn at(h: &Host, c: &mut Cpu, at: u32) {
             if layout() && (4..8).contains(&c.r[5]) {
                 c.r[3] = c.r[5];
             }
+            if crate::teams::mine_skips(c.r[10], c.r[5]) {
+                // (A box with nobody in it: the loop goes on.)
+                let boxes = h.rd32(h.rd32(c.r[13]) + 0x44);
+                c.r[3] = (0..revs_analyze::eight::OBJBOX_BOXES).find(|b| h.rd32(boxes + revs_analyze::eight::OBJBOX_W1 + 4 * b) == 0).unwrap_or(c.r[3]);
+            }
             return;
         }
         _ => {}
@@ -1346,6 +1352,7 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
             if !layout() || others() <= 3 || proto == 0 || crate::gamekit::connected_peers() == 0 {
                 return false;
             }
+            crate::teams::give(h, proto);
             let mut out = Vec::new();
             for i in 4..=others() {
                 out.push(i as u8);
@@ -1377,6 +1384,7 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
                     }
                 }
             }
+            crate::teams::came(h, proto);
             println!("eight: {} records of players 5-8 taken in with LoadData", got.len() / size);
             false
         }
@@ -1968,7 +1976,7 @@ fn extra_rows(h: &Host, c: &mut Cpu, row: u32) {
 }
 
 /// Player `p`'s event handler (4-7: the port's).
-fn handler(p: u32) -> u32 {
+pub fn handler(p: u32) -> u32 {
     use revs_analyze::eight::{HANDLERS, HANDLER_SIZE};
     HANDLERS + (p - 4) * HANDLER_SIZE
 }
@@ -1999,6 +2007,7 @@ fn more_handlers(h: &Host, c: &mut Cpu, unit: u32, arrays: [(u32, (u32, u32)); 2
 /// table, and the players' scores.
 pub fn each_frame(h: &Host) {
     update_team(h);
+    crate::teams::give(h, crate::msg8::protocol());
     // REVS_STAGE=N (tests; 0-2): the stage is N, whatever the menus pick:
     // Training's (`GetTraStage`) and the versus one (`GetVSStage`, Local
     // Match; every window sets the same).
@@ -2072,6 +2081,13 @@ fn retarget(h: &Host, ai: u32, ctrl: u32, mvt: u32) {
         if n % RETARGET_EVERY != 0 {
             return;
         }
+    }
+    if crate::teams::big() {
+        let (proto, me) = (crate::msg8::protocol(), h.rd32(mvt + 0x140));
+        if proto != 0 && me != 0 {
+            crate::teams::targets(h, proto, ai, me, false);
+        }
+        return;
     }
     let enemies = h.rd32(ai + AI_ENEMIES);
     if h.rd32(ai + AI_MATES) != 0 || enemies == 0 || enemies > 3 {

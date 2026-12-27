@@ -177,7 +177,7 @@ On macOS, `tools/build-unix.sh` also builds libusb from its official source rele
 | `--mute` | no sound |
 | `--sfx-only` | sound effects, no music (split-screen players 2-4 get it) |
 | `--slow-join` | split-screen: players 2-4 go through the logos, the title and the menus at a player's pace; without it they rush to player 1's session (the launcher's "join fast" setting, on by default) |
-| `--players=N` | players in a match, 2-8, for this run only (normally you pick it on the Local Match screen, which remembers it; 4, the game's own, at first). A Team match stays 4 (2 against 2: the game's teams are pairs) |
+| `--players=N` | players in a match, 2-8, for this run only (normally you pick it on the Local Match screen, which remembers it; 4, the game's own, at first). 4, 6 and 8 also set a Team match: 2, 3 or 4 against as many |
 | `--sound-test` | a panel to hear the game's interface sounds: F9 / F10 previous / next, F11 again |
 | `--player=N` | start as player N: own save (`build/home_pN`), "PLAYER N" in the title, controller N, in a window. It was for playing a Local Match in several windows; since v0.3.2 they can't join each other: use split-screen |
 | `--controller=N` | only controller N drives this window (0 = all) |
@@ -210,7 +210,7 @@ and with others on this PC. Computer players fill the match up to the number you
 - **Players** (top right) and **Match Type** (top left; Free For All or Team): Q / E or LB / RB with the selection box on
   it, Enter / A for the next value, a click on its arrows, or the mouse wheel over it. Hold Q / E to go on through the
   numbers. A dark arrow means there is no value further that way. The game remembers the number; Reset Data puts it
-  back to 4. Stage, type and characters are kept until you close the game.
+  back to 4 (a Team match: 2 against 2). Stage, type and characters are kept until you close the game.
 - The list shows everyone in two columns (2-4 players: one). Select your row or a computer player's to pick the character.
 - **OK** starts the match. With people joined it splits the screen first (see "New feature: Split-screen").
 - Each row has the player's colour ball: what they will wear in the match.
@@ -224,8 +224,14 @@ and with others on this PC. Computer players fill the match up to the number you
 - Computer players wear a colour nobody else in the match wears, unless you pick one for them (nor do two people: the later one gets the next free colour). The score list,
   the loading screen, Total Results and Player Kills list every player. Computer players are numbered after the game's own (with 2 people: COM 1 to COM 6).
 - Mines, grenades and barrels work for every player.
-- A **Team** match is always 4 players (2 against 2: the game's teams are pairs). The list has a column per team. To
-  change places, press the A / B mark of one player, then the mark of one in the other team.
+- A **Team** match is **2 against 2, 3 against 3 or 4 against 4**: with Match Type on Team, Players changes the size, and the
+  game remembers it apart from Free For All's number. Both teams always have as many players; computer players fill them
+  up. The list has a column per team. To change places, press the A / B mark of one player, then the mark of one in the
+  other team. Another size keeps the people in their teams (a team that gets too small sends its last ones to the other).
+- In 3 against 3 and 4 against 4 every partner has your team's colour; the panel at the left and the arrow show one of
+  them: whoever needs help. You can rescue, heal and give items to any partner. The teams' totals count everybody; when
+  they are equal, neither team gets WIN or LOSE. As in the original's pairs, your shots pass through partners but
+  explosions hurt them, and the team's combo ends when a partner dies.
 - Everyone is on one PC: nobody can join from another window or computer (see "Local Match" above), and split-screen
   players only join their own player 1, also with other computers playing on the same network. touchHLE and the
   original game only know 4 players: if one ever gets into a lobby with 5-8, the host sends it away after a few
@@ -247,7 +253,7 @@ Up to 4 players on one PC, each with their own part of one window.
 4. Everyone picks their character and colour on their own row, then **OK**. **B** or CANCEL takes it back. Player 1's OK
    shows who it still waits for ("Waiting for P2"). Player 1 can also pick the computer players' characters and colours,
    the stage, and in a Team match who plays with whom, and change the number of players (2 to 8, never fewer than the
-   people) before each round; whoever pressed OK stays ready.
+   people; in a Team match 2, 3 or 4 a side) before each round; whoever pressed OK stays ready.
 5. After the results everyone is back on this screen for the next round. (The game's upload of your score to Game
    Center is skipped there: the port has no Game Center, and the game showed "Wi-Fi Connection Error" for it.)
 6. To change the type, or to let somebody else join, player 1 goes **Back** ("Go back? The split-screen

@@ -71,7 +71,7 @@ fn place_of(scores: &[i32], p: usize) -> u32 {
 }
 
 /// What each team (A, B) has together of `v`.
-fn totals(v: &[i32], teams: &[u8]) -> [i32; 2] {
+pub(crate) fn totals(v: &[i32], teams: &[u8]) -> [i32; 2] {
     let mut t = [0; 2];
     for (&v, &team) in v.iter().zip(teams) {
         t[team.min(1) as usize] += v;

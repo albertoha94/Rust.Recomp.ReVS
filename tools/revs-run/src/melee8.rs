@@ -33,6 +33,8 @@ use std::sync::OnceLock;
 /// `_Check_ObjTouch` returns.
 const IS_DYING: u32 = 0xfa2b8;
 const LAST_DYING: u32 = 0x143e04;
+/// Its calls for handlers 0 and 1.
+const FIRST_DYING: [u32; 2] = [0x143edc, 0x143dc0];
 /// In `_Check_ObjTouch`'s frame there: ctrl, player, the handler tried.
 const TOUCH_CTRL: u32 = 0x120;
 const TOUCH_PLAYER: u32 = 0x124;
@@ -58,8 +60,8 @@ const DATA: u32 = RECORDS + 4;
 pub const POS: u32 = 0x88;
 const POS_2: u32 = 0x11c;
 const BOX: u32 = 0x224;
-const STATE: u32 = 0x22c;
-const DYING: u32 = STATE + 0x97;
+pub const STATE: u32 = 0x22c;
+pub const DYING: u32 = STATE + 0x97;
 const DYING_COUNT: u32 = STATE + 0x98;
 /// A staggered Ganado: how (below 0: it isn't), 5 floats (the reach).
 const STAGGER: u32 = 0x249;
@@ -94,7 +96,7 @@ fn frame(h: &Host) -> u64 {
 }
 
 /// Other player `i`'s handler (0-6), 0: none.
-fn rpc_handler(h: &Host, ctrl: u32, i: u32) -> u32 {
+pub fn rpc_handler(h: &Host, ctrl: u32, i: u32) -> u32 {
     let rpc = h.rd32(ctrl + 0x28);
     let list = if rpc == 0 { 0 } else { h.rd32(rpc) };
     if list == 0 { 0 } else { h.rd32(list + 16 * i + 4) }
@@ -149,13 +151,17 @@ fn pick(list: impl Iterator<Item = (u32, bool)>, mut reach: impl FnMut(u32) -> b
 /// At the entry of a HOOKS function; true: the game's own is skipped.
 pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) -> bool {
     match addr {
+        IS_DYING if FIRST_DYING.contains(&c.r[14]) && crate::teams::is_partner(h, h.rd32(c.r[13] + TOUCH_CTRL), h.rd32(c.r[13] + TOUCH_HANDLER)) => {
+            c.r[0] = 0;
+            true
+        }
         IS_DYING if c.r[14] == LAST_DYING && crate::eight::others() > 3 && !off() => {
             let sp = c.r[13];
             let ctrl = h.rd32(sp + TOUCH_CTRL);
             let me = h.rd32(h.rd32(h.rd32(sp + TOUCH_PLAYER)) + 0x140);
             let list = (2..crate::eight::others()).map(|i| {
                 let o = object(h, rpc_handler(h, ctrl, i));
-                (i, o != 0 && h.rd8(o + DYING) != 0)
+                (i, o != 0 && h.rd8(o + DYING) != 0 && !crate::teams::is_partner(h, ctrl, rpc_handler(h, ctrl, i)))
             });
             let found = pick(list, |i| in_reach(h, c, ctrl, me, object(h, rpc_handler(h, ctrl, i))));
             if let Some(i) = found {

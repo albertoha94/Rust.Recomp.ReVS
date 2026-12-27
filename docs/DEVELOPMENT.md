@@ -1493,8 +1493,8 @@ Local Match; else nothing is touched).
 - **Whose row:** the 4 records at `BioVS_CommonData` + 0x404 (player at +0x14); players 5-8 from the moved scores, `bot_name`,
   `bot_char`. Who was a computer player: `matchscr::is_com`, as the Match screen last showed it. Balls are part of the rows
   (colorui.rs draws none while `results::shown`).
-- **Team:** A left, B right; the higher score first. Who won is the game's to say: its rows come winners first
-  (`ImgIconTeam1P`: x 0 is A). Equal team scores: the game calls A the winner. Its WIN is at (336, 80, 47, 29) of the OK marks'
+- **Team:** A left, B right; the higher score first. Who won: the sum of everybody's
+  scores (`winners`). Equal: neither (the game calls A the winner, `ImgIconTeam1P`). The game's WIN is at (336, 80, 47, 29) of the OK marks'
   sheet (`Sheet::Marks`), LOSE at (150, 74, 47, 29) of the labels' (`Sheet::Labels`), in every language. Player Kills has your
   partner too, as in the game.
 - **Buttons** (`fix`): `PortPage` and OK where they are drawn. The game's arrows and "?" stay in the list without a size (their
@@ -1637,7 +1637,7 @@ fingers a cancelled pick could still count.
 
 ## 8 players (0.4.2)
 
-A match can have 2-8 players (the Players control on Training's setup, kept in `<home>/port_players.txt`;
+A match can have 2-8 players (the Players control on Training's setup, kept in `<home>/port_players.txt`, line 1;
 `--players=N` for one run; 4 is the game's own). The game
 keeps its per-player data in blocks of 4 with the next field right after, and many messages carry a player in 2 bits.
 The port moves the blocks to room for 8 with code patches made at `recompile`, and does the rest in runtime hooks.
@@ -1743,7 +1743,7 @@ Matches with 4 players behave as before.
   (`SetGamePlayers`, 4 at most), the places past it emptied (`SetEntryPeerID` with peer ID 0; `RemoveEntry` would make
   the place a COM again here), `initJoinRPC` again (its 60 s limit, state and the people's flags are kept) and the game's
   `ChangeEntry` message (type 4: all four places) for the guests. They take the number and P5-P8 from `Frame::Lobby` and
-  set their own places (`guest_places`). Team: always 4. In the lobby the setup's `updateState` is never called.
+  set their own places (`guest_places`). Team: the size of the teams, 4 places in the session. In the lobby the setup's `updateState` is never called.
   From player 1's start on (a finger, Start, Enter, A or the mouse, going down on its OK while OK can be pressed) the
   number stays and the bar is read only (`starting`): live again when that finger comes up off OK, when the lobby is gone,
   or when OK is live again after 1.5 s (the start was cancelled). A change in the same step as Start had the match with
@@ -1876,8 +1876,8 @@ Matches with 4 players behave as before.
 
   The game credits a hit in the victim's window and sends whole scores, so without `Score` several windows wrote
   the same bot's score.
-- **Team** matches are played by 4 whatever `--players` (`TEAM_BATTLE`, `update_team`): the game's teams are pairs
-  (`GetTeamMate` finds one mate among players 1-4). The session's teams (`BioVS_LocalConnect` +0xb1..) go into the
+- **Team** matches (`TEAM_BATTLE`, `update_team`) have 4, 6 or 8 players: "Teams of 3 and 4" below. The game's own teams are
+  pairs (`GetTeamMate` finds one mate among players 1-4). The session's teams (`BioVS_LocalConnect` +0xb1..) go into the
   records' team bytes in `LocalConnect::StartGame` / `Frame`; players 2-4's through a loop the first patch list had
   missed (found by a free-for-all watch run): their bytes went to the old records, so COMs kept `EntryAI`'s 2 and 3
   and team B's total stayed 0 (fixed in 0.4, 5 `Ea` sites).
@@ -1997,6 +1997,51 @@ window (4600 -> 240). The original game does it: the partner's hits, kills and d
 Fixed in `eight.rs` (`ADD_SCORE`): your points are sent as yours. Checked in a split-screen match: without it the table
 had 19200 of 31800 points earned (and the wrong team won), with it 14200 of 14200.
 Test: `REVS_EIGHT_SCORES=1` prints every `_AddScore`; their sum per player must be the table.
+
+### Teams of 3 and 4 (`teams.rs`, 2026-12-27)
+
+A Team match is 2 against 2, 3 against 3 or 4 against 4 (`teams::size`; `eight::players()` is twice that). Nothing in
+`teams.rs` acts in 2 against 2 or Free For All (`big`). Approved pictures: `out/mocks/0.6/leaderboard-profile/teams.png`,
+sizes in its `MEASURES.md`.
+
+- **Match screen:** the Players control steps the size (`step_players`). `<home>/port_players.txt` has Free For All's number on
+  line 1 and the size on line 2 (files from before 0.6 have line 1 only: 2). Data Reset: 4 and 2. `--players=4 / 6 / 8` sets both.
+  Another size: `teams::resized` (people keep their team, the last ones of a full team change over, COMs fill A, then B).
+  Up to `Grid` 2 a side the tall rows; above, `BIG_ROW`. A guest has the size from player 1's number (`set_both`: half of it).
+- **Loading list and results** use the same rows (`leaving`, `team_row`). `results::winners` adds everybody up: the game adds
+  P1-P4 only and has A win a draw; now a draw shows neither WIN nor LOSE, with 2 a side too.
+- **In the match:** the game knows one partner per player. Each player's team byte (their record + 4) is the only table:
+  `teams::give` writes P5-P8's (in player 1's window; guests have them from the lobby's message, `told`, and with `LoadData`, `came`), and the game's questions are answered
+  from it. "The" partner (helping, giving, combo): who needs help, else the nearest. The one shown (panel, HELP and DYING,
+  arrow): who needs help, else the first by number, so it doesn't change with every step. "Is this one my partner": the one
+  asked about. All partners: left out of the aim, the melee's area and own mines; told of a combo.
+- `_Check_RPCTouch` answers with bits of P1-P4 where the game looks up the player; one of P5-P8 takes P4's bit there
+  (`FOR_FOURTH`). `Heal` counts the heal for P1-P4 only: `HEAL_WHOM` does it for the others.
+- Computer players: the 3 nearest living opponents and one partner in the 4 places of `GM_Ai_DefParam` (`targets`).
+- `REVS_TEAM_LOG=1`: who frees, helps up, heals; hits on your partners; blasts on players; computer players' targets.
+
+**Rules kept as the original's pairs have them** (the user decides; each has one place):
+
+| Rule | Where to change it |
+|---|---|
+| Grenades hurt partners | `RangeDamage` 0xf3b14: `teams::on_enter` gets every player a blast reaches (`RANGE_DAMAGE`, now only logged); true there skips it |
+| Killing a fallen partner gives a kill's points | `OnKillPlayer` 0x130764 has no team check: not hooked yet |
+| The team's combo ends when any partner dies | the combo message to the partners, `teams::on_enter` `SEND` / `COMBO_SENT` |
+| Partners start far apart | the game's start places go by the player's number |
+
+**The lobby's message grew by a byte** (`Frame::Lobby`, 12, from player 1): `[0, number, COM bits, team bits, 4 devices, ..]`, a
+bit per player, 1 = B. Before the byte a guest showed P5-P8 in the teams it knew itself: with places changed by the marks,
+its rows stood in the wrong columns until the match loaded.
+
+**Online, not done** (the join-code play, `temp/online-*` when this was written):
+- `netcheck.rs` checks the length of `Frame::Lobby`: one more byte at 3 (the devices start at 4). Two versions don't mix.
+- `places::most()` keeps Team at 4: it must be 2 x `teams::size()`; the link limit "3 in Team" and the texts "Team is always 2
+  against 2" go. `people8.rs` skips Team in `on_enter` and `pass`.
+- The lobby's guests get the size from the number (`set_both`). A type that changes while guests are in the lobby needs the
+  number sent again.
+- `teams::give` asks `split::child()` whether this window is player 1's; online it must ask who hosts. Guests take P5-P8's teams
+  from the host's `LoadData`; the A / B marks for people at places 5-8 need the session's list (4 wide, `LC_TEAMS`) and P5-P8's.
+- Not tried: your own player at place 5-8 with partners (P4's bit, `FOR_FOURTH`, is shared with the online code's).
 
 ### Limits and open items
 

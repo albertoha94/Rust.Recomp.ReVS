@@ -596,7 +596,7 @@ fn start(w: u32, h: u32) -> Parent {
             .arg(format!("--fps={}", crate::settings::value(crate::settings::Key::FrameRate)))
             .arg(format!("--volume={}", crate::settings::value(crate::settings::Key::Volume)))
             // The number as it is now: it can change between sessions.
-            .arg(format!("--players={}", crate::eight::chosen().max(n)))
+            .arg(format!("--players={}", if crate::eight::team() { crate::eight::players() } else { crate::eight::chosen().max(n) }))
             // Every part in player 1's language (their saves keep their own).
             .arg(format!("--language={}", crate::lang::for_children(crate::host())))
             .stdin(Stdio::piped());
@@ -746,6 +746,7 @@ fn end(keep: bool) {
     crate::recolor::forget_others();
 
     crate::matchscr::forget_com();
+    crate::teams::forget();
     println!("split: back to one screen");
 }
 

@@ -67,8 +67,9 @@ Asked for: every selector in the format of the game's Control Settings page. Spe
 | Enter, A, a click on the value | The next value; after the last the first, except the aim speeds. |
 | Click on an arrow | One step. |
 | Left / Right | Move the box; on Control Settings, where nothing is beside a selector, they change the value. |
+| Players in Team | "2 against 2", "3 against 3", "4 against 4"; remembered apart from Free For All's number. |
 | No value further that way | That arrow is dark and does nothing, without a sound. |
-| It can't be changed (Players in Team, everything in the other players' parts) | No arrows, dimmed, the box passes over it. |
+| It can't be changed (everything in the other players' parts) | No arrows, dimmed, the box passes over it. |
 | Sound | The game's own for a changed value, once per change. |
 | The bar with the box on a selector | "Change" with its keys, no "Select". |
 
