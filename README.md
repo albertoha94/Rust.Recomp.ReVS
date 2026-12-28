@@ -233,6 +233,8 @@ and with others on this PC. Computer players fill the match up to the number you
   they are equal, neither team gets WIN or LOSE. As in the original's pairs, your shots pass through partners but
   explosions hurt them, and the team's combo ends when a partner dies.
 - A computer player gets nothing for hitting or killing its own partner, just like you.
+- When a computer player's grenade or mine takes a player down and their time runs out, the kill is that computer
+  player's (it was player 1's).
 - Everyone is on one PC: nobody can join from another window or computer (see "Local Match" above), and split-screen
   players only join their own player 1, also with other computers playing on the same network. touchHLE and the
   original game only know 4 players: if one ever gets into a lobby with 5-8, the host sends it away after a few

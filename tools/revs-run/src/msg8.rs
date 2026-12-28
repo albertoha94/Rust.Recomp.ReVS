@@ -39,6 +39,9 @@
 //! grenade or mine it was is in 3 more bits, as player + 1: player 8's is
 //! lost there and the Damage it answers with has 2 bits. The owner is noted
 //! where the blast starts (`blast_owner`) and goes as the tag's third byte.
+//! The receiver keeps the sender as who hit you last: for a computer player's
+//! grenade that is the host. Without a noted owner, `named_owner` takes the
+//! one in those 3 bits.
 //!
 //! REVS_MSG8=1 (research): every frame and every read that the 2 bits
 //! couldn't hold, printed.
@@ -174,7 +177,7 @@ pub fn at(h: &Host, c: &mut Cpu, at: u32) {
 }
 
 /// Code patch `Field`.
-pub fn field(_h: &Host, c: &mut Cpu, at: u32, v: u32, wide: bool) -> u32 {
+pub fn field(h: &Host, c: &mut Cpu, at: u32, v: u32, wide: bool) -> u32 {
     if !wide {
         if at == MSG_ATTACK_TARGET_PACK {
             *PENDING_TARGET.lock().unwrap() = Some(v);
@@ -192,6 +195,9 @@ pub fn field(_h: &Host, c: &mut Cpu, at: u32, v: u32, wide: bool) -> u32 {
                 println!("msg8: read at {at:#x}: {low} -> {p} (a blast's owner)");
             }
             return p;
+        }
+        if at == BLAST_HIT_BY {
+            return named_owner(h.rd8(c.r[4] + 1), crate::eight::players()).unwrap_or(low);
         }
     }
     if at == MSG_ATTACK_SEND_TO {
@@ -231,6 +237,12 @@ fn owner_of(ty: u32, byte1: u8) -> Option<u32> {
         return None;
     }
     BLAST_OWNER.lock().unwrap().filter(|&p| (p + 1) & 7 == byte1 as u32 & 7)
+}
+
+/// The owner a blast names in its second byte (low 3 bits: the owner + 1,
+/// 0: nobody), if that is one of the match's `players`.
+fn named_owner(byte1: u8, players: u32) -> Option<u32> {
+    (byte1 as u32 & 7).checked_sub(1).filter(|&p| p < players)
 }
 
 /// The owner of the blast being read (`hit_by`: in the blast's own reading,
@@ -433,6 +445,17 @@ mod tests {
         assert_eq!(blast_read(f.iter(), true), None);
         f.push(Frame { sp: 50, sender: 1, ty: DAMAGE, target: None, attacker: None, wrapped: false });
         assert_eq!(blast_read(f.iter(), false), None);
+    }
+
+    #[test]
+    fn a_blast_without_a_tag_names_its_owner_itself() {
+        // P3's grenade (bits 3-5: the kind, bit 7: more), sent by the host.
+        assert_eq!(named_owner(0x80 | 2 << 3 | 3, 4), Some(2));
+        assert_eq!(named_owner(1, 4), Some(0));
+        // Nobody's, or not a player of this match: the sender is kept.
+        assert_eq!(named_owner(0x80 | 2 << 3, 8), None);
+        assert_eq!(named_owner(5, 4), None);
+        assert_eq!(named_owner(5, 5), Some(4));
     }
 
     #[test]

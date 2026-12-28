@@ -1691,6 +1691,11 @@ Matches with 4 players behave as before.
   `OwnerToPeer` 0xec920): player 5's were nobody's, 6-8's players 1-3's; eight.rs answers for 5-8. A blast is sent
   as the window's own player with its owner + 1 in 3 bits (player 8's lost): the owner is noted at `Set_RangeDamage`
   (msg8.rs `blast_owner`) and used where the Damage it answers with is read; between windows it is the tag's third byte.
+- **Who a blast's kill belongs to** (fixed 2026-12-28): the receiver (`BioVS_PrtAttackRange::OnRecieve`) takes the owner from
+  the 3 bits for the Damage, but keeps the message's sender as who hit you last (+0x500, 0x18b338). The host sends its computer
+  players' blasts as player 1, so when a person in another window went down and their time ran out, player 1 got the kill,
+  the points and the Profile entry. The owner in the 3 bits is used now (`named_owner`; the tag's for players 5-8). Bits 0
+  or a number past the match's players: the sender, as before. A flash (kind 3) is never kept as who hit you.
 - **Grenades on the floor** (fixed 2026-12-22; the user: "when it reaches the floor it seems to keep on sliding"). A grenade that
   touches something asks whether it is the stage (box 7, now 11: `_MainMove_Gren` 0xecba8) and then takes the ground's slope from the
   stage's object (box 7's place in the ObjBox table, read directly: 0xecbd4); on a floor the handler (`_Main_Move_Gren` 0xfb9dc) divides its speed by 1.5 every step. Both were missed when the boxes moved (with only
@@ -2079,7 +2084,7 @@ its rows stood in the wrong columns until the match loaded.
   (`rank_6_8.png`, `tools/make-rank-art.ps1`), French "6e".., Spanish "6º".., Chinese "第6名".. (simplified and
   traditional share one; `rank_6_8_fr.png` / `_es` / `_zh`, `tools/make-rank-art-lang.ps1 -Lang fr|es|zh`).
 - Only stage 2 (the village) has barrels (2 a match). A barrel belongs to the window that processed the hit, never
-  to a bot, and credits nobody.
+  to a bot: when a computer player's shot or grenade sets it off, its hits and kills are player 1's (seen 2026-12-28).
 - The host waits ~10 s (wall clock) for each guest to load and then drops it; only an overloaded PC reaches it.
 
 ### Test switches (8 players)
