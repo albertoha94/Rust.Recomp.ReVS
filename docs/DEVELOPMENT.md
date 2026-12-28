@@ -1583,6 +1583,8 @@ Spec `out/plans/how-to-play.md` (layout A), texts `out/plans/how-to-play-texts.m
   (not `OnRescueAlly`: a computer player's help calls it too). A computer partner answers inside the call itself, in the helper's step 0;
   a person's answer comes in step 1: both count, as for the game. Healed (Team, not yourself): `OnHealAlly` 0x12f864 from `Heal`. Given:
   `OnPassItem` 0x12fa0c.
+- For victims 5-8 `eight.rs` runs `OnKillPlayer` inside its own hook, so its entry is seen twice: `stats::on_kill` counts the outer call only
+  (`eight::in_kill`; fixed 2026-12-27, before it a kill of P5-P8 counted twice in `people` and `weapons`, not in `kills`).
 - **Weapons**: the game doesn't keep them. A player: `BioVS_PrtDamage::OnRecieve` (0x79720) calls `OnKillPlayer` from 0x79c90, its message at its
   frame's +0x80: byte 1 bits 3-4 the kind (0 physical, 1 gun, 2 knife, 3 blast; bit 7: a blast too), byte 2 bit 0 flash, byte 4 the gun (item number).
   A creature: `OnDefeatCreature` (0x12ffb4) comes inside the damage function, just before the hit's own `OnHitWeapon` / `Knife` / `Bomb` /

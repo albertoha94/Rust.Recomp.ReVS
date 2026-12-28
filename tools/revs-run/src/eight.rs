@@ -925,6 +925,11 @@ pub fn add_bot_score(h: &Host, c: &mut Cpu, p: u32, points: i32) {
 /// Kills of players 4-7, by killer (player number) and victim.
 static KILLS: std::sync::Mutex<[[u32; 8]; 8]> = std::sync::Mutex::new([[0; 8]; 8]);
 static IN_KILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `KILL_PLAYER` calls the game's own function again (players 5-8 as victims):
+/// the same kill comes through the hooks a second time.
+pub fn in_kill() -> bool {
+    IN_KILL.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// How many times player `by` killed player `of` (4-7) this match.
 pub fn kills(by: u32, of: u32) -> u32 {

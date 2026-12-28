@@ -531,7 +531,7 @@ pub fn left() {
 pub fn on_kill(h: &Host, c: &Cpu) {
     let own = crate::recolor::local_player() as u32;
     let (by, victim, lr) = (h.rd32(c.r[0]), c.r[1], c.r[14]);
-    if by != own || victim > 7 || victim == own || !crate::leaderboard::here(h) {
+    if by != own || victim > 7 || victim == own || crate::eight::in_kill() || !crate::leaderboard::here(h) {
         return;
     }
     let mut raw = [0u8; 5];
