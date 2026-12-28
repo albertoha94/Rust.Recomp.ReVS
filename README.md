@@ -232,6 +232,7 @@ and with others on this PC. Computer players fill the match up to the number you
   them: whoever needs help. You can rescue, heal and give items to any partner. The teams' totals count everybody; when
   they are equal, neither team gets WIN or LOSE. As in the original's pairs, your shots pass through partners but
   explosions hurt them, and the team's combo ends when a partner dies.
+- A computer player that finishes off its own fallen partner gets nothing for it, just like you.
 - Everyone is on one PC: nobody can join from another window or computer (see "Local Match" above), and split-screen
   players only join their own player 1, also with other computers playing on the same network. touchHLE and the
   original game only know 4 players: if one ever gets into a lobby with 5-8, the host sends it away after a few

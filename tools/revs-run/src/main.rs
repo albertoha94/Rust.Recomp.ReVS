@@ -1089,7 +1089,7 @@ fn trace_setup() {
     add_hook(MIS_DRAW);
     add_hook(stack::GET_ITEM);
     pause8::HOOKS.into_iter().for_each(add_hook);
-    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain(stats::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS, loadscr::FADE_OUT]).chain(laser::HOOKS).chain(teams::HOOKS).chain(eight::HOOKS).chain(lang::HOOKS).chain(langpage::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME, ctlpage::RENDER]) {
+    for a in recolor::HOOKS.into_iter().chain(font::HOOKS).chain(records::HOOKS).chain(stats::HOOKS).chain([split::GET_PROF_NAME, split::SET_GAME_PLAYERS, net::MATCHING_IS_NETWORK, net::GCLITE_ADD_SCORE]).chain([flow::JUMP_NEXT, flow::TIMER_MS, loadscr::FADE_OUT]).chain(laser::HOOKS).chain(teams::HOOKS).chain(teams::PAYS).chain(eight::HOOKS).chain(lang::HOOKS).chain(langpage::HOOKS).chain(melee8::HOOKS).chain([rows8::TRA_RENDER, rows8::LOAD_RENDER]).chain(player::hooks()).chain(enemies::hooks()).chain([matchscr::TRA_FRAME, matchscr::LOBBY_FRAME, ctlpage::RENDER]) {
         add_hook(a);
     }
     watch::setup();
@@ -1256,6 +1256,9 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         return 1;
     }
     if addr == net::GCLITE_ADD_SCORE && net::on_add_score() {
+        return 1;
+    }
+    if teams::PAYS.contains(&addr) && teams::pays_nothing(host(), &mut *c, addr) {
         return 1;
     }
     if addr == eight::KILL_PLAYER {

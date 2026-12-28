@@ -2009,7 +2009,7 @@ Test: `REVS_EIGHT_SCORES=1` prints every `_AddScore`; their sum per player must 
 ### Teams of 3 and 4 (`teams.rs`, 2026-12-27)
 
 A Team match is 2 against 2, 3 against 3 or 4 against 4 (`teams::size`; `eight::players()` is twice that). Nothing in
-`teams.rs` acts in 2 against 2 or Free For All (`big`). Approved pictures: `out/mocks/0.6/leaderboard-profile/teams.png`,
+`teams.rs` acts in 2 against 2 or Free For All (`big`), except `pays_nothing` (Team, any size). Approved pictures: `out/mocks/0.6/leaderboard-profile/teams.png`,
 sizes in its `MEASURES.md`.
 
 - **Match screen:** the Players control steps the size (`step_players`). `<home>/port_players.txt` has Free For All's number on
@@ -2026,14 +2026,21 @@ sizes in its `MEASURES.md`.
 - `_Check_RPCTouch` answers with bits of P1-P4 where the game looks up the player; one of P5-P8 takes P4's bit there
   (`FOR_FOURTH`). `Heal` counts the heal for P1-P4 only: `HEAL_WHOM` does it for the others.
 - Computer players: the 3 nearest living opponents and one partner in the 4 places of `GM_Ai_DefParam` (`targets`).
-- `REVS_TEAM_LOG=1`: who frees, helps up, heals; hits on your partners; blasts on players; computer players' targets.
+- **A fallen partner ended by their own team pays nothing** (the user's rule, 2026-12-27). For a person that is the original:
+  `BioVS_PrtDamage::OnRecieve` 0x79720 goes another way at 0x79cc8 when the one hit is their partner (no points, menace,
+  combo time or kill). It asks that only when the player acting is the window's own, so a computer player was paid as for
+  an opponent. `teams::pays_nothing` skips those calls for it: `OnKillPlayer` 0x130764 (points, every 10th kill's bonus,
+  revenge / avenge, combo step, Player Kills; the leaderboard reads the same counts) and the last hit's own (`stats::HITS`:
+  points, menace, combo time). Running out of time after the blast comes as the same message. The victim's side isn't
+  touched. Not changed: a computer player's hits on a partner who still stands pay it,
+  the one that brings them down too (the message's kill bit, byte 1 bit 0, tells them apart).
+- `REVS_TEAM_LOG=1`: computer players' ends of partners that paid nothing; who frees, helps up, heals; hits on your partners; blasts on players; computer players' targets.
 
 **Rules kept as the original's pairs have them** (the user decides; each has one place):
 
 | Rule | Where to change it |
 |---|---|
 | Grenades hurt partners | `RangeDamage` 0xf3b14: `teams::on_enter` gets every player a blast reaches (`RANGE_DAMAGE`, now only logged); true there skips it |
-| Killing a fallen partner gives a kill's points | `OnKillPlayer` 0x130764 has no team check: not hooked yet |
 | The team's combo ends when any partner dies | the combo message to the partners, `teams::on_enter` `SEND` / `COMBO_SENT` |
 | Partners start far apart | the game's start places go by the player's number |
 

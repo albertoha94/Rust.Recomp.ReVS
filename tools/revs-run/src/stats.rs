@@ -469,6 +469,9 @@ const HIT_FROM_MESSAGE: u32 = 0x79b98;
 /// What you hit each player with last, for a death by running out of time.
 static LAST_HIT: Mutex<[Option<String>; 8]> = Mutex::new([None, None, None, None, None, None, None, None]);
 
+/// All of an attacker's own calls for a hit.
+pub const HITS: [u32; 6] = [HIT_GRAPPLE, HIT_FLASH, HIT_BOMB, HIT_KNIFE, HIT_WEAPON, HIT];
+
 /// The damage message being read in `OnRecieve`'s frame at `sp`.
 fn message(h: &Host, sp: u32) -> [u8; 5] {
     let at = h.rd32(sp + MESSAGE_AT);
