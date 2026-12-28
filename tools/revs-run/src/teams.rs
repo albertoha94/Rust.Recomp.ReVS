@@ -1,6 +1,6 @@
 //! Teams of 3 and 4, chosen on the Match screen (matchscr.rs). Nothing here
 //! acts outside a Team match, or in 2 against 2 except `pays_nothing`: a
-//! computer player that ends its own fallen partner gets nothing for it, as a
+//! computer player gets nothing for hitting or killing its own partner, as a
 //! person never did (the user's rule, 2026-12-27).
 //!
 //! The game knows pairs: `BioVS_Protocol::GetTeamMate` answers one partner,
@@ -496,37 +496,53 @@ pub fn mine_skips(owner: u32, p: u32) -> bool {
     big() && proto != 0 && same(crate::host(), proto, owner, p)
 }
 
-// ---- A fallen partner ended by a computer player ----
+// ---- A partner hit or killed by a computer player ----
 
 /// `BioVS_PrtDamage::OnRecieve(message)`: a player hit, or killed, by the
 /// player acting; where its frame has the message.
 const ON_DAMAGE: (u32, u32) = (0x79720, 3712);
 const DAMAGE_MESSAGE: u32 = 0x80;
+/// `GM_Obj_ChBase::Set_AimDamage`: pays a computer player itself for its
+/// shot, knife or melee on the window's own player (the message is for the
+/// others).
+const ON_AIM_DAMAGE: (u32, u32) = (0xf17d8, 7172);
 
-/// What pays an attacker for the end of a player: the kill, and the hit that
-/// made it.
+/// All that pays an attacker for a hit on a player, or for their end.
 pub const PAYS: [u32; 7] = {
     let h = crate::stats::HITS;
     [crate::eight::KILL_PLAYER, h[0], h[1], h[2], h[3], h[4], h[5]]
 };
 
-/// A Damage message's hit ended somebody (byte 1 bit 0). Byte 2 bit 1 only
-/// says that they have no health left: a hit that brings them down has it too.
-fn ends(m: [u8; 2]) -> bool {
-    m[1] & 1 != 0
+/// Who a call from `lr` that pays for a hit is about.
+#[derive(Debug, PartialEq)]
+enum Hit {
+    /// The sender of the Damage message being read.
+    Sender,
+    /// The window's own player.
+    Own,
+}
+/// None: a hit on a creature (the same functions pay for those).
+fn hit_of(lr: u32) -> Option<Hit> {
+    let within = |(at, size): (u32, u32)| (at..at + size).contains(&lr);
+    if within(ON_DAMAGE) {
+        Some(Hit::Sender)
+    } else {
+        within(ON_AIM_DAMAGE).then_some(Hit::Own)
+    }
 }
 
-/// At the entry of a `PAYS` function; true: skipped, because it is for ending
-/// a partner who was down. The original pays a person nothing for that
+/// At the entry of a `PAYS` function; true: skipped, because the one hit is
+/// the attacker's partner. The original pays a person nothing for that
 /// (`OnRecieve` 0x79cc8 leaves before), but a computer player like for an
-/// opponent: `OnKillPlayer` (points, the bonus of every 10th kill, revenge and
-/// avenge, a step of the combo, the counts), and before it the hit's points,
-/// menace and time for the combo. All that happens to the victim is elsewhere.
-/// (Its hits on a partner who stands, and the one that brings them down, still
-/// pay it.)
+/// opponent: a hit's points, menace and time for the combo, and for a kill
+/// `OnKillPlayer` (points, the bonus of every 10th, revenge and avenge, a step
+/// of the combo, the counts). These functions do nothing else for a computer
+/// player; the damage, the fall, sounds and all of the victim's side are
+/// elsewhere.
 pub fn pays_nothing(h: &Host, c: &mut Cpu, addr: u32) -> bool {
     let (kill, sp) = (addr == crate::eight::KILL_PLAYER, c.r[13]);
-    if !crate::eight::team() || !(kill || (ON_DAMAGE.0..ON_DAMAGE.0 + ON_DAMAGE.1).contains(&c.r[14])) {
+    let hit = hit_of(c.r[14]);
+    if !crate::eight::team() || !(kill || hit.is_some()) {
         return false;
     }
     let proto = protocol(h, c);
@@ -534,19 +550,14 @@ pub fn pays_nothing(h: &Host, c: &mut Cpu, addr: u32) -> bool {
         return false;
     }
     let by = h.rd32(c.r[0]);
-    let victim = if kill {
-        c.r[1]
-    } else {
-        let at = h.rd32(sp + DAMAGE_MESSAGE);
-        let m = [0, 1].map(|k| h.rd8(at + k));
-        if !ends(m) {
-            return false;
-        }
-        crate::msg8::sender(sp, m[0] as u32)
+    let victim = match hit {
+        _ if kill => c.r[1],
+        Some(Hit::Sender) => crate::msg8::sender(sp, h.rd8(h.rd32(sp + DAMAGE_MESSAGE)) as u32),
+        _ => own(h, proto),
     };
     let nothing = same(h, proto, by, victim);
     if nothing && log() {
-        println!("teams: P{} ends partner P{}: {addr:#x} pays nothing f{}", by + 1, victim + 1, frame(h));
+        println!("teams: P{} {} partner P{}: {addr:#x} pays nothing f{}", by + 1, if kill { "kills" } else { "hits" }, victim + 1, frame(h));
     }
     nothing
 }
@@ -699,16 +710,18 @@ mod tests {
     }
 
     #[test]
-    fn a_hit_that_ends_somebody() {
-        // Whose end pays: 2 against 2 (the record of a player who isn't there
+    fn a_hit_on_a_partner_pays_nothing() {
+        // Who pays: 2 against 2 (the record of a player who isn't there
         // counts for nothing), 4 against 4 with places changed.
         let pays = |t: [u8; 8], n, by, of| !mates(by, of, n, |p| t[p as usize]);
         assert!(!pays(first(2), 4, 0, 1) && !pays(first(2), 4, 3, 2));
         assert!(pays(first(2), 4, 0, 2) && pays(first(2), 4, 2, 4) && pays(first(2), 4, 1, 1));
         let t = [0, 1, 0, 0, 0, 1, 1, 1];
         assert!(!pays(t, 8, 0, 4) && !pays(t, 8, 5, 1) && pays(t, 8, 0, 1) && pays(t, 8, 7, 4));
-        // Messages of a melee: the hit that brings down, the one that ends.
-        assert!(!ends([0x7a, 0x20]) && ends([0x7a, 0x21]));
+        // Where the calls come from: the Damage message (0x79d3c OnHitBomb,
+        // 0x79b94 OnHit), a computer player's shot at you (0xf2f54), your
+        // grenade on a creature (0xf4b14: not a player).
+        assert_eq!([0x79d40, 0x79b98, 0xf2f58, 0xf4b18].map(hit_of), [Some(Hit::Sender), Some(Hit::Sender), Some(Hit::Own), None]);
         // Every call that pays is looked at, once: the kill, all hits.
         assert_eq!(PAYS.len(), 1 + crate::stats::HITS.len());
         assert!(PAYS.iter().enumerate().all(|(k, a)| !PAYS[..k].contains(a)));

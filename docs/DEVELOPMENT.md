@@ -2026,15 +2026,16 @@ sizes in its `MEASURES.md`.
 - `_Check_RPCTouch` answers with bits of P1-P4 where the game looks up the player; one of P5-P8 takes P4's bit there
   (`FOR_FOURTH`). `Heal` counts the heal for P1-P4 only: `HEAL_WHOM` does it for the others.
 - Computer players: the 3 nearest living opponents and one partner in the 4 places of `GM_Ai_DefParam` (`targets`).
-- **A fallen partner ended by their own team pays nothing** (the user's rule, 2026-12-27). For a person that is the original:
-  `BioVS_PrtDamage::OnRecieve` 0x79720 goes another way at 0x79cc8 when the one hit is their partner (no points, menace,
-  combo time or kill). It asks that only when the player acting is the window's own, so a computer player was paid as for
-  an opponent. `teams::pays_nothing` skips those calls for it: `OnKillPlayer` 0x130764 (points, every 10th kill's bonus,
-  revenge / avenge, combo step, Player Kills; the leaderboard reads the same counts) and the last hit's own (`stats::HITS`:
-  points, menace, combo time). Running out of time after the blast comes as the same message. The victim's side isn't
-  touched. Not changed: a computer player's hits on a partner who still stands pay it,
-  the one that brings them down too (the message's kill bit, byte 1 bit 0, tells them apart).
-- `REVS_TEAM_LOG=1`: computer players' ends of partners that paid nothing; who frees, helps up, heals; hits on your partners; blasts on players; computer players' targets.
+- **Hitting or killing a partner pays nothing** (the user's rule, 2026-12-27). For a person that is the original:
+  `BioVS_PrtDamage::OnRecieve` 0x79720 goes another way at 0x79cc8 when the one hit is their partner, before any kind of
+  hit is told apart (no points, menace, combo time or kill; a person's shots, knife and melee pay at once only for
+  creatures). It asks that only when the player acting is the window's own, so a computer player was paid as for an
+  opponent. `teams::pays_nothing` skips those calls for it: the hit's own (`stats::HITS`: points, menace, combo time, the
+  hit counts of the results' pages) and `OnKillPlayer` 0x130764 (points, every 10th kill's bonus, revenge / avenge, combo
+  step, Player Kills; the leaderboard reads the same counts). Its shot, knife or melee on the window's own player pays in
+  `Set_AimDamage` 0xf17d8 without a message: covered too, though partners are left out of the aim and the melee. The
+  functions do nothing else for a computer player; damage, fall, sounds and the victim's own menace are elsewhere.
+- `REVS_TEAM_LOG=1`: computer players' hits on partners and kills of them that paid nothing; who frees, helps up, heals; hits on your partners; blasts on players; computer players' targets.
 
 **Rules kept as the original's pairs have them** (the user decides; each has one place):
 
