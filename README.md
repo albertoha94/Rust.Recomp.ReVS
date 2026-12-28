@@ -235,6 +235,8 @@ and with others on this PC. Computer players fill the match up to the number you
 - A computer player gets nothing for hitting or killing its own partner, just like you.
 - When a computer player's grenade or mine takes a player down and their time runs out, the kill is that computer
   player's (it was player 1's).
+- In split-screen, a computer player's hits on players 2-4 count once, with all their points and in the menace bar. Before, some counted
+  twice or not at all, and those of player 8's grenades went to player 1.
 - Everyone is on one PC: nobody can join from another window or computer (see "Local Match" above), and split-screen
   players only join their own player 1, also with other computers playing on the same network. touchHLE and the
   original game only know 4 players: if one ever gets into a lobby with 5-8, the host sends it away after a few

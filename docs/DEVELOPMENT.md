@@ -1707,7 +1707,21 @@ Matches with 4 players behave as before.
   own players still have 2 bits). The tag tells about the message inside (msg8.rs `inside`); before, a guest's hits
   on players 5-8 named 1-4 and did nothing, and a guest hit by player 7 or 8 also gave the points and the kill to
   player 3 or 4. A guest already sends the points it counts for a bot (`Frame::Score`), so the host skips the same
-  points when its bot reads that Damage (`reading_guest_damage`).
+  points when its bot reads that Damage (`reading_guest_damage`). In a split-screen this is different, see the next point.
+- **A computer player's hits in a split-screen** (fixed 2026-12-28). The game counts a computer player's hit on another window's
+  player twice: in that window as it takes the Attack (`Set_AimDamage` 0xf17d8, only the computer's: gun and knife hits, kills, the bar)
+  and in player 1's as it reads the Damage sent back (`BioVS_PrtDamage::OnRecieve` 0x79720: everything). So P2-P4 got
+  gun and knife hits, kills and the bar twice; for P5-P8 player 1's window left out all it read there, and melee hits, blasts and
+  the bonus of a full bar were lost. Now player 1's window counts, and the others leave a computer player's points and bar to it (`left_to_first`,
+  `ADD_SCORE`, `ADD_MENACE`). `split::counts_in_one`: only in a split-screen, whose windows are all this program.
+  In a Local Match with other PCs, which may have older copies, both stay as they were.
+  The original pays a computer player differently by whom it hits: the window's own player (`Set_AimDamage`) gun and knife
+  never with the weak point's factor and nothing for melee or a blast; anybody else (the Damage) twice for a weak point (bit 5 of byte 1), 400 / 800 for melee,
+  500 for a grenade. The same forced hit gave 200 and 400. (Gun and knife points also depend on the weapon and on `IsStealth`, twice.)
+  For a gun or knife hit on player 2-4 the weak point is taken out (`msg8::without_weak_point`), so a hit on you and one on them pay the same;
+  melee pays as the Damage says. Computer players among themselves: as in the original.
+- **Player 8's grenades and mines**: a blast's owner is packed as number + 1 in 3 bits, so 8 is 0 and the Damage another window sends back names
+  player 1, who got the points and the kill. Its tag knows (`Frame::p8s_blast`); split-screen only as well.
 - **Bots 5-8's models**: `GM_CtrlMain_Data` has no free slots, so the bots get a second one (`eight.rs`
   `load_bots`): the game's constructor, then the game's own `Create_ChRPC(bot data, 3..6)` right after its
   `Create_ChRPC(.., 2)`. It mirrors the game's `Term_Extra` and is ended and made again each match. `Get_ChUseMdl`
@@ -1878,7 +1892,7 @@ Matches with 4 players behave as before.
   | `Tag` (8) | 3 bytes before a Data frame whose sender, Attack target or Damage attacker is player 5-8 |
   | `Players8` (9) | the host's records of players 5-8, sent before `LoadData` (unrolled for 4); the guest writes them in |
   | `Relay` (10) | a guest is connected to the host only: a message for another guest goes through the host |
-  | `Score` (11) | a guest's points for a bot go to the host (`ADD_SCORE`, `add_bot_score`); a bot's score changes in the host's window only |
+  | `Score` (11) | a guest's points for a bot go to the host (`ADD_SCORE`, `add_bot_score`); a bot's score changes in the host's window only. Not used in a split-screen |
   | `Pause` (13) | the pause for everyone (pause8.rs) |
 
   The game credits a hit in the victim's window and sends whole scores, so without `Score` several windows wrote

@@ -63,7 +63,8 @@
 //!   credits an attacker with its hits on its own player: in Local Match a
 //!   guest credits bots too. Those points go to the host instead
 //!   (`ADD_SCORE`, gamekit.rs `Frame::Score`, `add_bot_score`): a bot's
-//!   score changes in the host's window only.
+//!   score changes in the host's window only. In a split-screen the first
+//!   window counts every hit of a computer player itself (`left_to_first`).
 //! - Team battle: played by 4 (`TEAM_BATTLE`, `update_team`).
 //! - The score list (`GM_CtrlLyt_Score`): 4 `ScoreInfo` rows, each its own
 //!   layout (`Sub_lytScore1..4`, 20 points apart). When the game draws row
@@ -886,9 +887,31 @@ fn is_ready(h: &mut Host, c: &mut Cpu) -> bool {
     true
 }
 
-pub const HOOKS: [u32; 59] = [IS_READY, SET_JOIN_PEOPLE, LOC_CHAR_GET, LOC_CHAR_SET, SET_MY_CHAR, PEER_TO_OWNER, OWNER_TO_PEER, CH_RANGE_DAMAGE_POS, ENTRY_AI, NAME_UNCODE, SHOW_MESSAGE, BARREL_EXPLODE, FIX_AIM_DAMAGE, FIX_RANGE_DAMAGE, FIX_NORMAL_MAIN, FIX_SET_STATE, CH_RANGE_DAMAGE, TRAP_ENTRY, TRA_CHANGE, TRA_CHAR_GET, TRA_CHAR_SET, TRA_RESET, CREATE_CH_RPC, DATA_DTOR, DATA_TERM, DATA_TERM_EXTRA, DATA_PURGE_TEX, FIX_ENTRY, MINE_SET_OWNER, MINE_GET_OWNER, MINE_EXPLODE, MSG_SEND, LOAD_SEND, LOAD_RECV, RPC_SET_CH, PL_SET_CH, MVT_ENTRY, CH_USE_MDL, SET_MARKER, GET_LANGUAGE, CH_DRAW, HIT_GUN, PLAYER_TO_BOX, UPDATE_LOOK, FIX_OBJ_STATE, GET_RPC_PLAYER_NO, GET_RPC_IDX, BOX_TO_PLAYER, GET_USE_BOX_ID, RPC_INIT, TRA_CHAR_ID, FIELD_CTOR, OBJBOX_CTOR, GET_EVE_HANDLER, EVE_CLEAR, SCORE_LIST_DRAW, ROW_DRAW, KILL_PLAYER, ADD_SCORE];
+pub const HOOKS: [u32; 60] = [ADD_MENACE, IS_READY, SET_JOIN_PEOPLE, LOC_CHAR_GET, LOC_CHAR_SET, SET_MY_CHAR, PEER_TO_OWNER, OWNER_TO_PEER, CH_RANGE_DAMAGE_POS, ENTRY_AI, NAME_UNCODE, SHOW_MESSAGE, BARREL_EXPLODE, FIX_AIM_DAMAGE, FIX_RANGE_DAMAGE, FIX_NORMAL_MAIN, FIX_SET_STATE, CH_RANGE_DAMAGE, TRAP_ENTRY, TRA_CHANGE, TRA_CHAR_GET, TRA_CHAR_SET, TRA_RESET, CREATE_CH_RPC, DATA_DTOR, DATA_TERM, DATA_TERM_EXTRA, DATA_PURGE_TEX, FIX_ENTRY, MINE_SET_OWNER, MINE_GET_OWNER, MINE_EXPLODE, MSG_SEND, LOAD_SEND, LOAD_RECV, RPC_SET_CH, PL_SET_CH, MVT_ENTRY, CH_USE_MDL, SET_MARKER, GET_LANGUAGE, CH_DRAW, HIT_GUN, PLAYER_TO_BOX, UPDATE_LOOK, FIX_OBJ_STATE, GET_RPC_PLAYER_NO, GET_RPC_IDX, BOX_TO_PLAYER, GET_USE_BOX_ID, RPC_INIT, TRA_CHAR_ID, FIELD_CTOR, OBJBOX_CTOR, GET_EVE_HANDLER, EVE_CLEAR, SCORE_LIST_DRAW, ROW_DRAW, KILL_PLAYER, ADD_SCORE];
 /// `GM_CtrlMain_EventHandler::_AddScore(long)` (REVS_EIGHT_SCORES).
 const ADD_SCORE: u32 = 0x12aa7c;
+/// `GM_CtrlMain_EventHandler::_AddMenacePoint(points, percent)`: the bar.
+const ADD_MENACE: u32 = 0x12f0fc;
+
+/// Whether the computer plays `p`: as the game asks (`IsConnected`: its entry
+/// is no other window's), never your own player.
+fn com(h: &Host, protocol: u32, p: u32) -> bool {
+    use crate::matchscr::{ENTRY_ID, ENTRY_SIZE};
+    if protocol == 0 || !(1..8).contains(&p) || p == h.rd32(protocol + OWN_PEER) {
+        return false;
+    }
+    let e = protocol + ENTRY_ID + ENTRY_SIZE * p;
+    let id = (h.rd32(e) as u64 | (h.rd32(e + 4) as u64) << 32) as i64;
+    (-7..=0).contains(&id)
+}
+
+/// Points or bar for the player of `handler` that this window leaves to
+/// player 1's: a computer player's, in the split-screen's other windows. The
+/// game counts its hit on their player here too, and in player 1's window as
+/// that reads the Damage sent back (which also has the melee hits and blasts).
+fn left_to_first(h: &Host, handler: u32) -> bool {
+    crate::split::counts_in_one() && crate::gamekit::is_guest() && com(h, crate::msg8::protocol(), h.rd32(handler))
+}
 fn scores_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("REVS_EIGHT_SCORES").is_some())
@@ -1866,6 +1889,10 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
                 let sp = c.r[13];
                 println!("eight score: handler of P{} +{} acting {} own {} protocol {:#x} from {:#x} f{}; stack {:x?}", h.rd32(c.r[0]) + 1, c.r[1] as i32, acting as i32, own as i32, crate::msg8::protocol(), c.r[14], h.gfx.as_ref().map_or(0, |g| g.frames), (0..40).map(|k| h.rd32(sp + 4 * k)).filter(|&v| (0x4000..0x31e000).contains(&v)).take(8).collect::<Vec<_>>());
             }
+            if left_to_first(h, c.r[0]) {
+                return true;
+            }
+            // A Local Match with other PCs:
             // A guest's game credits a bot (5-8) with the hits on its own
             // player: the host adds them instead (`add_bot_score`), so a
             // bot's score changes in one window only and every window gets
@@ -1877,7 +1904,7 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
                 return true;
             }
             // The bot also reads that guest's Damage here: the same points.
-            if layout() && (4..8).contains(&p) && crate::msg8::reading_guest_damage(c.r[13]) {
+            if layout() && (4..8).contains(&p) && !crate::split::counts_in_one() && crate::msg8::reading_guest_damage(c.r[13]) {
                 return true;
             }
             // The game's own fault, with a computer player as your partner: its
@@ -1898,6 +1925,7 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
             }
             false
         }
+        ADD_MENACE => left_to_first(h, c.r[0]),
         KILL_PLAYER => {
             use std::sync::atomic::Ordering::Relaxed;
             let (this, victim) = (c.r[0], c.r[1]);

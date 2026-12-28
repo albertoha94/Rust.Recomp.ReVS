@@ -548,6 +548,13 @@ pub fn group() -> Option<String> {
     }
 }
 
+/// A computer player's hits on every window's player are counted in player 1's
+/// window only (eight.rs `ADD_SCORE`): in a split-screen, whose windows are all
+/// this program. A Local Match with other PCs may have older copies in it.
+pub fn counts_in_one() -> bool {
+    group().is_some()
+}
+
 /// `group` of the child whose shared memory has this name.
 fn group_of(shm: &str) -> String {
     shm.rsplit_once('-').map_or(shm, |(g, _)| g).to_string()

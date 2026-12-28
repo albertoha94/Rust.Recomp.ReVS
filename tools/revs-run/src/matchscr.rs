@@ -1856,8 +1856,8 @@ const LC_HOST: u32 = 4;
 /// `BioVS_LocalConnect::GetMyIdx()`.
 const GET_MY_IDX: u32 = 0xaa1a8;
 /// The protocol's entries of the players: peer ID (i64), name.
-const ENTRY_ID: u32 = 0x14;
-const ENTRY_SIZE: u32 = 0x38;
+pub const ENTRY_ID: u32 = 0x14;
+pub const ENTRY_SIZE: u32 = 0x38;
 
 // ---- What player 1's window tells the others ----
 

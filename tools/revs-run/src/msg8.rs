@@ -79,6 +79,10 @@ struct Frame {
     attacker: Option<u32>,
     /// Inside a `BioVS_PrtAiData`.
     wrapped: bool,
+    /// From another window: hurt by player 8's grenade or mine. A blast's owner
+    /// is packed as the number + 1, 8 is 0 there, so the Damage names player
+    /// 1; its tag knows.
+    p8s_blast: bool,
 }
 
 static FRAMES: Mutex<Vec<Frame>> = Mutex::new(Vec::new());
@@ -142,7 +146,7 @@ pub fn at(h: &Host, c: &mut Cpu, at: u32) {
                 println!("msg8: deliver{to} type {ty} from {sender} target {target:?} depth {}", frames.len());
             }
             let attacker = own_attacker(&frames, ty, h.rd8(msg + 1)).or_else(|| owner_of(ty, h.rd8(msg + 1)));
-            frames.push(Frame { sp, sender, ty, target, attacker, wrapped: false });
+            frames.push(Frame { sp, sender, ty, target, attacker, wrapped: false, p8s_blast: false });
         }
         MSG_DELIVERED | MSG_DELIVERED_AI => frames.retain(|f| f.sp > sp),
         MSG_NET_READ => {
@@ -153,8 +157,8 @@ pub fn at(h: &Host, c: &mut Cpu, at: u32) {
             let tag = taken.as_ref().and_then(|e| e.1);
             *TRYING.lock().unwrap() = taken;
             let Some(t) = tag else { return };
-            let (ty, to) = inside(&msg);
-            push_tagged(&mut frames, sp, ty, t, to.is_some());
+            let ty = inside(&msg).0;
+            push_tagged(&mut frames, sp, &msg, t);
             if research() {
                 println!("msg8: queued read type {ty} tagged {t:?}");
             }
@@ -216,7 +220,8 @@ pub fn field(h: &Host, c: &mut Cpu, at: u32, v: u32, wide: bool) -> u32 {
     } else {
         None
     };
-    let out = want.filter(|&p| p & 3 == low).unwrap_or(low);
+    let p8 = MSG_DAMAGE_ATTACKER_READS.contains(&at) && low == 0 && crate::split::counts_in_one() && active.last().is_some_and(|f| f.p8s_blast);
+    let out = if p8 { 7 } else { want.filter(|&p| p & 3 == low).unwrap_or(low) };
     if research() && out != low {
         println!("msg8: read at {at:#x}: {low} -> {out}");
     }
@@ -268,6 +273,25 @@ fn inside(bytes: &[u8]) -> (u32, Option<u32>) {
         Some(&head) if ty == AI_DATA => (head as u32 >> 2, Some(bytes[1] as u32)),
         _ => (ty, None),
     }
+}
+
+/// The Damage a guest answers a computer player's shot or knife with, before
+/// player 1's window counts it: without the weak point (bit 5 of byte 1, twice
+/// the points). The game gives a computer player none for a hit on the
+/// window's own player, so a hit on you and one on player 2 pay the same.
+pub fn without_weak_point(bytes: &mut [u8]) {
+    if matches!(inside(bytes), (DAMAGE, Some(_))) {
+        if let Some(b) = bytes.get_mut(AI_DATA_HEAD + 1).filter(|b| matches!(**b >> 3 & 3, 1 | 2)) {
+            *b &= !0x20;
+        }
+    }
+}
+
+/// Whether this Damage is of a grenade or mine: a bomb (1 and 1 of bits 3-4
+/// in byte 1), or bit 6 of byte 2 (as `BioVS_PrtAttackRange::OnRecieve` packs).
+fn of_a_blast(damage: &[u8]) -> bool {
+    let b = |i: usize| damage.get(i).copied().unwrap_or(0);
+    b(1) >> 3 & 3 == 3 || b(2) & 0x40 != 0
 }
 
 /// Who sent the message being read below stack place `sp` (`low`: the
@@ -343,24 +367,27 @@ pub fn receive_begin(sp: u32, bytes: &[u8], tag: Option<[u8; 3]>) {
         r.push_back((bytes.to_vec(), tag, now));
     }
     let Some(t) = tag else { return };
-    let (ty, to) = inside(bytes);
+    let ty = inside(bytes).0;
     let mut frames = FRAMES.lock().unwrap();
     frames.retain(|f| f.sp > sp);
     if research() {
         println!("msg8: receive type {ty} tagged {t:?}");
     }
-    push_tagged(&mut frames, sp, ty, t, to.is_some());
+    push_tagged(&mut frames, sp, bytes, t);
 }
 
 /// Frames for a tagged message read below `sp`.
-fn push_tagged(frames: &mut Vec<Frame>, sp: u32, ty: u32, t: [u8; 3], wrapped: bool) {
+fn push_tagged(frames: &mut Vec<Frame>, sp: u32, bytes: &[u8], t: [u8; 3]) {
+    let (ty, to) = inside(bytes);
+    let wrapped = to.is_some();
+    let p8s_blast = ty == DAMAGE && t[2] == 7 && of_a_blast(if wrapped { bytes.get(AI_DATA_HEAD..).unwrap_or(&[]) } else { bytes });
     let p = |b: u8| (b < 8).then_some(b as u32);
     let blast = if ty == ATTACK_RANGE { p(t[2]) } else { None };
     if let Some(a) = p(t[2]).filter(|_| blast.is_none()) {
-        frames.push(Frame { sp: sp + 1, sender: a, ty: ATTACK, target: None, attacker: None, wrapped });
+        frames.push(Frame { sp: sp + 1, sender: a, ty: ATTACK, target: None, attacker: None, wrapped, p8s_blast: false });
     }
     if let Some(s) = p(t[0]) {
-        frames.push(Frame { sp, sender: s, ty, target: p(t[1]), attacker: blast, wrapped });
+        frames.push(Frame { sp, sender: s, ty, target: p(t[1]), attacker: blast, wrapped, p8s_blast });
     }
 }
 
@@ -422,7 +449,7 @@ mod tests {
     #[test]
     fn a_damage_on_its_own_names_the_player_packed() {
         *PENDING_ATTACKER.lock().unwrap() = Some(6);
-        let attack = Frame { sp: 10, sender: 5, ty: ATTACK, target: Some(1), attacker: None, wrapped: false };
+        let attack = Frame { sp: 10, sender: 5, ty: ATTACK, target: Some(1), attacker: None, wrapped: false, p8s_blast: false };
         // Byte 1: player 6's low bits (2) << 1, a kill.
         assert_eq!(own_attacker(&[], DAMAGE, 2 << 1 | 1), Some(6));
         // Other 2 bits, another message, or an Attack being read around it.
@@ -435,16 +462,47 @@ mod tests {
     fn a_blast_names_its_owner() {
         // P8's grenade, sent by the host (P1) to P6, who answers with a Damage.
         let mut f = Vec::new();
-        push_tagged(&mut f, 100, ATTACK_RANGE, [0, 0xff, 7], false);
+        push_tagged(&mut f, 100, &[(ATTACK_RANGE << 2) as u8, 0], [0, 0xff, 7]);
         assert_eq!(blast_read(f.iter(), true), Some(7));
-        f.push(Frame { sp: 50, sender: 5, ty: DAMAGE, target: None, attacker: None, wrapped: false });
+        f.push(Frame { sp: 50, sender: 5, ty: DAMAGE, target: None, attacker: None, wrapped: false, p8s_blast: false });
         assert_eq!(blast_read(f.iter(), false), Some(7));
         // Not known, or an Attack: the sender is read as before.
         let mut f = Vec::new();
-        push_tagged(&mut f, 100, ATTACK, [4, 1, 0xff], false);
+        push_tagged(&mut f, 100, &[(ATTACK << 2) as u8, 0], [4, 1, 0xff]);
         assert_eq!(blast_read(f.iter(), true), None);
-        f.push(Frame { sp: 50, sender: 1, ty: DAMAGE, target: None, attacker: None, wrapped: false });
+        f.push(Frame { sp: 50, sender: 1, ty: DAMAGE, target: None, attacker: None, wrapped: false, p8s_blast: false });
         assert_eq!(blast_read(f.iter(), false), None);
+    }
+
+    #[test]
+    fn player_8s_blast_is_known_by_its_tag() {
+        // P2's answer to P8's grenade (seen: it names P1), to all and to P8's
+        // computer player; not its answer to a shot, nor to another's grenade.
+        let p8s = |bytes: &[u8], tag| {
+            let mut f = Vec::new();
+            push_tagged(&mut f, 100, bytes, tag);
+            f.last().unwrap().p8s_blast
+        };
+        assert!(p8s(&[0x79, 0x98, 0x42, 0, 0, 0x58, 2, 0xff, 0xff], [1, 0xff, 7]));
+        assert!(p8s(&[0x09, 7, 9, 0x79, 0x98, 0x42, 0, 0, 0x58, 2, 0xff, 0xff], [1, 0xff, 7]));
+        assert!(!p8s(&[0x79, 0x0e, 0, 0x18, 4, 0x14, 0, 0x0a, 0xff], [1, 0xff, 7]));
+        assert!(!p8s(&[0x79, 0x9a, 0x42, 0, 0, 0x58, 2, 0xff, 0xff], [1, 0xff, 5]));
+    }
+
+    #[test]
+    fn a_computer_players_shot_has_no_weak_point() {
+        let after = |b1: u8, wrapped: bool| {
+            let mut m = if wrapped { vec![0x09, 2, 9, 0x79, b1] } else { vec![0x79, b1, 0, 0, 0] };
+            without_weak_point(&mut m);
+            m[if wrapped { 4 } else { 1 }]
+        };
+        // A shot that kills, a knife; not a melee hit or a bomb, nor a Damage to a person.
+        assert_eq!(after(0x20 | 1 << 3 | 1, true), 1 << 3 | 1);
+        assert_eq!(after(0x60 | 2 << 3, true), 0x40 | 2 << 3);
+        assert_eq!(after(0x20, true), 0x20);
+        assert_eq!(after(0x20 | 3 << 3, true), 0x20 | 3 << 3);
+        assert_eq!(after(0x20 | 1 << 3, false), 0x20 | 1 << 3);
+        without_weak_point(&mut [0x09, 2, 9, 0x79]);
     }
 
     #[test]

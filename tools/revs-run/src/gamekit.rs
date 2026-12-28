@@ -1098,10 +1098,13 @@ fn dispatch(h: &mut Host, c: &mut Cpu, session: u32, delegate: u32, handler: u32
                 objc::send_n(h, c, delegate, "session:connectionWithPeerFailed:withError:", &[session, p, 0]);
             }
         }
-        Event::Data(peer, bytes, tag) => {
+        Event::Data(peer, mut bytes, tag) => {
             log_data("received from", &peer, &bytes);
             if handler == 0 {
                 return;
+            }
+            if crate::split::counts_in_one() {
+                crate::msg8::without_weak_point(&mut bytes);
             }
             let data = crate::nsfile::new_data(h, "NSData", &bytes);
             let p = new_str(h, &peer);
