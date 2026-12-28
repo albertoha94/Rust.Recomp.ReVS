@@ -1876,6 +1876,12 @@ Matches with 4 players behave as before.
 
   The game credits a hit in the victim's window and sends whole scores, so without `Score` several windows wrote
   the same bot's score.
+- **Fewer players than before in the same program run** (fixed 2026-12-27; in every version since 0.4.2). The game empties the network entries of
+  players 1-4 only (`_BioVS_ProtocolBase::ClearEntry` 0x7553c), so those of players 5-8 stayed after a lobby or a match with more players.
+  `_BioVS_PrtUnreliableSend::Send` 0xa1c90 goes over all entries and looks each up with `GetRPCIdx` 0x75af4, a table of 4 a row:
+  entries 5, 7 and 8 gave COMs P2, P3 and P4 again and entry 6 (-1 there) player 1. A message to everybody was read twice for them, so a
+  Damage paid its attacker twice: points, menace, combo time, kill. Health was right (the victim takes the damage once). `eight::empty_places` empties the entries the match
+  doesn't use as it loads (`CREATE_CH_RPC` 0): computer players' only (peer ID below 0), at or above the match's number.
 - **Team** matches (`TEAM_BATTLE`, `update_team`) have 4, 6 or 8 players: "Teams of 3 and 4" below. The game's own teams are
   pairs (`GetTeamMate` finds one mate among players 1-4). The session's teams (`BioVS_LocalConnect` +0xb1..) go into the
   records' team bytes in `LocalConnect::StartGame` / `Frame`; players 2-4's through a loop the first patch list had

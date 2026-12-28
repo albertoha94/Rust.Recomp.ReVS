@@ -818,6 +818,33 @@ const LOAD_SEND: u32 = 0x7d648;
 const LOAD_RECV: u32 = 0x7d230;
 const NET_ENTRY: (u32, u32, u32) = (0x14, 0x38, 0x38);
 const DATA_ENTRY: (u32, u32, u32) = (0x45a0, 0x98, 0x98);
+/// As a match loads: the network entries of players 4-7 that aren't in it are
+/// emptied. The game does it for 0-3 only (`ClearEntry`), so after a lobby or
+/// a match with more players the old ones stayed:
+/// `_BioVS_PrtUnreliableSend::Send` goes over all entries and looks each up in
+/// `GetRPCIdx`'s table of 4 a row, where 4, 6 and 7 gave the computer players
+/// P2, P3 and P4 once more, and 5 (-1 there) player 1: a message to everybody
+/// was read twice for them, so a Damage paid its attacker twice (points,
+/// menace, combo time, kills). (An Attack goes to its target only.)
+/// A person's place is never emptied: their peer ID is above 0, a computer
+/// player's is -(its number).
+fn empty_places(h: &Host, proto: u32) {
+    for p in unused_places(players()) {
+        let at = proto + NET_ENTRY.0 + NET_ENTRY.1 * p;
+        if computer_id(h.rd32(at), h.rd32(at + 4)) {
+            println!("eight: P{} isn't in this match, their place is emptied", p + 1);
+            h.wr32(at, 0);
+            h.wr32(at + 4, 0);
+        }
+    }
+}
+fn computer_id(low: u32, high: u32) -> bool {
+    ((low as u64 | (high as u64) << 32) as i64) < 0
+}
+fn unused_places(players: u32) -> std::ops::Range<u32> {
+    players.max(4)..8
+}
+
 /// The records received for players 4-7, until `LoadData` arrives.
 static PLAYERS8: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 
@@ -1300,6 +1327,12 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
                     (crate::HEAP_END - crate::HEAP_START) / 1024,
                     crate::gfx::TEXTURES_LIVE.load(std::sync::atomic::Ordering::Relaxed)
                 );
+            }
+            if c.r[1] == 0 && !IN_BOTS.load(Relaxed) && layout() {
+                let net = crate::guest_call(c, NET_INSTANCE, &[]);
+                if net != 0 {
+                    empty_places(h, net + 4);
+                }
             }
             // The game's last other player (2): it, then players 4-7's own.
             if IN_BOTS.load(Relaxed) || c.r[1] != 2 || !layout() || others() <= 3 {
@@ -2137,6 +2170,19 @@ fn retarget(h: &Host, ai: u32, ctrl: u32, mvt: u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn places_the_match_does_not_use() {
+        // (0-3 are the game's own to empty.)
+        let of = |n| super::unused_places(n).collect::<Vec<_>>();
+        assert_eq!(of(2), [4, 5, 6, 7]);
+        assert_eq!(of(4), [4, 5, 6, 7]);
+        assert_eq!(of(6), [6, 7]);
+        assert!(of(8).is_empty());
+        // COM P5's ID, nobody, a person's.
+        assert!(super::computer_id(-4i32 as u32, u32::MAX));
+        assert!(!super::computer_id(0, 0) && !super::computer_id(1, 0) && !super::computer_id(0xffff_fffc, 0));
+    }
+
     fn named(one: &str, n: u32) -> String {
         let v: Vec<u16> = one.encode_utf16().collect();
         String::from_utf16(&super::numbered(&v, n)).unwrap()
