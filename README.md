@@ -73,7 +73,7 @@ it yet, please report what you find. ❌ Not available.
 | Slide-to-confirm bars pressed with A / Enter | ✅ Tested |
 | Your controller's buttons on the inventory's commands (while the controller is in use) | ✅ Tested |
 | B / Esc / Backspace on the main menu asks "Quit game?" (the box starts on Cancel; Yes slides across and closes the game). The window's X, Alt+F4 and Cmd+Q still close at once | ✅ Tested (Windows) |
-| Launcher settings: Screen (full screen / window), Frames per second (60 / 40 / 20), Picture sharpness (automatic / 1x / 2x / 4x) | ⚠️ Not tested yet in the launcher |
+| Launcher settings: Screen (as set in the game / window / full screen), Frames per second (as set in the game / 40 / 20 / 60), Picture sharpness (automatic / 1x / 2x / 4x), Overall volume | ⚠️ Not tested yet in the launcher |
 
 ### Local Match (2-4 players)
 
@@ -349,9 +349,9 @@ match). In menus the D-pad, the left stick, the arrows or W A S D move the selec
 Enter / Space press it, and B / Esc / the right mouse button go back, F2 / View open the help; the pointer shows when the mouse moves. In a match,
 F2, or "Controls" on the pause menu, shows these pictures:
 
-![Keyboard and mouse controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.5.3/controls_keyboard_mouse.png)
+![Keyboard and mouse controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.6.3/controls_keyboard_mouse.png)
 
-![Controller controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.5.3/controls_controller.png)
+![Controller controls](https://github.com/albertoha94/Rust.Recomp.ReVS/releases/download/v0.6.3/controls_controller.png)
 
 The buttons below are an Xbox controller's. The game shows your own controller's, and the controls picture is drawn for
 it:
@@ -366,9 +366,10 @@ it:
 | LT, RT | L2, R2 | ZL, ZR | L2, R2 | aim, fire |
 | View, Menu | Create, Options | -, + | View, Menu | leaderboard / help, pause |
 
-The Switch 2 Pro Controller works with a USB cable only, and with Steam closed. A controller the port doesn't know gets
+The Switch 2 Pro Controller needs a USB cable, and Steam closed (not tried with a real one yet). A controller the port doesn't know gets
 the Xbox names. On a Steam Deck in Desktop Mode the port leaves out the keys and clicks Steam makes from the Deck's own
-buttons; a tap on the screen or the right trackpad works like the mouse in the menus, without changing the buttons shown.
+buttons; a tap on the screen or the right trackpad works like the mouse in the menus, without changing the buttons shown. The
+right trackpad does not aim in a match for now: use the right stick.
 
 | Gameplay | Controller | Keyboard / mouse |
 |---|---|---|
