@@ -135,6 +135,9 @@ export RUSTFLAGS="--remap-path-prefix=$HOME=/build" CFLAGS="$MAP" CXXFLAGS="$MAP
 export CFLAGS_x86_64_unknown_linux_gnu="-std=gnu17 $MAP"
 DLL_TARGET=$REPO/target/dll
 if [ -n "$MAC" ]; then
+    # The oldest macOS the app is for (LSMinimumSystemVersion below, recomplauncher.json).
+    # Without it the C parts (SDL, libusb) are built for the macOS of the SDK here.
+    export MACOSX_DEPLOYMENT_TARGET=11.0
     # libusb (Xbox One / Series and Switch 2 controllers over USB) and SDL with
     # the fixes in tools/sdl3-patches, as tools/build-unix.sh does.
     sh tools/build-libusb-mac.sh
@@ -178,6 +181,15 @@ if ! grep -q "$USB" "$RUN"; then
         echo "revs-run: SDL was built without libusb (install libusb-1.0 headers: libusb-1.0-0-dev)" >&2
         exit 1
     fi
+fi
+# Every C part must be for that macOS too: one left from a build without it isn't.
+if [ -n "$MAC" ]; then
+    for f in $(find "$DLL_TARGET/release/build" -name libSDL3.a) build/libusb-mac/lib/libusb-1.0.0.dylib; do
+        if otool -l "$f" | awk '$1 == "minos" { print $2 }' | grep -qvx "$MACOSX_DEPLOYMENT_TARGET"; then
+            echo "$f: built for a newer macOS than $MACOSX_DEPLOYMENT_TARGET (delete $DLL_TARGET and build/libusb-mac, then run this again)" >&2
+            exit 1
+        fi
+    done
 fi
 # A revs-run with the game linked in must never go out: the release one is the
 # small `dll` build (as package.py checks).

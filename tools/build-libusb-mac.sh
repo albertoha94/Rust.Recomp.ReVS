@@ -45,7 +45,9 @@ tar -xjf "$TAR" -C "$SRC"
     cd "$SRC/libusb-$LIBUSB_VERSION"
     # The oldest macOS Rust targets by default, so the dylib loads wherever revs-run does.
     # (CFLAGS from outside, package-unix.sh, would leave out configure's own -O2.)
-    MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0} CFLAGS="-O2 ${CFLAGS:-}" \
+    # (Exported: make needs it as well as configure.)
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
+    CFLAGS="-O2 ${CFLAGS:-}" \
         ./configure --prefix="$OUT" --disable-static --disable-dependency-tracking >configure.log 2>&1 \
         || { tail -n 30 configure.log >&2; exit 1; }
     make -j"$(sysctl -n hw.ncpu)" >make.log 2>&1 || { tail -n 30 make.log >&2; exit 1; }
