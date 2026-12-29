@@ -2,7 +2,7 @@ Windows, macOS and Steam Deck builds, for [RecompLauncher](https://recomplaunche
 
 | You have | Download the file ending in | Setup, once |
 |---|---|---|
-| Windows 10 or 11 | `-windows-x64.zip` | about 6 minutes |
+| Windows 10 or 11 | `-windows-x64.zip` | 6 to 8 minutes |
 | A Mac with Apple Silicon (M1 or later), macOS 11 or later | `-macos-arm64.dmg` | about 10 minutes |
 | A Steam Deck, or a 64-bit Linux PC (glibc 2.39 or later, as in Ubuntu 24.04) | `-linux-x86_64.AppImage` | about 15 minutes |
 
