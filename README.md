@@ -11,8 +11,8 @@ Rust.
 | System | Status |
 |---|---|
 | Windows | ✅ Runs |
-| Steam Deck | ⚠️ Runs: setup, menus and full matches checked by script in Desktop Mode, also split-screen with 4 (2026-12-25); Gaming Mode, the sound and the Deck's own controls not checked by a person yet |
-| macOS (Apple Silicon) | ⚠️ Runs: setup, menus and full matches checked by script on an M1 Mac, also split-screen (2026-12-25); the visible window, the sound and a real keyboard, mouse or controller not checked by a person yet |
+| Steam Deck | ⚠️ Runs: setup, menus and full matches checked by script in Desktop Mode, also split-screen (2026-12-29); Gaming Mode, the sound and the Deck's own controls not checked by a person yet |
+| macOS (Apple Silicon) | ⚠️ Runs: setup, menus and full matches checked by script on an M1 Mac, also split-screen (2026-12-29); the visible window, the sound and a real keyboard, mouse or controller not checked by a person yet |
 
 **This repository contains no part of the game.** You need your own `.ipa`: see "Playing it" below.
 
@@ -30,7 +30,7 @@ it yet, please report what you find. ❌ Not available.
 | Offline Play | ✅ Tested |
 | Online Play | ❌ Not available: Capcom's servers are gone |
 | Full screen by default (borderless, desktop resolution); **Alt+Enter** switches to a resizable window; `--windowed` | ✅ Tested |
-| **Recomp settings** in Options and in the pause: full screen, frame rate and overall volume, used at once and remembered (see "Recomp settings" below) | ✅ Tested (by script, hidden); ⚠️ on macOS and the Steam Deck not tested yet |
+| **Recomp settings** in Options and in the pause: full screen, frame rate and overall volume, used at once and remembered (see "Recomp settings" below) | ✅ Tested (by script, hidden) |
 | 60 fps (camera, models and animation blended); `--fps=60/40/20` (20 = original) | ✅ Tested |
 | Sharper picture: renders several times the game's 480 x 320, picked from your screen (1080p: 4x); `--scale=1..8` | ✅ Tested (1080p) |
 | Cleaner buttons, fonts and HUD: the port enlarges the game's 2D images itself (4x, edge-aware), no files needed | ✅ Tested (menus and a match, by script and by hand) |
@@ -53,7 +53,7 @@ it yet, please report what you find. ❌ Not available.
 | A Help window the game opens by itself: Enter / A closes it (help stays on); "Auto Help Off" is one step down | ✅ Tested (by script, new save) |
 | Alone: the same pause as in split-screen (Continue, Controls, Recomp settings, End match; 3-2-1 before play goes on), in Local Match and Coin Shoot; switching to another window during play pauses too | ✅ Tested (by script) |
 | Split-screen: pause for everyone, with a 3-2-1 before play goes on; player 1 can end the match for everyone; a lost controller or switching to another window pauses too | ⚠️ Not tested yet with real controllers |
-| **Your own controller's buttons** on every screen: Xbox, PS5 / PS4, Switch / Switch 2 Pro and Steam Deck, with a controls picture of each; they change as soon as you use another one. A confirms and B goes back on a Switch controller too, where they are printed | ✅ Tested on Windows (simulated controllers, by script); ⚠️ real ones not tested yet |
+| **Your own controller's buttons** on every screen: Xbox, PS5 / PS4, Switch / Switch 2 Pro and Steam Deck, with a controls picture of each; they change as soon as you use another one. A confirms and B goes back on a Switch controller too, where they are printed | ✅ Tested (simulated controllers, by script); ⚠️ real ones not tested yet |
 | Header: "Control scheme changed." and the scheme's icon when you switch between keyboard / mouse and a controller, or to another kind of controller; "Control disconnected" when a controller is unplugged | ✅ Tested (message); ⚠️ unplugging a real one not tested yet |
 | Aiming with the mouse while the weapon is raised: as far as the hand moves, at every frame rate; no lock-on while the mouse aims | ✅ Tested |
 | Mouse pointer hidden and kept in the window during play; free in the pause dialog, the inventory, after the match and when you switch to another window | ✅ Tested; ⚠️ a second monitor not tested yet |
@@ -62,8 +62,8 @@ it yet, please report what you find. ❌ Not available.
 | Actions bar (bottom left, in the game's font): Select, Back / Quit, Help, OK, with the controller's or the keyboard's buttons, in the game's language; game buttons under it move up | ✅ Tested |
 | Language (main menu > the wrench > Language): Simplified and Traditional Chinese too; "Default" follows your computer's language; Esc / B leaves without changing anything | ✅ Tested (by script; "Default" on Windows, a Mac in Spanish and a Steam Deck in English) |
 | How to Play (main menu > the wrench): rewritten for the PC, 13 topics on one screen, with the keys or buttons you use, in all five languages | ✅ Tested on Windows (by script) |
-| Leaderboard: hold F1 / View in a match to see everyone's score and kills; your place is always at the top left (not in Coin Shoot) | ✅ Tested on Windows (by script) |
-| Profile (main menu, where Reset Data was): your matches, wins, characters, weapons and stages, counted from the first start of this version; Reset Data is its last page | ✅ Tested on Windows (by script) |
+| Leaderboard: hold F1 / View in a match to see everyone's score and kills; your place is always at the top left (not in Coin Shoot) | ✅ Tested (by script) |
+| Profile (main menu, where Reset Data was): your matches, wins, characters, weapons and stages, counted from the first start of this version; Reset Data is its last page | ✅ Tested (by script) |
 | Controls picture (F2, or "Controls" on the pause menu) in all five languages | ✅ Tested on Windows (by script) |
 | Help ("?") on Select / F2, moved to the top left under the title bar | ✅ Tested |
 | Online Match greyed on the main menu (not pressable by controller, keyboard or mouse) | ✅ Tested |

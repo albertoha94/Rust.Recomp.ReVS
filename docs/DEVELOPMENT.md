@@ -2233,7 +2233,13 @@ new to see: the ground for more controller kinds, the Deck's own controls and wi
   The package was set up from a clean folder and plays with and without `libusb-1.0.dll`.
 - **Not tried:** a shown full screen (and recording it), Alt+Enter from a maximized window, a real mouse, sound by ear
   and a change of sound device, real controllers, a display scale over 100 %. Linux: built and unit tests passed in WSL
-  (without the XTEST and libusb headers), never started. macOS: not built; its new scripts have never run.
+  (without the XTEST and libusb headers).
+- **The 0.6.3 packages on a Mac (M1, macOS 15.4) and a Steam Deck (Desktop Mode)**, 2026-12-29, by script, hidden and muted: new install,
+  update over 0.5.3, 8 players, 4 against 4, split-screen with 2, results, the new pages, four virtual controllers; 95-99 % game speed with
+  loading. Mac: Cocoa, CoreAudio, libusb loaded from inside the app. Deck: X11 through XWayland (Wayland starts too), PulseAudio (the build box
+  has no PipeWire headers), the system's libusb, its own controls recognised. Not tried there: a visible window, sound by ear, real presses.
+- **macOS version:** `package-unix.sh` sets `MACOSX_DEPLOYMENT_TARGET=11.0` for the C parts too and checks them; up to 0.5.3 SDL was built for the
+  SDK's version (14.4).
 - **Split-screen test runs:** REVS_AUTOREADY taps OK for player 2 as well, so what a scripted A does in the lobby
   after a match depends on the frame: with that tap ready, just before it Character, after it no longer ready.
 
@@ -2268,7 +2274,7 @@ The port's own page: full screen, frame rate, overall volume, reset. Spec: `out/
 - **Tested** (2026-12-26, Windows, hidden and muted): each row by keys, mouse, wheel, drag and a virtual controller; set by the
   launcher and by options; Gaming Mode (simulated); a file that can't be written; restart; Reset; 1, 2 and 4 parts; five languages.
   20 > 60 > 40 > 20 in one match: 97 % game speed, as without changes. Peak of the sound: 7480 at 100 (as before), 1870 at 50, 0
-  at 0. **Not tested**: a shown window (Full screen, Alt+Enter), the sound by ear, real controllers, macOS, the Steam Deck.
+  at 0. **Not tested**: a shown window (Full screen, Alt+Enter), the sound by ear, real controllers.
 
 ## All controllers (2026-12-26)
 
@@ -2307,5 +2313,5 @@ Every kind of controller shows its own buttons, in every place that names one. S
   inventory, the pause, How to Play and the settings page; joining, four players, a lost controller and another kind in its place;
   Team in one window, halves and quarters; the Steam filter, taps and trackpad with simulated input; one Deck listed twice; pictures in English, French and
   simplified Chinese. The unit tests also ran on Linux (WSL), before the last changes to `notice.rs` and `window.rs`.
-- **Not tested**: any real controller, Switch 2 Pro over USB, a real Steam Deck, macOS; the controls pictures in Spanish and traditional Chinese
+- **Not tested**: any real controller, Switch 2 Pro over USB, presses on a real Steam Deck; the controls pictures in Spanish and traditional Chinese
   in the game (their layout only by the unit tests).
