@@ -160,6 +160,23 @@ const FIRST_FIXTURE: u32 = 12;
 /// attacker's box.
 const FIX_AIM_DAMAGE: u32 = 0xf71ec;
 const FIX_RANGE_DAMAGE: u32 = 0xf6714;
+/// A fixture object's type (`BARREL`); the attack type that sets a barrel off.
+const FIX_OBJ_TYPE: u32 = 0x236;
+const AIM_SETS_OFF: u32 = 4;
+/// `CH_RANGE_DAMAGE` with a barrel: the game takes the window that saw the hit
+/// for the one it belongs to (state 4 + number), so a computer player's was
+/// player 1's. Its stack: the attacker, whose blast it is, who hit you last.
+/// They are put right at the next call: `doChSet_RangeDamage` (you, the
+/// computer players' and the enemies' own window), or `BOX_TO_PLAYER` (somebody
+/// else's character: the blast's message).
+const CH_RANGE_DO: [u32; 3] = [0xed914, 0xee520, 0xeea38];
+const CH_RANGE_DO_FROM: u32 = 0xf3c78;
+const CH_RANGE_SEND_FROM: u32 = 0xf4240;
+const RANGE_ATTACKER: u32 = 0x3c;
+const RANGE_OWNER: [u32; 2] = [0x5c, 0x60];
+/// Who set off the barrel at each fixture place, or whose mine (players 1-4)
+/// is there: it may set a barrel off.
+static BLAST_BY: std::sync::Mutex<[Option<u32>; revs_analyze::eight::FIXTURES as usize]> = std::sync::Mutex::new([None; revs_analyze::eight::FIXTURES as usize]);
 /// The barrels' objects seen this run (REVS_EIGHT_TRAPS).
 static BARREL_OBJS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 /// COM 4-7's characters in Training (0 Chris, 1 Jill, 2 Wesker), picked on
@@ -887,7 +904,7 @@ fn is_ready(h: &mut Host, c: &mut Cpu) -> bool {
     true
 }
 
-pub const HOOKS: [u32; 60] = [ADD_MENACE, IS_READY, SET_JOIN_PEOPLE, LOC_CHAR_GET, LOC_CHAR_SET, SET_MY_CHAR, PEER_TO_OWNER, OWNER_TO_PEER, CH_RANGE_DAMAGE_POS, ENTRY_AI, NAME_UNCODE, SHOW_MESSAGE, BARREL_EXPLODE, FIX_AIM_DAMAGE, FIX_RANGE_DAMAGE, FIX_NORMAL_MAIN, FIX_SET_STATE, CH_RANGE_DAMAGE, TRAP_ENTRY, TRA_CHANGE, TRA_CHAR_GET, TRA_CHAR_SET, TRA_RESET, CREATE_CH_RPC, DATA_DTOR, DATA_TERM, DATA_TERM_EXTRA, DATA_PURGE_TEX, FIX_ENTRY, MINE_SET_OWNER, MINE_GET_OWNER, MINE_EXPLODE, MSG_SEND, LOAD_SEND, LOAD_RECV, RPC_SET_CH, PL_SET_CH, MVT_ENTRY, CH_USE_MDL, SET_MARKER, GET_LANGUAGE, CH_DRAW, HIT_GUN, PLAYER_TO_BOX, UPDATE_LOOK, FIX_OBJ_STATE, GET_RPC_PLAYER_NO, GET_RPC_IDX, BOX_TO_PLAYER, GET_USE_BOX_ID, RPC_INIT, TRA_CHAR_ID, FIELD_CTOR, OBJBOX_CTOR, GET_EVE_HANDLER, EVE_CLEAR, SCORE_LIST_DRAW, ROW_DRAW, KILL_PLAYER, ADD_SCORE];
+pub const HOOKS: [u32; 63] = [CH_RANGE_DO[0], CH_RANGE_DO[1], CH_RANGE_DO[2], ADD_MENACE, IS_READY, SET_JOIN_PEOPLE, LOC_CHAR_GET, LOC_CHAR_SET, SET_MY_CHAR, PEER_TO_OWNER, OWNER_TO_PEER, CH_RANGE_DAMAGE_POS, ENTRY_AI, NAME_UNCODE, SHOW_MESSAGE, BARREL_EXPLODE, FIX_AIM_DAMAGE, FIX_RANGE_DAMAGE, FIX_NORMAL_MAIN, FIX_SET_STATE, CH_RANGE_DAMAGE, TRAP_ENTRY, TRA_CHANGE, TRA_CHAR_GET, TRA_CHAR_SET, TRA_RESET, CREATE_CH_RPC, DATA_DTOR, DATA_TERM, DATA_TERM_EXTRA, DATA_PURGE_TEX, FIX_ENTRY, MINE_SET_OWNER, MINE_GET_OWNER, MINE_EXPLODE, MSG_SEND, LOAD_SEND, LOAD_RECV, RPC_SET_CH, PL_SET_CH, MVT_ENTRY, CH_USE_MDL, SET_MARKER, GET_LANGUAGE, CH_DRAW, HIT_GUN, PLAYER_TO_BOX, UPDATE_LOOK, FIX_OBJ_STATE, GET_RPC_PLAYER_NO, GET_RPC_IDX, BOX_TO_PLAYER, GET_USE_BOX_ID, RPC_INIT, TRA_CHAR_ID, FIELD_CTOR, OBJBOX_CTOR, GET_EVE_HANDLER, EVE_CLEAR, SCORE_LIST_DRAW, ROW_DRAW, KILL_PLAYER, ADD_SCORE];
 /// `GM_CtrlMain_EventHandler::_AddScore(long)` (REVS_EIGHT_SCORES).
 const ADD_SCORE: u32 = 0x12aa7c;
 /// `GM_CtrlMain_EventHandler::_AddMenacePoint(points, percent)`: the bar.
@@ -1220,14 +1237,43 @@ fn trap_owner(h: &Host, mine: u32) -> Option<u32> {
     TRAP_OWNERS.lock().unwrap().get(h.rd32(mine + FIX_INDEX) as usize).copied().flatten()
 }
 
-/// Whose blast it is (0-7): a grenade's owner, the trap's of players 5-8.
+/// The player in this window's box `b` (0: you).
+fn box_player(b: u32, own: u32) -> Option<u32> {
+    match b {
+        0 => Some(own),
+        b if b < 8 => Some(if b - 1 < own { b - 1 } else { b }),
+        _ => None,
+    }
+}
+
+/// Barrel `obj` is hit by `from` (a player, a grenade, a mine, another
+/// barrel): its blast is theirs. An enemy, nobody: the window's, as in the
+/// game.
+fn note_barrel(h: &Host, obj: u32, from: u32) {
+    if from == 0 || h.rd8(obj + FIX_OBJ_TYPE) as u32 != BARREL {
+        return;
+    }
+    let by = match h.rd32(from + OBJ_KIND) {
+        0 | 1 => box_player(h.rd32(from + OBJ_BOX), crate::recolor::local_player() as u32),
+        _ => blast_owner(h, from),
+    };
+    if let Some(o) = BLAST_BY.lock().unwrap().get_mut(h.rd32(obj + OBJ_BOX).wrapping_sub(FIRST_FIXTURE) as usize) {
+        *o = by;
+    }
+}
+
+/// Whose blast it is (0-7): a grenade's owner, a trap's, who set the barrel off.
 fn blast_owner(h: &Host, from: u32) -> Option<u32> {
     if from == 0 {
         return None;
     }
     match h.rd32(from + OBJ_KIND) {
         5 => Some(h.rd32(from + BULLET_OWNER)).filter(|&p| p < 8),
-        4 => TRAP_OWNERS.lock().unwrap().get(h.rd32(from + OBJ_BOX).wrapping_sub(FIRST_FIXTURE) as usize).copied().flatten(),
+        4 => {
+            let place = h.rd32(from + OBJ_BOX).wrapping_sub(FIRST_FIXTURE) as usize;
+            let of = |a: &std::sync::Mutex<[Option<u32>; revs_analyze::eight::FIXTURES as usize]>| a.lock().unwrap().get(place).copied().flatten();
+            of(&TRAP_OWNERS).or_else(|| of(&BLAST_BY))
+        }
         _ => None,
     }
 }
@@ -1316,6 +1362,15 @@ pub fn at(h: &Host, c: &mut Cpu, at: u32) {
 pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
     if addr == CH_RANGE_DAMAGE && layout() {
         crate::msg8::blast_owner(blast_owner(h, c.r[1]));
+    }
+    if layout() && (addr == FIX_RANGE_DAMAGE || addr == FIX_AIM_DAMAGE && c.r[2] == AIM_SETS_OFF) {
+        note_barrel(h, c.r[0], c.r[1]);
+    }
+    if layout() && (CH_RANGE_DO.contains(&addr) && c.r[14] == CH_RANGE_DO_FROM || addr == BOX_TO_PLAYER && c.r[14] == CH_RANGE_SEND_FROM) {
+        let from = h.rd32(c.r[13] + RANGE_ATTACKER);
+        if let Some(p) = Some(from).filter(|&o| o != 0 && h.rd32(o + OBJ_KIND) == 4).and_then(|o| blast_owner(h, o)) {
+            RANGE_OWNER.iter().for_each(|k| h.wr32(c.r[13] + k, p));
+        }
     }
     match addr {
         SET_JOIN_PEOPLE => {
@@ -1508,6 +1563,7 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
                 h.wr32(SCORE_SLOT, SCORE);
             }
             *TRAP_OWNERS.lock().unwrap() = [None; revs_analyze::eight::FIXTURES as usize];
+            *BLAST_BY.lock().unwrap() = [None; revs_analyze::eight::FIXTURES as usize];
             let rpc = RPC.swap(0, std::sync::atomic::Ordering::Relaxed);
             if rpc != 0 && layout() {
                 more_handlers(h, c, rpc, [(8, COM_NORMAL), (0x10, CONNECT)], HDL_INIT, 1);
@@ -1532,6 +1588,9 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
             if let Some(o) = TRAP_OWNERS.lock().unwrap().get_mut(index as usize) {
                 *o = owner;
             }
+            if let Some(o) = BLAST_BY.lock().unwrap().get_mut(index as usize) {
+                *o = None;
+            }
             if trap {
                 crash::note(h, format!("a trap is set at place {index} (type {})", kind as i32));
             }
@@ -1547,6 +1606,8 @@ pub fn on_enter(h: &mut Host, c: &mut Cpu, addr: u32) -> bool {
                     println!("eight: mine at place {} owned by P{} (game told P{})", h.rd32(c.r[0] + FIX_INDEX), p + 1, c.r[1] as i32 + 1);
                 }
                 c.r[1] = 0;
+            } else if let Some(o) = BLAST_BY.lock().unwrap().get_mut(h.rd32(c.r[0] + FIX_INDEX) as usize).filter(|_| c.r[1] < 4) {
+                *o = Some(c.r[1]);
             }
             false
         }
@@ -2214,6 +2275,16 @@ mod tests {
         // COM P5's ID, nobody, a person's.
         assert!(super::computer_id(-4i32 as u32, u32::MAX));
         assert!(!super::computer_id(0, 0) && !super::computer_id(1, 0) && !super::computer_id(0xffff_fffc, 0));
+    }
+
+    /// Box 0 is the window's own player, the others follow in order.
+    #[test]
+    fn who_is_in_a_box() {
+        let of = |own| (0..8).map(|b| super::box_player(b, own).unwrap()).collect::<Vec<_>>();
+        assert_eq!(of(0), [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(of(1), [1, 0, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(of(3), [3, 0, 1, 2, 4, 5, 6, 7]);
+        assert_eq!(super::box_player(8, 0), None, "an enemy");
     }
 
     fn named(one: &str, n: u32) -> String {

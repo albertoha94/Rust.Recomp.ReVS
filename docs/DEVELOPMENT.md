@@ -2097,8 +2097,12 @@ its rows stood in the wrong columns until the match loaded.
   layout; put in its empty strip at (260,200), textures.rs `RANK_SHEETS` by the sheet's hash): English "6th"..
   (`rank_6_8.png`, `tools/make-rank-art.ps1`), French "6e".., Spanish "6º".., Chinese "第6名".. (simplified and
   traditional share one; `rank_6_8_fr.png` / `_es` / `_zh`, `tools/make-rank-art-lang.ps1 -Lang fr|es|zh`).
-- Only stage 2 (the village) has barrels (2 a match). A barrel belongs to the window that processed the hit, never
-  to a bot: when a computer player's shot or grenade sets it off, its hits and kills are player 1's (seen 2026-12-28).
+- The Docks (stage 0, seen in Local Match) and the village (stage 2) have 2 barrels a match. In the original a barrel belongs to the window that processed the hit
+  (state 4 + that window's player), never to a bot: a computer player's was player 1's, also alone in one window. Since
+  2026-12-28 it is whoever hit it (`note_barrel`: a shot, a grenade, a mine, or another barrel with an owner; `BLAST_BY`).
+  The window that explodes it is the same as before; there `Set_RangeDamage` gets the owner at the next call after the game's own
+  answer (`CH_RANGE_DO`, `CH_RANGE_SEND_FROM`: hooks, no code patch), and the blast's message carries it like a grenade's.
+  Set off by an enemy or by nothing known: still the window's player.
 - The host waits ~10 s (wall clock) for each guest to load and then drops it; only an overloaded PC reaches it.
 
 ### Test switches (8 players)
