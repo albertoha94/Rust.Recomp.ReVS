@@ -205,9 +205,11 @@ const ACTING_PEER_ELSE: u32 = 0x11ec;
 /// `index`; a trap when called from `Set_TrapEntry` (the acting player's
 /// place: `count - 4 * player - 1..4`) or from the messages that make one in
 /// the other windows (`BioVS_PrtFixCreate`, `BioVS_PrtReqFixCreate`; the
-/// place is sent as a byte). Places 12-27 are players 5-8's (`trap_owner`).
+/// place is sent as a byte), or from the event item with mines
+/// (`Happening_Mine::Begin`: the places of the player who used it). Places 12-27 are
+/// players 5-8's (`trap_owner`).
 const FIX_ENTRY: u32 = 0x137cdc;
-const FIX_ENTRY_FROM_TRAP: [u32; 3] = [0x137f58, 0x18b4f8, 0x18b74c];
+const FIX_ENTRY_FROM_TRAP: [u32; 4] = [0x137f58, 0x18b4f8, 0x18b74c, 0x18775c];
 /// `GM_Hdl_Fix_Mine::SetOwner(EPeer)` and `GetOwner()`; a fixture handler's
 /// index (`GM_Hdl_FixBase::Init`).
 const MINE_SET_OWNER: u32 = 0x188de4;
@@ -2275,6 +2277,18 @@ mod tests {
         // COM P5's ID, nobody, a person's.
         assert!(super::computer_id(-4i32 as u32, u32::MAX));
         assert!(!super::computer_id(0, 0) && !super::computer_id(1, 0) && !super::computer_id(0xffff_fffc, 0));
+    }
+
+    /// Traps and the event item's mines: 4 places a player, from the end.
+    #[test]
+    fn whose_trap_place() {
+        let first = |p| revs_analyze::eight::FIXTURES - 4 * p - 1;
+        for p in 0..8 {
+            for k in 0..4 {
+                assert_eq!(super::place_owner(first(p) - k), (p > 3).then_some(p));
+            }
+        }
+        assert_eq!(super::place_owner(11), None, "one of the stage's own");
     }
 
     /// Box 0 is the window's own player, the others follow in order.

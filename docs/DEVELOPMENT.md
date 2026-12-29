@@ -1666,7 +1666,9 @@ Matches with 4 players behave as before.
 - **Fixtures and traps**: the fixture table grows from 28 to 44 (`FIXTURES`). The stage keeps 0-11, and each player
   gets 4 trap places at the end (players 1-4 at 28-43, 5-8 at 12-27). A mine keeps its owner in its state (players
   1-4 only), so players 5-8's mines run as owner 0 (the host) and the runner answers the true owner by the mine's
-  place (`MINE_*` `At` patches, `GetOwner`).
+  place (`MINE_*` `At` patches, `GetOwner`). The mines of the event item (`Happening_Mine::Begin`) go to the same places of the
+  player who used it: `FIX_ENTRY_FROM_TRAP` has its call too, or those of players 5-8 are player 1's. Computer players use
+  such an item by themselves when they have one (`GM_Instruct_Item_Use`).
 - **Melee** (melee8.rs): the prompt on a player who is down tries the other players' handlers 0, 1 and 2 one by one
   (`GM_CtrlMain_Player::_Check_ObjTouch`). At the test of the last one the runner goes through handlers 3-6 too
   (down, in sight, in your character's reach: the game's own two tests) and puts the one found in its place, so the

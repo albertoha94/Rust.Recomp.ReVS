@@ -236,6 +236,7 @@ and with others on this PC. Computer players fill the match up to the number you
 - When a computer player's grenade or mine takes a player down and their time runs out, the kill is that computer
   player's (it was player 1's).
 - When a computer player sets off a barrel, its hits and kills are that computer player's (they were player 1's, also when you play alone).
+- When computer player 5-8 uses the event item with mines, the mines' hits and kills are that player's (they were player 1's).
 - In split-screen, a computer player's hits on players 2-4 count once, with all their points and in the menace bar. Before, some counted
   twice or not at all, and those of player 8's grenades went to player 1.
 - Everyone is on one PC: nobody can join from another window or computer (see "Local Match" above), and split-screen
